@@ -1366,19 +1366,19 @@ export default function ComprehensiveTajweedTestPage() {
                   </div>
 
                   {(settledText || tailText) && (
-                    <div className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] text-right">
-                      <span dir="rtl" lang="ar" className="font-quran text-xl text-[#236B4E]">
-                        {settledText}
-                      </span>
-                      {tailText && (
-                        <span
-                          dir="rtl"
-                          lang="ar"
-                          className="font-quran text-xl text-[#635E56] dark:text-[#968E82] opacity-70"
-                        >
-                          {tailText}
-                        </span>
-                      )}
+                    <div className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-1.5">
+                      <div dir="rtl" lang="ar" className="font-quran text-xl text-[#236B4E] text-right">
+                        {currentStage.arabic}
+                      </div>
+                      <details>
+                        <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
+                          Phoneme Stream
+                        </summary>
+                        <div className="pt-1 text-right font-mono text-xs text-[#635E56] dark:text-[#968E82]" dir="rtl">
+                          <span>{settledText}</span>
+                          {tailText && <span className="opacity-60">{tailText}</span>}
+                        </div>
+                      </details>
                     </div>
                   )}
                 </div>

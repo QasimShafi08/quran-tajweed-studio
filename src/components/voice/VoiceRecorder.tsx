@@ -283,6 +283,7 @@ export function VoiceRecorder({
   const [isPlayingRef, setIsPlayingRef] = useState(false);
   const [refAudioError, setRefAudioError] = useState<string | null>(null);
   const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
+  const [refActiveWordIdx, setRefActiveWordIdx] = useState<number | null>(null);
   const [micLevelPct, setMicLevelPct] = useState(0);
   const [micSignalStatus, setMicSignalStatus] = useState<MicSignalStatus>('Too Quiet');
 
@@ -317,6 +318,7 @@ export function VoiceRecorder({
   const lastWordChangeAtRef = useRef<number>(Date.now());
   const emaRef = useRef<TelemetryEmaState>({ ghunnah: null, tafkheem: null });
   const wordTelemetrySnapshotsRef = useRef<Map<number, FrameTelemetry>>(new Map());
+  const wordButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   autoShadowRef.current = autoShadowMode;
   continuousFlowRef.current = continuousFlow;
@@ -1126,15 +1128,31 @@ export function VoiceRecorder({
     if (!refEl) return;
     if (isPlayingRef) {
       refEl.pause();
+      refEl.ontimeupdate = null;
       setIsPlayingRef(false);
+      setRefActiveWordIdx(null);
     } else {
       refEl.currentTime = 0;
+      refEl.ontimeupdate = () => {
+        if (
+          ayahWords.length > 0 &&
+          Number.isFinite(refEl.duration) &&
+          refEl.duration > 0
+        ) {
+          const ratio = Math.max(0, Math.min(0.9999, refEl.currentTime / refEl.duration));
+          setRefActiveWordIdx(Math.floor(ratio * ayahWords.length));
+        }
+      };
       refEl.onended = () => {
+        refEl.ontimeupdate = null;
         setIsPlayingRef(false);
+        setRefActiveWordIdx(null);
         if (autoShadowRef.current) startTake();
       };
       refEl.onerror = () => {
+        refEl.ontimeupdate = null;
         setIsPlayingRef(false);
+        setRefActiveWordIdx(null);
         setRefAutoplayBlocked(false);
         setRefAudioError('Reference audio unavailable for this ayah.');
       };
@@ -1142,10 +1160,13 @@ export function VoiceRecorder({
         .play()
         .then(() => {
           setIsPlayingRef(true);
+          setRefActiveWordIdx(0);
           setRefAutoplayBlocked(false);
         })
         .catch((err: unknown) => {
+          refEl.ontimeupdate = null;
           setIsPlayingRef(false);
+          setRefActiveWordIdx(null);
           const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
           if (name === 'NotAllowedError') {
             setRefAutoplayBlocked(true);
@@ -1155,7 +1176,18 @@ export function VoiceRecorder({
           }
         });
     }
-  }, [isPlayingRef, startTake]);
+  }, [ayahWords.length, isPlayingRef, startTake]);
+
+  // Smoothly scroll the active word into center view on multi-line ayahs
+  useEffect(() => {
+    const activeIdx =
+      isListening && liveWordCount > 0
+        ? Math.min(ayahWords.length - 1, liveWordCount - 1)
+        : refActiveWordIdx;
+    if (activeIdx === null || activeIdx < 0) return;
+    const btn = wordButtonRefs.current.get(activeIdx);
+    btn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  }, [isListening, liveWordCount, refActiveWordIdx, ayahWords.length]);
 
   function handleWordButtonClick(
     wordIdx: number,
@@ -1657,15 +1689,71 @@ export function VoiceRecorder({
           )}
 
           {ayahWords.length > 0 ? (
-            <div
-              className="flex flex-wrap justify-center items-start gap-x-4 gap-y-5"
-              dir="rtl"
-              lang="ar"
-            >
+            <div className="space-y-4">
+              {/* Live RTL Ayah Word-Segment Progress Track */}
+              {(() => {
+                const activeCursor =
+                  isListening && liveWordCount > 0
+                    ? Math.min(ayahWords.length - 1, liveWordCount - 1)
+                    : refActiveWordIdx;
+                const completedCount =
+                  isListening
+                    ? Math.max(0, liveWordCount - 1)
+                    : refActiveWordIdx !== null
+                    ? refActiveWordIdx
+                    : isFinalTake
+                    ? compositeScores.filter((s) => s.status !== 'ungraded').length
+                    : 0;
+
+                return (
+                  <div className="max-w-xl mx-auto space-y-1.5" dir="ltr">
+                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#635E56] dark:text-[#968E82] tabular-nums">
+                      <span>
+                        {activeCursor !== null
+                          ? `Word ${activeCursor + 1} of ${ayahWords.length} · ${isPlayingRef ? 'Qari Active' : 'Active'}`
+                          : isFinalTake
+                          ? `${completedCount} of ${ayahWords.length} Words Graded`
+                          : `${ayahWords.length} Words Ready`}
+                      </span>
+                      <span>RTL Sweep</span>
+                    </div>
+                    <div dir="rtl" className="grid gap-1" style={{ gridTemplateColumns: `repeat(${ayahWords.length}, minmax(0, 1fr))` }}>
+                      {ayahWords.map((_, segIdx) => {
+                        const isSegActive = activeCursor === segIdx;
+                        const isSegDone =
+                          isSegActive ? false : segIdx < completedCount;
+                        return (
+                          <div
+                            key={segIdx}
+                            className={cn(
+                              'h-1.5 rounded-[1px] transition-colors',
+                              isSegActive
+                                ? 'bg-[#B57C24]'
+                                : isSegDone
+                                ? 'bg-[#236B4E]'
+                                : 'bg-[#DCD6C8] dark:bg-[#2B2824]'
+                            )}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div
+                className="flex flex-wrap justify-center items-start gap-x-4 gap-y-5"
+                dir="rtl"
+                lang="ar"
+              >
               {ayahWords.map((rawWord, idx) => {
                 const displayWord = hideHarakat ? stripHarakat(rawWord) : rawWord;
-                const isActiveLive = isListening && idx === liveWordCount - 1;
-                const isSettled = idx < settledWordCount || isFinalTake;
+                const isActiveLive =
+                  (isListening && idx === liveWordCount - 1) || refActiveWordIdx === idx;
+                const isSettled =
+                  idx < settledWordCount ||
+                  (refActiveWordIdx !== null && idx < refActiveWordIdx) ||
+                  (isFinalTake && compositeScores[idx]?.status !== 'ungraded');
                 const composite = scoreByWord.get(idx);
                 const isMissed = isFinalTake && composite?.status === 'missed';
                 const isPolish = isFinalTake && composite?.status === 'needs_polish';
@@ -1709,6 +1797,10 @@ export function VoiceRecorder({
                     )}
                   >
                     <button
+                      ref={(el) => {
+                        if (el) wordButtonRefs.current.set(idx, el);
+                        else wordButtonRefs.current.delete(idx);
+                      }}
                       type="button"
                       onClick={() =>
                         handleWordButtonClick(idx, isMasked, rawWord, displayedRule?.kind ?? null)
@@ -1719,14 +1811,14 @@ export function VoiceRecorder({
                           : 'Tap to inspect Tajweed mechanics, 3-letter root, or replay slice'
                       }
                       className={cn(
-                        'font-quran text-[26px] sm:text-[32px] md:text-[36px] leading-[2.2] min-h-[44px] py-1.5 px-1 transition-colors border-b-2 cursor-pointer',
+                        'font-quran text-[26px] sm:text-[32px] md:text-[36px] leading-[2.2] min-h-[44px] py-1.5 px-1.5 rounded-[2px] transition-colors border-b-2 cursor-pointer',
                         isMasked && 'blur-sm opacity-30 select-none',
                         isIbtidaTarget
                           ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#181715] dark:text-[#EDE8DE]'
                           : isPlayingThisSlice
                           ? 'border-[#B57C24] text-[#B57C24]'
                           : isActiveLive
-                          ? 'border-[#B57C24] text-[#181715] dark:text-[#EDE8DE]'
+                          ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#181715] dark:text-[#EDE8DE]'
                           : isMissed
                           ? 'border-[#A8382B] text-[#A8382B]'
                           : isPolish
@@ -1755,6 +1847,35 @@ export function VoiceRecorder({
                         displayWord
                       )}
                     </button>
+
+                    {/* Live 1-6 Harakah / Madd Beat Segment Bar under active word */}
+                    {isListening &&
+                      isActiveLive &&
+                      displayedRule?.targetBeats &&
+                      displayedRule.targetBeats >= 2 && (
+                        <div
+                          dir="ltr"
+                          className="flex items-center gap-0.5 pt-0.5"
+                          aria-label={`Beat gauge target ${displayedRule.targetBeats}`}
+                        >
+                          {Array.from({
+                            length: Math.min(6, displayedRule.targetBeats),
+                          }).map((_, bIdx) => {
+                            const filled = (telemetry?.maddBeats ?? 0) >= bIdx + 0.7;
+                            return (
+                              <span
+                                key={bIdx}
+                                className={cn(
+                                  'w-2.5 h-1 rounded-[1px] transition-colors',
+                                  filled
+                                    ? 'bg-[#B57C24]'
+                                    : 'bg-[#DCD6C8] dark:bg-[#2B2824]'
+                                )}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
 
                     {(isIbtidaTarget || (showTajweedRules && (displayedRule || waqfHere))) && (
                       <div dir="ltr" className="relative flex flex-wrap items-center justify-center gap-1">
@@ -1809,6 +1930,7 @@ export function VoiceRecorder({
                   </div>
                 );
               })}
+              </div>
             </div>
           ) : (
             <p className="text-sm text-center text-[#635E56] dark:text-[#968E82]">
@@ -2148,16 +2270,62 @@ export function VoiceRecorder({
               </p>
             </div>
 
-            {/* Decoded Phonemes */}
-            {(settledText || tailText) && (
-              <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-1">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
-                  Heard · {isFinalTake ? 'Final' : 'Live'}
+            {/* Human-Readable Word-Grouped Heard Transcript */}
+            {(settledText || tailText || liveWordCount > 0 || isFinalTake) && (
+              <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-2">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
+                  <span>Heard · {isFinalTake ? 'Final' : 'Live'}</span>
+                  {userAudioUrl && <span>Tap word to replay</span>}
                 </div>
-                <p className="font-quran text-xl leading-[2.2] text-right" dir="rtl" lang="ar">
-                  <span>{settledText}</span>
-                  {tailText && <span className="opacity-50">{tailText}</span>}
-                </p>
+                <div dir="rtl" lang="ar" className="font-quran text-xl leading-[2.2] text-right flex flex-wrap justify-start gap-x-1.5 gap-y-1">
+                  {(() => {
+                    const gradedList = compositeScores.filter((s) => s.status !== 'ungraded');
+                    const visibleCount = isFinalTake
+                      ? Math.max(gradedList.length, liveWordCount, settledWordCount)
+                      : Math.max(liveWordCount, settledWordCount);
+                    const visibleWords = ayahWords.slice(0, Math.min(ayahWords.length, visibleCount));
+                    if (visibleWords.length === 0) {
+                      return <span className="text-sm font-sans text-[#635E56]">Listening…</span>;
+                    }
+                    return visibleWords.map((w, wi) => {
+                      const comp = scoreByWord.get(wi);
+                      const tone =
+                        comp?.status === 'missed'
+                          ? 'text-[#A8382B]'
+                          : comp?.status === 'needs_polish'
+                          ? 'text-[#B57C24]'
+                          : comp?.status === 'mastered'
+                          ? 'text-[#236B4E]'
+                          : 'text-[#181715] dark:text-[#EDE8DE]';
+                      return (
+                        <React.Fragment key={wi}>
+                          <button
+                            type="button"
+                            onClick={() => handleWordButtonClick(wi, false, w, null)}
+                            className={cn('hover:underline cursor-pointer', tone)}
+                          >
+                            {w}
+                          </button>
+                          {wi < visibleWords.length - 1 && (
+                            <span className="text-[#635E56] dark:text-[#968E82]">·</span>
+                          )}
+                        </React.Fragment>
+                      );
+                    });
+                  })()}
+                </div>
+
+                {!formantData && (settledText || tailText) && (
+                  <details className="pt-1 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                    <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
+                      Phoneme Stream
+                    </summary>
+                    <p className="font-mono text-xs text-[#635E56] dark:text-[#968E82] pt-1.5 break-words" dir="rtl">
+                      <span>{settledText}</span>
+                      {tailText && <span className="opacity-50">{tailText}</span>}
+                    </p>
+                  </details>
+                )}
               </div>
             )}
 
@@ -2209,6 +2377,17 @@ export function VoiceRecorder({
                       </div>
                     </div>
                   </div>
+                  {(settledText || tailText) && (
+                    <details className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                      <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
+                        Phoneme Stream
+                      </summary>
+                      <p className="font-mono text-xs text-[#635E56] dark:text-[#968E82] pt-1.5 break-words" dir="rtl">
+                        <span>{settledText}</span>
+                        {tailText && <span className="opacity-50">{tailText}</span>}
+                      </p>
+                    </details>
+                  )}
                 </div>
               </details>
             )}
