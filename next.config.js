@@ -1,4 +1,5 @@
 /** @type {import('next').NextConfig} */
+const path = require('path');
 const isNativeExport = process.env.IS_NATIVE === 'true';
 
 const withPWA = require('next-pwa')({
@@ -43,6 +44,14 @@ const withPWA = require('next-pwa')({
 });
 
 const nextConfig = {
+  webpack: (config) => {
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+      sharp$: false,
+      'onnxruntime-node$': false,
+    };
+    return config;
+  },
   ...(isNativeExport ? { output: 'export' } : {}),
   images: {
     ...(isNativeExport ? { unoptimized: true } : {}),

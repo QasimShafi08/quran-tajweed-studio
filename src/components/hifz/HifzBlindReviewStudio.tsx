@@ -31,6 +31,15 @@ import { playAudioUrlSync, stopSharedAudio, formatMicErrorMessage } from '@/lib/
 import { getFocusedVocalStream, createVocalFocusChain, type VocalFocusChain } from '@/lib/audio/micStreamManager';
 import { getTajweedModel } from '@/lib/quranlab/client';
 import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState } from '@/lib/tajweedRules';
+import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
+import {
+  alignSpokenWordsToTarget,
+  detectMutashabihatJump,
+  type QuranWordAlignmentResult,
+  type MutashabihatJumpAlert,
+} from '@/lib/audio/quranWordAligner';
+import { MUTASHABIHAT_ENTRIES } from '@/data/mutashabihat';
+import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import type { Ayah } from '@/types/quran';
 import { cn } from '@/lib/utils';
 
@@ -84,6 +93,9 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastScore, setLastScore] = useState<HifzTakeScore | null>(null);
   const [srsQueue, setSrsQueue] = useState<HifzSrsEntry[]>([]);
+  const [alignmentResult, setAlignmentResult] = useState<QuranWordAlignmentResult | null>(null);
+  const [mutashabihatAlert, setMutashabihatAlert] = useState<MutashabihatJumpAlert | null>(null);
+  const [onnxTranscript, setOnnxTranscript] = useState<string>('');
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -91,12 +103,17 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const sessionRef = useRef<any>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const onnxInFlightRef = useRef<boolean>(false);
 
   const resetMaskState = useCallback(() => {
     setRevealedSet(new Set());
     setPeekedSet(new Set());
     setLastScore(null);
     setErrorMsg(null);
+    setAlignmentResult(null);
+    setMutashabihatAlert(null);
+    setOnnxTranscript('');
   }, []);
 
   useEffect(() => {
@@ -204,13 +221,32 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     setIsListening(false);
   }, []);
 
+function mergePcmChunks(chunks: Float32Array[]): Float32Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
   const startBlindTake = useCallback(async () => {
     setErrorMsg(null);
     setLastScore(null);
     setRevealedSet(new Set());
     setPeekedSet(new Set());
+    setAlignmentResult(null);
+    setMutashabihatAlert(null);
+    setOnnxTranscript('');
+    pcmChunksRef.current = [];
+    onnxInFlightRef.current = false;
     stopSharedAudio();
     setIsPlayingQari(false);
+
+    const useOnnx = isOnnxAsrEnabled();
 
     try {
       const [model, stream] = await Promise.all([getTajweedModel(), getFocusedVocalStream()]);
@@ -231,10 +267,52 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
       });
       sessionRef.current = session;
 
+      let localRevealed = new Set<number>();
+      const latestAlignmentRef: { current: QuranWordAlignmentResult | null } = { current: null };
+      let sampleCountSinceAsr = 0;
+
+      const runOnnxAlignmentPass = async () => {
+        if (!useOnnx || onnxInFlightRef.current || pcmChunksRef.current.length === 0) return;
+        onnxInFlightRef.current = true;
+        try {
+          const merged = mergePcmChunks(pcmChunksRef.current);
+          const text = await transcribeQuranPcm16k(merged);
+          if (text) {
+            setOnnxTranscript(text);
+            const aligned = alignSpokenWordsToTarget(text, words);
+            latestAlignmentRef.current = aligned;
+            setAlignmentResult(aligned);
+            const nextRev = new Set<number>(aligned.matchedIndices);
+            localRevealed = nextRev;
+            setRevealedSet(nextRev);
+
+            const jump = detectMutashabihatJump(
+              text,
+              selectedSurah,
+              slicedRange.start,
+              MUTASHABIHAT_ENTRIES
+            );
+            setMutashabihatAlert(jump);
+          }
+        } catch {
+          // Graceful fallback to TajweedFormer aligner
+        } finally {
+          onnxInFlightRef.current = false;
+        }
+      };
+
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+        if (useOnnx) {
+          pcmChunksRef.current.push(new Float32Array(pcm16k));
+          sampleCountSinceAsr += pcm16k.length;
+          if (sampleCountSinceAsr >= 32000 && !onnxInFlightRef.current) {
+            sampleCountSinceAsr = 0;
+            void runOnnxAlignmentPass();
+          }
+        }
         try {
           session.push(pcm16k);
         } catch {
@@ -249,7 +327,6 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
       const curAnalysis = analyzeAyahTajweed(words, { surahNumber: selectedSurah, ayahNumber: ayahStart });
       let ema: TelemetryEmaState = { ghunnah: null, tafkheem: null };
       const tajweedScores: number[] = [];
-      let localRevealed = new Set<number>();
       let lastWordCount = 0;
 
       const scheduleAutoHint = () => {
@@ -265,12 +342,14 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
         const decodedWords = chunk.decoded.words ?? [];
         if (decodedWords.length > lastWordCount) {
           lastWordCount = decodedWords.length;
-          const nextRev = new Set<number>();
-          for (let i = 0; i < Math.min(words.length, decodedWords.length); i++) {
-            nextRev.add(i);
+          if (!useOnnx || !latestAlignmentRef.current) {
+            const nextRev = new Set<number>();
+            for (let i = 0; i < Math.min(words.length, decodedWords.length); i++) {
+              nextRev.add(i);
+            }
+            localRevealed = nextRev;
+            setRevealedSet(nextRev);
           }
-          localRevealed = nextRev;
-          setRevealedSet(nextRev);
           scheduleAutoHint();
         }
         const activeIdx = Math.max(0, Math.min(words.length - 1, decodedWords.length - 1));
@@ -282,6 +361,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
       }
 
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      if (useOnnx && pcmChunksRef.current.length > 0) {
+        await runOnnxAlignmentPass();
+      }
+
       const avgTajweed =
         tajweedScores.length > 0
           ? Math.round(tajweedScores.reduce((a, b) => a + b, 0) / tajweedScores.length)
@@ -291,7 +374,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
         totalWords: words.length,
         revealedCount: localRevealed.size,
         peekCount: peekedSet.size,
-        swapCount: 0,
+        swapCount: latestAlignmentRef.current ? latestAlignmentRef.current.substitutions.length : 0,
         tajweedIntegrityPct: avgTajweed,
       });
       setLastScore(finalScore);
@@ -582,28 +665,69 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
           ))}
         </div>
 
+        {/* Opt-In Browser-Local Quran ONNX ASR */}
+        <OnnxAsrOptInCard compact />
+
+        {/* Mutashabihat Jump Alert */}
+        {mutashabihatAlert && (
+          <div className="p-3.5 border border-[#A8382B] bg-[#A8382B]/10 rounded-[4px] space-y-1">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
+              <span>
+                Mutashabihat Verse Jump Detected ({mutashabihatAlert.confidencePct}% match)
+              </span>
+              <span>
+                Recited {mutashabihatAlert.jumpedTo.surahName} {mutashabihatAlert.jumpedTo.surah}:
+                {mutashabihatAlert.jumpedTo.ayah} instead of {mutashabihatAlert.expected.surah}:
+                {mutashabihatAlert.expected.ayah}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--ink-primary)]">{mutashabihatAlert.note}</p>
+          </div>
+        )}
+
         {/* Blind Ayah Stage */}
-        <div className="p-6 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px]">
+        <div className="p-6 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-4">
           <div dir="rtl" lang="ar" className="flex flex-wrap justify-center gap-x-4 gap-y-3">
             {words.map((w, idx) => {
               const disp = formatWordForBlindMode(w, idx, level, revealedSet, peekedSet);
+              const token = alignmentResult?.tokens[idx];
+              const isErrorAfterTake = !isListening && token && (token.status === 'substituted' || token.status === 'skipped');
               return (
-                <span
-                  key={idx}
-                  className={cn(
-                    'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors',
-                    disp.isPeeked
-                      ? 'border-[#B57C24] text-[#B57C24] bg-[#B57C24]/10'
-                      : disp.isRevealed
-                      ? 'border-[#236B4E] text-[#236B4E]'
-                      : 'border-dashed border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                <div key={idx} className="inline-flex flex-col items-center gap-1">
+                  <span
+                    className={cn(
+                      'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors',
+                      isErrorAfterTake
+                        ? 'border-[#A8382B] text-[#A8382B] bg-[#A8382B]/10'
+                        : disp.isPeeked
+                        ? 'border-[#B57C24] text-[#B57C24] bg-[#B57C24]/10'
+                        : disp.isRevealed
+                        ? 'border-[#236B4E] text-[#236B4E]'
+                        : 'border-dashed border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                    )}
+                  >
+                    {isErrorAfterTake ? w : disp.displayText}
+                  </span>
+                  {isErrorAfterTake && (
+                    <span dir="ltr" className="font-mono text-[9px] text-[#A8382B]">
+                      {token.status === 'substituted' ? `Heard: ${token.spokenWord}` : 'Skipped'}
+                    </span>
                   )}
-                >
-                  {disp.displayText}
-                </span>
+                </div>
               );
             })}
           </div>
+
+          {onnxTranscript && (
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                ONNX ASR Heard
+              </span>
+              <span dir="rtl" lang="ar" className="font-quran text-base text-[var(--ink-primary)]">
+                {onnxTranscript}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Transport & Peek Controls */}

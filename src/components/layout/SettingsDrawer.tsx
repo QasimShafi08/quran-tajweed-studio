@@ -6,6 +6,7 @@ import { Drawer } from '@/components/ui/Modal';
 import { RECITERS } from '@/types/quran';
 import { useAudioStore } from '@/store/audioStore';
 import { diagnoseTajweedClient } from '@/lib/quranlab/client';
+import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import { getDetectedAudioSampleRate } from '@/lib/audio/iosUnlock';
 import {
   AUDIO_INPUT_DEVICE_KEY,
@@ -265,6 +266,7 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
               <span>{sampleRateHz ? `${sampleRateHz} Hz` : 'Auto (unlock on tap)'}</span>
             </div>
           </div>
+          <OnnxAsrOptInCard compact />
         </section>
 
         {/* 4. Local-First JSON Backup & Restore */}

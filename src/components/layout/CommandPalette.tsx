@@ -22,6 +22,8 @@ import { fetchSurahList } from '@/lib/api/quran';
 import { QURANIC_ROOTS_LEXICON } from '@/data/quranicRoots';
 import { getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
 import { formatMicErrorMessage, unlockWebAudio } from '@/lib/audio/iosUnlock';
+import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
+import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
 import {
   loadQuranSearchIndex,
   matchRecitedAyah,
@@ -56,6 +58,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sessionRef = useRef<{ finish: () => Promise<unknown> } | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onnxStopRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (surahList.length === 0) {
@@ -83,6 +86,11 @@ export function CommandPalette({
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
+    if (onnxStopRef.current) {
+      const fn = onnxStopRef.current;
+      onnxStopRef.current = null;
+      await fn().catch(() => {});
+    }
     if (sessionRef.current) {
       try {
         await sessionRef.current.finish();
@@ -105,10 +113,80 @@ export function CommandPalette({
     setVoiceLoading(true);
     try {
       await unlockWebAudio();
-      const [indexEntries] = await Promise.all([
-        loadQuranSearchIndex(),
-        prefetchTajweedModel(),
-      ]);
+      const indexEntries = await loadQuranSearchIndex();
+
+      // Opt-in browser-local Quran ONNX ASR path (3–6s snippet -> Whisper Quran ONNX -> jump)
+      if (isOnnxAsrEnabled()) {
+        const stream = await getFocusedVocalStream();
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(2048, 1, 1);
+        const chunks: Float32Array[] = [];
+
+        proc.onaudioprocess = (ev) => {
+          const raw = ev.inputBuffer.getChannelData(0);
+          const ratio = ctx.sampleRate / 16000;
+          const len = Math.max(1, Math.floor(raw.length / ratio));
+          const pcm = new Float32Array(len);
+          for (let i = 0; i < len; i++) pcm[i] = raw[Math.floor(i * ratio)] ?? 0;
+          chunks.push(pcm);
+        };
+
+        source.connect(proc);
+        proc.connect(ctx.destination);
+        setVoiceLoading(false);
+        setVoiceSearching(true);
+
+        const finishOnnxSnippet = async () => {
+          if (timeoutRef.current) {
+            clearTimeout(timeoutRef.current);
+            timeoutRef.current = null;
+          }
+          proc.disconnect();
+          source.disconnect();
+          stream.getTracks().forEach((t) => t.stop());
+          if (ctx.state !== 'closed') await ctx.close().catch(() => {});
+          setVoiceSearching(false);
+          setVoiceLoading(true);
+          try {
+            let total = 0;
+            for (const c of chunks) total += c.length;
+            const merged = new Float32Array(total);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.length;
+            }
+            const rawText = await transcribeQuranPcm16k(merged);
+            const clean = normalizeArabicForSearch(rawText);
+            if (clean) setVoiceTranscript(clean);
+            const results = matchRecitedAyah(rawText, indexEntries, 5);
+            setVoiceMatches(results);
+            if (results.length === 0) {
+              setVoiceError('No clear match found. Try reciting 4–6 words clearly.');
+            } else if (results[0].confidencePct >= 72) {
+              navigateTo(results[0].href);
+            }
+          } finally {
+            setVoiceLoading(false);
+          }
+        };
+
+        onnxStopRef.current = finishOnnxSnippet;
+        timeoutRef.current = setTimeout(() => {
+          if (onnxStopRef.current) {
+            const fn = onnxStopRef.current;
+            onnxStopRef.current = null;
+            void fn();
+          }
+        }, 5500);
+        return;
+      }
+
+      await prefetchTajweedModel();
       const model = await getTajweedModel();
       setVoiceLoading(false);
 
@@ -274,7 +352,7 @@ export function CommandPalette({
             ) : (
               <Mic className="w-3.5 h-3.5 text-[#236B4E]" strokeWidth={1.75} />
             )}
-            <span>{voiceSearching ? 'Stop Mic' : 'Recite Ayah'}</span>
+            <span>{voiceSearching ? 'Stop Mic' : 'Recite to Find Ayah'}</span>
           </button>
           <button
             type="button"
