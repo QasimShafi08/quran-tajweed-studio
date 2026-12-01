@@ -5,6 +5,7 @@
 // ============================================================================
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { useQuranStore, type QuranFontSize, type DisplayMode } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
@@ -301,6 +302,13 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
             >
               Translation: {showTranslation ? 'On' : 'Off'}
             </button>
+
+            <Link
+              href="/learn?tab=hifz"
+              className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#236B4E] rounded-[2px] font-mono text-[10px] uppercase tracking-wider hover:border-[#236B4E]"
+            >
+              Hifz Blind →
+            </Link>
           </div>
         </div>
 

@@ -19,9 +19,10 @@ import { QuranicArabicStudio } from '@/components/learn/QuranicArabicStudio';
 import { HighYieldVocabStudio } from '@/components/learn/HighYieldVocabStudio';
 import { StudyPlanDashboard } from '@/components/planner/StudyPlanDashboard';
 import { RecitationMechanicsStudio } from '@/components/learn/RecitationMechanicsStudio';
+import { HifzBlindReviewStudio } from '@/components/hifz/HifzBlindReviewStudio';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 
-type LearnSectionTab = 'curriculum' | 'foundations' | 'arabic' | 'vocab' | 'planner';
+type LearnSectionTab = 'curriculum' | 'foundations' | 'hifz' | 'arabic' | 'vocab' | 'planner';
 
 function LearnQuerySync({
   onSync,
@@ -39,6 +40,7 @@ function LearnQuerySync({
     let tab: LearnSectionTab | null = null;
     if (tabParam === 'arabic') tab = 'arabic';
     else if (tabParam === 'foundations' || tabParam === 'mechanics') tab = 'foundations';
+    else if (tabParam === 'hifz' || tabParam === 'blind') tab = 'hifz';
     else if (tabParam === 'vocab' || tabParam === 'high-yield') tab = 'vocab';
     else if (tabParam === 'planner' || tabParam === 'plan' || tabParam === 'analytics') tab = 'planner';
     else if (tabParam === 'curriculum') tab = 'curriculum';
@@ -295,6 +297,18 @@ export default function LearnPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSectionTab('hifz')}
+                  className={cn(
+                    'px-3.5 py-2 sm:py-1.5 min-h-[38px] text-xs font-medium transition-colors text-center',
+                    sectionTab === 'hifz'
+                      ? 'bg-[#B57C24] text-[#FAF8F2]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  )}
+                >
+                  Hifz Review
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSectionTab('curriculum')}
                   className={cn(
                     'px-3.5 py-2 sm:py-1.5 min-h-[38px] text-xs font-medium transition-colors text-center',
@@ -342,6 +356,8 @@ export default function LearnPage() {
                 ? 'Academy · 3-Stage Quranic Arabic'
                 : sectionTab === 'foundations'
                 ? 'Academy · Core Recitation Mechanics'
+                : sectionTab === 'hifz'
+                ? 'Academy · Hifz Blind Review & Memory Recall'
                 : sectionTab === 'vocab'
                 ? 'Academy · High-Yield Vocab Vault (320 Core Roots)'
                 : sectionTab === 'planner'
@@ -892,6 +908,9 @@ export default function LearnPage() {
 
         {/* Sub-track A2: 5-Pillar Core Recitation Mechanics */}
         {sectionTab === 'foundations' && <RecitationMechanicsStudio />}
+
+        {/* Sub-track A3: Hifz Blind Review Studio */}
+        {sectionTab === 'hifz' && <HifzBlindReviewStudio />}
 
         {/* Sub-track B: 3-Stage Quranic Arabic Engine & FSRS Trainer */}
         {sectionTab === 'arabic' && (

@@ -1,0 +1,486 @@
+'use client';
+
+// ============================================================================
+// components/hifz/HifzBlindReviewStudio.tsx — 3-Level Blind Hifz Recall,
+// Live Voice-Triggered Word Reveal, 3s Silence Auto-Hint & SRS Queue
+// ============================================================================
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Eye, Mic, Square, Play, RotateCcw, AlertCircle, ArrowRight } from 'lucide-react';
+import {
+  formatWordForBlindMode,
+  loadHifzSrsQueue,
+  saveHifzReviewResult,
+  scoreHifzTake,
+  HIFZ_UPDATED_EVENT,
+  type BlindnessLevel,
+  type HifzSrsEntry,
+  type HifzTakeScore,
+} from '@/lib/hifz/hifzReviewEngine';
+import { fetchSurah } from '@/lib/api/quran';
+import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
+import { playAudioUrlSync, stopSharedAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { getFocusedVocalStream, createVocalFocusChain, type VocalFocusChain } from '@/lib/audio/micStreamManager';
+import { getTajweedModel } from '@/lib/quranlab/client';
+import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState } from '@/lib/tajweedRules';
+import type { Ayah } from '@/types/quran';
+import { cn } from '@/lib/utils';
+
+const STARTER_AYAHS: Record<string, { surah: number; ayah: number; label: string; arabic: string }> = {
+  '1:2': { surah: 1, ayah: 2, label: 'Al-Fatihah 1:2', arabic: 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ' },
+  '1:5': { surah: 1, ayah: 5, label: 'Al-Fatihah 1:5', arabic: 'إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ' },
+  '112:1': { surah: 112, ayah: 1, label: 'Al-Ikhlas 112:1', arabic: 'قُلْ هُوَ اللَّهُ أَحَدٌ' },
+  '113:1': { surah: 113, ayah: 1, label: 'Al-Falaq 113:1', arabic: 'قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ' },
+  '114:1': { surah: 114, ayah: 1, label: 'An-Nas 114:1', arabic: 'قُلْ أَعُوذُ بِرَبِّ النَّاسِ' },
+};
+
+function downsampleMonoPCM(input: Float32Array, sourceRate: number, targetRate = 16000): Float32Array {
+  if (sourceRate === targetRate) return input;
+  const ratio = sourceRate / targetRate;
+  const newLength = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    out[i] = input[Math.floor(i * ratio)] ?? 0;
+  }
+  return out;
+}
+
+export function HifzBlindReviewStudio() {
+  const [selectedSurah, setSelectedSurah] = useState(1);
+  const [selectedAyah, setSelectedAyah] = useState(2);
+  const [ayahs, setAyahs] = useState<Ayah[]>([]);
+  const [level, setLevel] = useState<BlindnessLevel>('first_word');
+  const [autoHintOnSilence, setAutoHintOnSilence] = useState(true);
+
+  const [revealedSet, setRevealedSet] = useState<Set<number>>(new Set());
+  const [peekedSet, setPeekedSet] = useState<Set<number>>(new Set());
+  const [isListening, setIsListening] = useState(false);
+  const [isPlayingQari, setIsPlayingQari] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastScore, setLastScore] = useState<HifzTakeScore | null>(null);
+  const [srsQueue, setSrsQueue] = useState<HifzSrsEntry[]>([]);
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const ctxRef = useRef<AudioContext | null>(null);
+  const chainRef = useRef<VocalFocusChain | null>(null);
+  const procRef = useRef<ScriptProcessorNode | null>(null);
+  const sessionRef = useRef<any>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setSrsQueue(loadHifzSrsQueue());
+    const onUpdate = () => setSrsQueue(loadHifzSrsQueue());
+    window.addEventListener(HIFZ_UPDATED_EVENT, onUpdate);
+    return () => {
+      window.removeEventListener(HIFZ_UPDATED_EVENT, onUpdate);
+      stopSharedAudio();
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSurah(selectedSurah)
+      .then((res) => {
+        if (!active) return;
+        setAyahs(res.ayahs);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedSurah]);
+
+  const activeArabic = useMemo(() => {
+    const found = ayahs.find((a) => a.numberInSurah === selectedAyah);
+    if (found?.text) return found.text;
+    const starter = STARTER_AYAHS[`${selectedSurah}:${selectedAyah}`];
+    return starter?.arabic ?? 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ';
+  }, [ayahs, selectedSurah, selectedAyah]);
+
+  const words = useMemo(() => activeArabic.trim().split(/\s+/).filter(Boolean), [activeArabic]);
+
+  const resetMaskState = useCallback(() => {
+    setRevealedSet(new Set());
+    setPeekedSet(new Set());
+    setLastScore(null);
+    setErrorMsg(null);
+  }, []);
+
+  const handlePeekNextWord = useCallback(() => {
+    for (let i = 0; i < words.length; i++) {
+      if (!revealedSet.has(i) && !peekedSet.has(i)) {
+        if (level === 'first_word' && i === 0) continue;
+        setPeekedSet((prev) => new Set(prev).add(i));
+        break;
+      }
+    }
+  }, [level, peekedSet, revealedSet, words.length]);
+
+  const stopBlindTake = useCallback(() => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    try {
+      sessionRef.current?.finish?.();
+    } catch {
+      // ignore
+    }
+    chainRef.current?.disconnect();
+    chainRef.current = null;
+    procRef.current?.disconnect();
+    procRef.current = null;
+    if (ctxRef.current && ctxRef.current.state !== 'closed') {
+      ctxRef.current.close().catch(() => {});
+      ctxRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setIsListening(false);
+  }, []);
+
+  const startBlindTake = useCallback(async () => {
+    setErrorMsg(null);
+    setLastScore(null);
+    setRevealedSet(new Set());
+    setPeekedSet(new Set());
+    stopSharedAudio();
+    setIsPlayingQari(false);
+
+    try {
+      const [model, stream] = await Promise.all([getTajweedModel(), getFocusedVocalStream()]);
+      streamRef.current = stream;
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      ctxRef.current = ctx;
+      const chain = createVocalFocusChain(ctx, stream);
+      chainRef.current = chain;
+
+      const session = model.session({
+        sampleRate: 16000,
+        endOnSilenceMs: 2200,
+        heads: ['log_probs', 'inter1_log_probs', 'timing_log_probs', 'attr_ghunna', 'attr_tafkheem'],
+      });
+      sessionRef.current = session;
+
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        const raw = ev.inputBuffer.getChannelData(0);
+        const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+        try {
+          session.push(pcm16k);
+        } catch {
+          // ignore
+        }
+      };
+      chain.outputNode.connect(proc);
+      proc.connect(ctx.destination);
+      procRef.current = proc;
+      setIsListening(true);
+
+      const curAnalysis = analyzeAyahTajweed(words, { surahNumber: selectedSurah, ayahNumber: selectedAyah });
+      let ema: TelemetryEmaState = { ghunnah: null, tafkheem: null };
+      const tajweedScores: number[] = [];
+      let localRevealed = new Set<number>();
+      let lastWordCount = 0;
+
+      const scheduleAutoHint = () => {
+        if (!autoHintOnSilence) return;
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => {
+          handlePeekNextWord();
+        }, 3000);
+      };
+      scheduleAutoHint();
+
+      for await (const chunk of session.chunks) {
+        const decodedWords = chunk.decoded.words ?? [];
+        if (decodedWords.length > lastWordCount) {
+          lastWordCount = decodedWords.length;
+          const nextRev = new Set<number>();
+          for (let i = 0; i < Math.min(words.length, decodedWords.length); i++) {
+            nextRev.add(i);
+          }
+          localRevealed = nextRev;
+          setRevealedSet(nextRev);
+          scheduleAutoHint();
+        }
+        const activeIdx = Math.max(0, Math.min(words.length - 1, decodedWords.length - 1));
+        const snap = extract20msFrameTelemetry(chunk, curAnalysis.words[activeIdx]?.rules ?? [], ema);
+        ema = snap.ema;
+        if (snap.ghunnahPct !== null) tajweedScores.push(snap.ghunnahPct);
+        if (snap.tafkheemPct !== null) tajweedScores.push(snap.tafkheemPct);
+        if (chunk.decoded.isFinal) break;
+      }
+
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      const avgTajweed =
+        tajweedScores.length > 0
+          ? Math.round(tajweedScores.reduce((a, b) => a + b, 0) / tajweedScores.length)
+          : 92;
+
+      const finalScore = scoreHifzTake({
+        totalWords: words.length,
+        revealedCount: localRevealed.size,
+        peekCount: peekedSet.size,
+        swapCount: 0,
+        tajweedIntegrityPct: avgTajweed,
+      });
+      setLastScore(finalScore);
+      setSrsQueue(
+        saveHifzReviewResult({
+          surah: selectedSurah,
+          ayahStart: selectedAyah,
+          ayahEnd: selectedAyah,
+          level,
+          memoryRecallPct: finalScore.memoryRecallPct,
+          tajweedIntegrityPct: finalScore.tajweedIntegrityPct,
+        })
+      );
+      stopBlindTake();
+    } catch (err) {
+      setErrorMsg(formatMicErrorMessage(err));
+      stopBlindTake();
+    }
+  }, [autoHintOnSilence, handlePeekNextWord, level, peekedSet.size, selectedAyah, selectedSurah, stopBlindTake, words]);
+
+  const handleHearQari = () => {
+    setErrorMsg(null);
+    if (isPlayingQari) {
+      stopSharedAudio();
+      setIsPlayingQari(false);
+      return;
+    }
+    const urls = getAyahAudioCandidateUrls('Husary_128kbps', selectedSurah, selectedAyah);
+    setIsPlayingQari(true);
+    playAudioUrlSync(urls[0], {
+      fallbackUrls: urls.slice(1),
+      onPlaying: () => setIsPlayingQari(true),
+      onEnded: () => setIsPlayingQari(false),
+      onBlocked: () => {
+        setIsPlayingQari(false);
+        setErrorMsg('Playback blocked by browser autoplay policy—tap Hear Qari again.');
+      },
+      onError: () => {
+        setIsPlayingQari(false);
+        setErrorMsg('Qari reference stream unavailable right now.');
+      },
+    });
+  };
+
+  return (
+    <div className="space-y-6" dir="ltr">
+      {/* Controls & Blindness Level Selector */}
+      <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
+          <div>
+            <div className="font-mono text-[10px] uppercase tracking-widest text-[var(--accent-brass)]">
+              Hifz Blind Review · Progressive Memory Recall
+            </div>
+            <h2 className="font-serif text-xl font-semibold">Recite from Memory</h2>
+          </div>
+
+          {/* Starter Quick Picks */}
+          <div className="flex flex-wrap gap-1.5">
+            {Object.values(STARTER_AYAHS).map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                onClick={() => {
+                  setSelectedSurah(s.surah);
+                  setSelectedAyah(s.ayah);
+                  resetMaskState();
+                }}
+                className={cn(
+                  'px-2.5 py-1 border rounded-[3px] font-mono text-[10px] transition-colors',
+                  selectedSurah === s.surah && selectedAyah === s.ayah
+                    ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+                )}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3 Progressive Blindness Levels */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(
+            [
+              { id: 'first_word', label: '1. First-Word Anchor', desc: 'Shows Word 1 only' },
+              { id: 'first_letter', label: '2. First-Letter Cue', desc: 'Initial letter per word' },
+              { id: 'pure_blind', label: '3. Pure Blind Recall', desc: '100% hidden text' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                setLevel(m.id);
+                resetMaskState();
+              }}
+              className={cn(
+                'p-3 text-left border rounded-[4px] transition-colors',
+                level === m.id
+                  ? 'border-[#236B4E] bg-[#236B4E]/10'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
+              )}
+            >
+              <div className="text-xs font-semibold">{m.label}</div>
+              <div className="font-mono text-[10px] text-[var(--ink-secondary)]">{m.desc}</div>
+            </button>
+          ))}
+        </div>
+
+        {/* Blind Ayah Stage */}
+        <div className="p-6 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px]">
+          <div dir="rtl" lang="ar" className="flex flex-wrap justify-center gap-x-4 gap-y-3">
+            {words.map((w, idx) => {
+              const disp = formatWordForBlindMode(w, idx, level, revealedSet, peekedSet);
+              return (
+                <span
+                  key={idx}
+                  className={cn(
+                    'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors',
+                    disp.isPeeked
+                      ? 'border-[#B57C24] text-[#B57C24] bg-[#B57C24]/10'
+                      : disp.isRevealed
+                      ? 'border-[#236B4E] text-[#236B4E]'
+                      : 'border-dashed border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                  )}
+                >
+                  {disp.displayText}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Transport & Peek Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => (isListening ? stopBlindTake() : startBlindTake())}
+              className={cn(
+                'min-h-[44px] px-4 py-2 border rounded-[4px] inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider font-medium',
+                isListening
+                  ? 'border-[#A8382B] bg-[#A8382B] text-[#FAF8F2]'
+                  : 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+              )}
+            >
+              {isListening ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
+              <span>{isListening ? 'Stop & Score' : 'Recite Blind'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePeekNextWord}
+              className="min-h-[44px] px-3 py-2 border border-[#B57C24] text-[#B57C24] bg-[var(--bg-canvas)] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Peek Next Word</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleHearQari}
+              className="min-h-[44px] px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs"
+            >
+              <Play className="w-3.5 h-3.5 text-[#B57C24]" />
+              <span>{isPlayingQari ? 'Stop Qari' : 'Hear Qari'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetMaskState}
+              className="min-h-[44px] px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] inline-flex items-center gap-1 font-mono text-xs text-[var(--ink-secondary)]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAutoHintOnSilence((v) => !v)}
+            className={cn(
+              'px-2.5 py-1.5 border rounded-[3px] font-mono text-[10px] uppercase tracking-wider',
+              autoHintOnSilence
+                ? 'border-[#B57C24]/60 bg-[#B57C24]/10 text-[#B57C24]'
+                : 'border-[var(--border-hairline)] text-[var(--ink-secondary)]'
+            )}
+          >
+            3s Silence Hint: {autoHintOnSilence ? 'On' : 'Off'}
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="p-3 border border-[#A8382B] bg-[#A8382B]/5 text-xs text-[#A8382B] flex items-center gap-2 rounded-[4px]">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Scorecard */}
+        {lastScore && (
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)]">
+            <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px]">
+              <div className="font-mono text-[10px] uppercase text-[var(--ink-secondary)]">
+                Memory Recall %
+              </div>
+              <div className="font-mono text-2xl font-semibold tabular-nums text-[#236B4E]">
+                {lastScore.memoryRecallPct}%
+              </div>
+            </div>
+            <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px]">
+              <div className="font-mono text-[10px] uppercase text-[var(--ink-secondary)]">
+                Tajweed Integrity %
+              </div>
+              <div className="font-mono text-2xl font-semibold tabular-nums text-[#B57C24]">
+                {lastScore.tajweedIntegrityPct}%
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Hifz Spaced-Repetition Queue */}
+      <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--ink-secondary)]">
+            Hifz Spaced-Repetition Queue ({srsQueue.length})
+          </span>
+          <Link
+            href={`/surah/${selectedSurah}?ayah=${selectedAyah}&mode=recite`}
+            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#236B4E] hover:underline"
+          >
+            <span>Open in Mushaf Masked Mode</span>
+            <ArrowRight className="w-3 h-3" />
+          </Link>
+        </div>
+        {srsQueue.length === 0 ? (
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Complete a blind recall take above to schedule spaced-repetition Hifz reviews.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {srsQueue.slice(0, 6).map((item) => (
+              <div key={item.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                <span className="font-mono font-semibold">
+                  Surah {item.surah}:{item.ayahStart} ({item.level.replace('_', ' ')})
+                </span>
+                <span className="font-mono tabular-nums text-[var(--ink-secondary)]">
+                  Recall {item.memoryRecallPct}% · Tajweed {item.tajweedIntegrityPct}% · Next {item.intervalDays}d
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

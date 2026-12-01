@@ -45,9 +45,12 @@
     "src/data/maqamCurriculum.ts",
     "src/lib/audio/qariAudioResolver.ts",
     "src/lib/audio/ayahTimingEstimator.ts",
+    "src/lib/hifz/hifzReviewEngine.ts",
+    "src/data/tajweedRuleAudioExamples.ts",
     "src/lib/__tests__/tajweedExceptions.test.ts",
     "src/lib/__tests__/recitationMechanics.test.ts",
     "src/lib/__tests__/qariAudioResolver.test.ts",
-    "src/lib/__tests__/ayahTimingEstimator.test.ts"
+    "src/lib/__tests__/ayahTimingEstimator.test.ts",
+    "src/lib/__tests__/hifzReview.test.ts"
   ]
 }

@@ -26,6 +26,8 @@ import {
 import { classifyMuslimRnjEnding } from '@/data/quranicArabicCurriculum';
 import { TAJWEED_SYLLABUS } from '@/data/tajweedSyllabus';
 import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
+import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
+import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
 import { cn } from '@/lib/utils';
 
 function findWhyItHappensForRule(ruleKind?: string | null): string | null {
@@ -52,6 +54,7 @@ export function WordInspectorDrawer() {
   const [selectedRule, setSelectedRule] = useState<DetectedTajweedRule | null>(null);
   const [morphology, setMorphology] = useState<WordMorphologyAnalysis | null>(null);
   const [isPlayingQari, setIsPlayingQari] = useState(false);
+  const [playingRuleSample, setPlayingRuleSample] = useState<'rule' | 'contrast' | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const detectedRules = useMemo(() => {
@@ -324,6 +327,69 @@ export function WordInspectorDrawer() {
                       ))}
                     </div>
                   )}
+
+                  {activeRule && (() => {
+                    const ex = getRuleAudioExample(
+                      activeRule.kind,
+                      wordInspectorPayload.surahNumber,
+                      wordInspectorPayload.ayahNumber
+                    );
+                    const playExampleOrContrast = (mode: 'rule' | 'contrast') => {
+                      if (playingRuleSample === mode) {
+                        stopSharedAudio();
+                        setPlayingRuleSample(null);
+                        return;
+                      }
+                      setIsPlayingQari(false);
+                      const target = mode === 'contrast' && ex.contrastAyah ? ex.contrastAyah : ex;
+                      const urls = getAyahAudioCandidateUrls('Husary_128kbps', target.surah, target.ayah);
+                      const total = Math.max(1, target.totalWordsInAyah);
+                      setPlayingRuleSample(mode);
+                      playAudioUrlSync(urls[0], {
+                        fallbackUrls: urls.slice(1),
+                        sliceRatio: {
+                          startRatio: target.startWordIndex / total,
+                          endRatio: Math.min(1, (target.endWordIndex + 1) / total),
+                        },
+                        onPlaying: () => setPlayingRuleSample(mode),
+                        onEnded: () => setPlayingRuleSample(null),
+                        onBlocked: () => setPlayingRuleSample(null),
+                        onError: () => setPlayingRuleSample(null),
+                      });
+                    };
+
+                    return (
+                      <div className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => playExampleOrContrast('rule')}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#236B4E] text-[#236B4E] font-mono text-[10px] uppercase tracking-wider rounded-[2px] hover:bg-[#236B4E]/10"
+                        >
+                          {playingRuleSample === 'rule' ? (
+                            <Square className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Play className="w-3 h-3 fill-current" />
+                          )}
+                          <span>Hear Rule Example ({ex.surah}:{ex.ayah})</span>
+                        </button>
+
+                        {ex.contrastAyah && (
+                          <button
+                            type="button"
+                            onClick={() => playExampleOrContrast('contrast')}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#B57C24] text-[#B57C24] font-mono text-[10px] uppercase tracking-wider rounded-[2px] hover:bg-[#B57C24]/10"
+                          >
+                            {playingRuleSample === 'contrast' ? (
+                              <Square className="w-3 h-3 fill-current" />
+                            ) : (
+                              <Play className="w-3 h-3 fill-current" />
+                            )}
+                            <span>{ex.contrastAyah.label}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] flex items-center justify-between">
                     <Link

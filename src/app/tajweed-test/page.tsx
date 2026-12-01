@@ -41,6 +41,8 @@ import {
 } from '@/lib/tajweedTest';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
+import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
+import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -137,8 +139,10 @@ export default function ComprehensiveTajweedTestPage() {
   const [tailText, setTailText] = useState('');
   const [telemetry, setTelemetry] = useState<FrameTelemetry | null>(null);
 
-  // Post-take reference playback
+  // Post-take & inline rule reference playback
   const [isPlayingRef, setIsPlayingRef] = useState(false);
+  const [playingRuleMode, setPlayingRuleMode] = useState<'example' | 'contrast' | null>(null);
+  const [exampleSliceMode, setExampleSliceMode] = useState<'phrase' | 'full'>('phrase');
   const [refAudioError, setRefAudioError] = useState<string | null>(null);
 
   const modelRef = useRef<Awaited<ReturnType<typeof getTajweedModel>> | null>(null);
@@ -614,6 +618,52 @@ export default function ComprehensiveTajweedTestPage() {
       setViewMode('exam');
     },
     [isListening]
+  );
+
+  const currentRuleAudio = useMemo(
+    () => getRuleAudioExample(currentStage.id, currentStage.surah, currentStage.ayah),
+    [currentStage.id, currentStage.surah, currentStage.ayah]
+  );
+
+  const handlePlayRuleAudio = useCallback(
+    (which: 'example' | 'contrast') => {
+      setRefAudioError(null);
+      unlockAudioSync();
+      if (playingRuleMode === which) {
+        stopSharedAudio();
+        setPlayingRuleMode(null);
+        return;
+      }
+      setIsPlayingRef(false);
+      const target =
+        which === 'contrast' && currentRuleAudio.contrastAyah
+          ? currentRuleAudio.contrastAyah
+          : currentRuleAudio;
+      const urls = getAyahAudioCandidateUrls('Husary_128kbps', target.surah, target.ayah);
+      const total = Math.max(1, target.totalWordsInAyah);
+      setPlayingRuleMode(which);
+      refAudioRef.current = playAudioUrlSync(urls[0], {
+        fallbackUrls: urls.slice(1),
+        sliceRatio:
+          exampleSliceMode === 'phrase'
+            ? {
+                startRatio: target.startWordIndex / total,
+                endRatio: Math.min(1, (target.endWordIndex + 1) / total),
+              }
+            : undefined,
+        onPlaying: () => setPlayingRuleMode(which),
+        onEnded: () => setPlayingRuleMode(null),
+        onBlocked: () => {
+          setPlayingRuleMode(null);
+          setRefAudioError('Playback blocked by browser autoplay policy—tap Hear Rule Example again.');
+        },
+        onError: () => {
+          setPlayingRuleMode(null);
+          setRefAudioError('Al-Husary audio stream unavailable right now.');
+        },
+      });
+    },
+    [currentRuleAudio, exampleSliceMode, playingRuleMode]
   );
 
   const toggleReferenceAudio = useCallback(() => {
@@ -1166,8 +1216,8 @@ export default function ComprehensiveTajweedTestPage() {
                 </div>
               </div>
 
-              {/* Unbroken Uthmani Verse Reading Frame */}
-              <div className="py-6 sm:py-8 px-4 sm:px-6 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816]">
+              {/* Unbroken Uthmani Verse Reading Frame + Inline Qari Rule Example */}
+              <div className="py-6 sm:py-8 px-4 sm:px-6 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] space-y-4">
                 <p
                   dir="rtl"
                   lang="ar"
@@ -1180,6 +1230,66 @@ export default function ComprehensiveTajweedTestPage() {
                     </React.Fragment>
                   ))}
                 </p>
+
+                <div
+                  dir="ltr"
+                  className="pt-3 border-t border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePlayRuleAudio('example')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] border border-[#236B4E] bg-[#236B4E] text-[#F6F3EC] font-mono text-[11px] uppercase tracking-wider rounded-[2px] hover:opacity-90"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>
+                        {playingRuleMode === 'example'
+                          ? 'Stop Rule Example'
+                          : 'Hear Rule Example'}
+                      </span>
+                    </button>
+
+                    {currentRuleAudio.contrastAyah && (
+                      <button
+                        type="button"
+                        onClick={() => handlePlayRuleAudio('contrast')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] border border-[#B57C24] bg-transparent text-[#B57C24] font-mono text-[11px] uppercase tracking-wider rounded-[2px] hover:bg-[#B57C24]/10"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>
+                          {playingRuleMode === 'contrast'
+                            ? 'Stop Contrast'
+                            : `Compare Contrast (${currentRuleAudio.contrastAyah.label.replace('Contrast: ', '')})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="inline-flex border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setExampleSliceMode('phrase')}
+                      className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider ${
+                        exampleSliceMode === 'phrase'
+                          ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                          : 'bg-[#F6F3EC] dark:bg-[#121110] text-[#635E56]'
+                      }`}
+                    >
+                      Rule Phrase
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExampleSliceMode('full')}
+                      className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider border-l border-[#DCD6C8] dark:border-[#2B2824] ${
+                        exampleSliceMode === 'full'
+                          ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                          : 'bg-[#F6F3EC] dark:bg-[#121110] text-[#635E56]'
+                      }`}
+                    >
+                      Full Ayah
+                    </button>
+                  </div>
+                </div>
               </div>
 
               {/* Reference Examples (for Mufradat / Saktat / Mutlaq / Lazim) */}

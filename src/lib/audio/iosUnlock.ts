@@ -107,6 +107,7 @@ export interface SyncPlayAudioOptions {
   playbackRate?: number;
   volume?: number;
   fallbackUrls?: string[];
+  sliceRatio?: { startRatio: number; endRatio: number };
   onEnded?: () => void;
   onError?: () => void;
   onBlocked?: () => void;
@@ -141,7 +142,31 @@ export function playAudioUrlSync(
   el.muted = false;
   el.playbackRate = options.playbackRate ?? 1.0;
   el.volume = options.volume ?? 1.0;
+  el.onloadedmetadata = () => {
+    if (
+      currentActiveSessionId === sessionId &&
+      options.sliceRatio &&
+      Number.isFinite(el.duration) &&
+      el.duration > 0
+    ) {
+      el.currentTime = Math.max(0, options.sliceRatio.startRatio * el.duration);
+    }
+  };
+  el.ontimeupdate = () => {
+    if (
+      currentActiveSessionId === sessionId &&
+      options.sliceRatio &&
+      Number.isFinite(el.duration) &&
+      el.duration > 0 &&
+      el.currentTime >= options.sliceRatio.endRatio * el.duration
+    ) {
+      el.pause();
+      el.ontimeupdate = null;
+      options.onEnded?.();
+    }
+  };
   el.onended = () => {
+    el.ontimeupdate = null;
     if (currentActiveSessionId === sessionId) options.onEnded?.();
   };
 
