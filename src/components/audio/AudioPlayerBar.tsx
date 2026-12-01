@@ -119,7 +119,7 @@ export const AudioPlayerBar: React.FC = () => {
 
   return (
     <footer
-      className="fixed bottom-0 left-0 right-0 z-40 bg-obsidian-900 border-t border-slate-800/80 shadow-2xl text-sand-100"
+      className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] md:bottom-0 left-0 right-0 z-40 bg-obsidian-900 border-t border-slate-800/80 shadow-2xl text-sand-100"
       dir="ltr"
     >
       {/* Precision Progress Track with Antique Gold Fill */}
@@ -140,9 +140,9 @@ export const AudioPlayerBar: React.FC = () => {
         />
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2 sm:py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4">
         {/* Track Designation & Maqam Classification */}
-        <div className="flex items-center gap-4 min-w-[200px]">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1 sm:flex-none sm:min-w-[200px]">
           <div>
             <div className="flex items-center gap-2">
               <span className="font-ceremonial text-xs uppercase tracking-wider text-sand-100">
@@ -216,12 +216,12 @@ export const AudioPlayerBar: React.FC = () => {
         </div>
 
         {/* Right Tools: Reciter, Qira'at Picker, Speed, Loop, Volume */}
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0 flex-wrap sm:flex-nowrap justify-end">
           {/* Loop Mode Pill */}
           <button
             type="button"
             onClick={cycleLoopMode}
-            className={`px-2 py-1 text-[11px] font-sans uppercase tracking-wider border transition-colors ${
+            className={`px-2 py-1 text-[11px] font-sans uppercase tracking-wider border transition-colors whitespace-nowrap ${
               loopMode !== 'none'
                 ? 'border-gold-antique/60 bg-gold-antique/10 text-gold-antique'
                 : 'border-slate-800 text-sand-400 hover:text-sand-200'
@@ -255,7 +255,7 @@ export const AudioPlayerBar: React.FC = () => {
             </button>
 
             {isQiraatMenuOpen && (
-              <div className="absolute right-0 bottom-full mb-2 w-56 bg-obsidian-900 border border-slate-800 shadow-2xl p-2 space-y-1">
+              <div className="absolute right-0 bottom-full mb-2 w-[min(14rem,calc(100vw-2rem))] bg-obsidian-900 border border-slate-800 shadow-2xl p-2 space-y-1">
                 <div className="text-[10px] uppercase font-ceremonial text-gold-muted px-2 py-1 border-b border-slate-800/60">
                   Select Qira'at
                 </div>
@@ -294,7 +294,7 @@ export const AudioPlayerBar: React.FC = () => {
             </button>
 
             {isReciterMenuOpen && (
-              <div className="absolute right-0 bottom-full mb-2 w-64 bg-obsidian-900 border border-slate-800 shadow-2xl p-2 space-y-1">
+              <div className="absolute right-0 bottom-full mb-2 w-[min(16rem,calc(100vw-2rem))] bg-obsidian-900 border border-slate-800 shadow-2xl p-2 space-y-1">
                 <div className="text-[10px] uppercase font-ceremonial text-gold-muted px-2 py-1 border-b border-slate-800/60">
                   Reciters (Qurra')
                 </div>

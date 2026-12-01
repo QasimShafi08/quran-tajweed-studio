@@ -10,24 +10,26 @@ interface BadgeProps {
 }
 
 const variantClasses: Record<string, string> = {
-  default: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
-  gold: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-  emerald: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
-  purple: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
-  blue: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
-  red: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
-  orange: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
-  outline: 'border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300',
+  default: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border border-[var(--border-hairline)]',
+  gold: 'bg-[#B57C24]/10 text-[#B57C24] dark:text-[#C2A670] border border-[#B57C24]/40',
+  emerald: 'bg-[#236B4E]/10 text-[#236B4E] dark:text-[#6EE7B7] border border-[#236B4E]/40',
+  purple: 'bg-[#2B5B84]/10 text-[#2B5B84] dark:text-[#93C5FD] border border-[#2B5B84]/40',
+  blue: 'bg-[#2B5B84]/10 text-[#2B5B84] dark:text-[#93C5FD] border border-[#2B5B84]/40',
+  red: 'bg-[#A8382B]/10 text-[#A8382B] dark:text-[#FCA5A5] border border-[#A8382B]/40',
+  orange: 'bg-[#B57C24]/10 text-[#B57C24] dark:text-[#C2A670] border border-[#B57C24]/40',
+  outline: 'border border-[var(--border-hairline)] text-[var(--ink-secondary)] bg-transparent',
 };
 
 export function Badge({ children, variant = 'default', size = 'sm', className }: BadgeProps) {
   return (
-    <span className={cn(
-      'inline-flex items-center font-medium rounded-full',
-      size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-sm',
-      variantClasses[variant],
-      className
-    )}>
+    <span
+      className={cn(
+        'inline-flex items-center font-mono rounded-[4px] uppercase tracking-wider',
+        size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs',
+        variantClasses[variant],
+        className
+      )}
+    >
       {children}
     </span>
   );
@@ -44,19 +46,26 @@ interface TabsProps {
 export function Tabs({ tabs, activeTab, onChange, className, variant = 'underline' }: TabsProps) {
   if (variant === 'pill') {
     return (
-      <div className={cn('flex items-center gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-xl', className)}>
+      <div
+        className={cn(
+          'inline-flex items-center border border-[var(--border-hairline)] bg-[var(--bg-subtle)] rounded-[4px] overflow-hidden',
+          className
+        )}
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
+            type="button"
             onClick={() => onChange(tab.id)}
             className={cn(
-              'flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-all',
+              'flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium transition-colors',
               activeTab === tab.id
-                ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
-                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                ? 'bg-[var(--ink-primary)] text-[var(--bg-elevated)]'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             )}
           >
-            {tab.icon}{tab.label}
+            {tab.icon}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -64,19 +73,21 @@ export function Tabs({ tabs, activeTab, onChange, className, variant = 'underlin
   }
 
   return (
-    <div className={cn('flex items-center border-b border-gray-200 dark:border-gray-700', className)}>
+    <div className={cn('flex items-center border-b border-[var(--border-hairline)]', className)}>
       {tabs.map((tab) => (
         <button
           key={tab.id}
+          type="button"
           onClick={() => onChange(tab.id)}
           className={cn(
-            'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors -mb-px',
+            'flex items-center gap-1.5 px-4 py-3 min-h-[44px] text-xs font-mono uppercase tracking-wider border-b-2 transition-colors -mb-px',
             activeTab === tab.id
-              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400 dark:border-emerald-400'
-              : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
+              ? 'border-[var(--accent-brass)] text-[var(--ink-primary)] font-semibold'
+              : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
           )}
         >
-          {tab.icon}{tab.label}
+          {tab.icon}
+          {tab.label}
         </button>
       ))}
     </div>
@@ -93,25 +104,25 @@ interface ProgressBarProps {
 }
 
 const progressVariants: Record<string, string> = {
-  emerald: 'bg-emerald-500',
-  gold: 'bg-amber-500',
-  blue: 'bg-blue-500',
-  purple: 'bg-purple-500',
+  emerald: 'bg-[#236B4E]',
+  gold: 'bg-[#B57C24]',
+  blue: 'bg-[#2B5B84]',
+  purple: 'bg-[#A58A58]',
 };
 
 export function ProgressBar({ value, variant = 'emerald', size = 'md', showLabel, label, className }: ProgressBarProps) {
-  const h = size === 'sm' ? 'h-1' : size === 'md' ? 'h-2' : 'h-3';
+  const h = size === 'sm' ? 'h-1' : size === 'md' ? 'h-1.5' : 'h-2';
   return (
     <div className={cn('w-full', className)}>
       {(showLabel || label) && (
-        <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mb-1">
+        <div className="flex justify-between font-mono text-[11px] tabular-nums text-[var(--ink-secondary)] mb-1">
           <span>{label}</span>
           {showLabel && <span>{Math.round(value)}%</span>}
         </div>
       )}
-      <div className={cn('w-full bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden', h)}>
+      <div className={cn('w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden', h)}>
         <div
-          className={cn('h-full rounded-full transition-all duration-500', progressVariants[variant])}
+          className={cn('h-full transition-all duration-300', progressVariants[variant])}
           style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
         />
       </div>
@@ -122,7 +133,7 @@ export function ProgressBar({ value, variant = 'emerald', size = 'md', showLabel
 export function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
   const s = size === 'sm' ? 'w-4 h-4' : size === 'md' ? 'w-6 h-6' : 'w-8 h-8';
   return (
-    <svg className={cn('animate-spin text-emerald-600', s, className)} fill="none" viewBox="0 0 24 24">
+    <svg className={cn('animate-spin text-[#236B4E]', s, className)} fill="none" viewBox="0 0 24 24">
       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
     </svg>

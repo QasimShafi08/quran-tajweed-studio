@@ -15,7 +15,7 @@ import type {
   ReadingProgress,
 } from '@/types/quran';
 
-export type DisplayMode = 'continuous' | 'ayah';
+export type DisplayMode = 'continuous' | 'ayah' | 'page';
 export type QuranFontSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface QuranState {
@@ -35,6 +35,7 @@ export interface QuranState {
   fontSize: QuranFontSize;
   displayMode: DisplayMode;
   showTajweed: boolean;
+  showComprehension: boolean;
   showTranslation: boolean;
   showTafsir: boolean;
   showWordByWord: boolean;
@@ -42,6 +43,16 @@ export interface QuranState {
   // Active Lexicon / Morphology Inspection
   activeWordInspection: QuranWord | null;
   isMakhrajDrawerOpen: boolean;
+  wordInspectorPayload: {
+    arabicWord: string;
+    surahNumber: number;
+    ayahNumber: number;
+    wordIndex: number;
+    transliteration?: string;
+    translation?: string;
+    initialRuleKind?: string | null;
+    wordObj?: QuranWord;
+  } | null;
 
   // User History & Bookmarks
   bookmarks: BookmarkEntry[];
@@ -79,12 +90,24 @@ export interface QuranState {
   setDisplayMode: (mode: DisplayMode) => void;
 
   toggleTajweed: () => void;
+  toggleComprehension: () => void;
   toggleTranslation: () => void;
   toggleTafsir: () => void;
   toggleWordByWord: () => void;
 
   openMakhrajInspection: (word: QuranWord) => void;
   closeMakhrajInspection: () => void;
+  openWordInspector: (payload: {
+    arabicWord: string;
+    surahNumber: number;
+    ayahNumber: number;
+    wordIndex: number;
+    transliteration?: string;
+    translation?: string;
+    initialRuleKind?: string | null;
+    wordObj?: QuranWord;
+  }) => void;
+  closeWordInspector: () => void;
 
   addBookmark: (surah: number, ayah: number, note?: string) => void;
   removeBookmark: (id: string) => void;
@@ -109,12 +132,14 @@ export const useQuranStore = create<QuranState>()(
       fontSize: 'lg',
       displayMode: 'continuous',
       showTajweed: true,
+      showComprehension: false,
       showTranslation: true,
       showTafsir: false,
       showWordByWord: false,
 
       activeWordInspection: null,
       isMakhrajDrawerOpen: false,
+      wordInspectorPayload: null,
 
       bookmarks: [],
       readingProgress: [],
@@ -153,6 +178,8 @@ export const useQuranStore = create<QuranState>()(
       setDisplayMode: (mode) => set({ displayMode: mode }),
 
       toggleTajweed: () => set((state) => ({ showTajweed: !state.showTajweed })),
+      toggleComprehension: () =>
+        set((state) => ({ showComprehension: !state.showComprehension })),
       toggleTranslation: () => set((state) => ({ showTranslation: !state.showTranslation })),
       toggleTafsir: () => set((state) => ({ showTafsir: !state.showTafsir })),
       toggleWordByWord: () => set((state) => ({ showWordByWord: !state.showWordByWord })),
@@ -168,6 +195,9 @@ export const useQuranStore = create<QuranState>()(
           activeWordInspection: null,
           isMakhrajDrawerOpen: false,
         }),
+
+      openWordInspector: (payload) => set({ wordInspectorPayload: payload }),
+      closeWordInspector: () => set({ wordInspectorPayload: null }),
 
       addBookmark: (surah, ayah, note) => {
         const newBookmark: BookmarkEntry = {

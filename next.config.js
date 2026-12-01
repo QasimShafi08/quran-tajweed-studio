@@ -1,9 +1,11 @@
 /** @type {import('next').NextConfig} */
+const isNativeExport = process.env.IS_NATIVE === 'true';
+
 const withPWA = require('next-pwa')({
   dest: 'public',
   register: true,
   skipWaiting: true,
-  disable: process.env.NODE_ENV === 'development',
+  disable: process.env.NODE_ENV === 'development' || isNativeExport,
   runtimeCaching: [
     {
       urlPattern: /^https:\/\/api\.alquran\.cloud\/.*/i,
@@ -29,28 +31,42 @@ const withPWA = require('next-pwa')({
         expiration: { maxEntries: 1000, maxAgeSeconds: 60 * 60 * 24 * 90 },
       },
     },
+    {
+      urlPattern: /(?:sdk\.quranlab\.ai|cdn\.quranlab\.ai|\.(?:wasm|onnx|bin)(?:\?.*)?$)/i,
+      handler: 'CacheFirst',
+      options: {
+        cacheName: 'tajweedformer-wasm-cache',
+        expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 90 },
+      },
+    },
   ],
 });
 
 const nextConfig = {
+  ...(isNativeExport ? { output: 'export' } : {}),
   images: {
+    ...(isNativeExport ? { unoptimized: true } : {}),
     remotePatterns: [
       { protocol: 'https', hostname: 'api.alquran.cloud' },
       { protocol: 'https', hostname: 'everyayah.com' },
     ],
   },
-  async headers() {
-    return [
-      {
-        source: '/(.*)',
-        headers: [
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-        ],
-      },
-    ];
-  },
+  ...(isNativeExport
+    ? {}
+    : {
+        async headers() {
+          return [
+            {
+              source: '/(.*)',
+              headers: [
+                { key: 'X-Content-Type-Options', value: 'nosniff' },
+                { key: 'X-Frame-Options', value: 'DENY' },
+                { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+              ],
+            },
+          ];
+        },
+      }),
 };
 
 module.exports = withPWA(nextConfig);

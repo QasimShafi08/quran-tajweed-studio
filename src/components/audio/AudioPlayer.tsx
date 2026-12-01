@@ -38,14 +38,14 @@ const QIRAAT_LABELS: Record<string, string> = {
 
 // ─── Maqam badge color map ───────────────────────────────────────────────────
 const MAQAM_COLORS: Record<string, string> = {
-  bayati: 'bg-amber-900/50 text-amber-300 border border-amber-700/40',
-  rast: 'bg-emerald-900/50 text-emerald-300 border border-emerald-700/40',
-  hijaz: 'bg-purple-900/50 text-purple-300 border border-purple-700/40',
-  nahawand: 'bg-blue-900/50 text-blue-300 border border-blue-700/40',
-  sikah: 'bg-sky-900/50 text-sky-300 border border-sky-700/40',
-  saba: 'bg-teal-900/50 text-teal-300 border border-teal-700/40',
-  ajam: 'bg-yellow-900/50 text-yellow-300 border border-yellow-700/40',
-  kurd: 'bg-pink-900/50 text-pink-300 border border-pink-700/40',
+  bayati: 'bg-[#B57C24]/15 text-[#FCD34D] border border-[#B57C24]/40',
+  rast: 'bg-[#236B4E]/15 text-[#6EE7B7] border border-[#236B4E]/40',
+  hijaz: 'bg-[#2B5B84]/15 text-[#93C5FD] border border-[#2B5B84]/40',
+  nahawand: 'bg-[#2B5B84]/15 text-[#93C5FD] border border-[#2B5B84]/40',
+  sikah: 'bg-[#A58A58]/15 text-[#DECBA3] border border-[#A58A58]/40',
+  saba: 'bg-[#236B4E]/15 text-[#6EE7B7] border border-[#236B4E]/40',
+  ajam: 'bg-[#B57C24]/15 text-[#FCD34D] border border-[#B57C24]/40',
+  kurd: 'bg-[#A8382B]/15 text-[#FCA5A5] border border-[#A8382B]/40',
 };
 
 // ─── Waveform bar heights (pre-computed variety) ─────────────────────────────
@@ -129,12 +129,12 @@ export function AudioPlayer() {
       {/* Reciter Dropdown */}
       {showReciterDropdown && (
         <div
-          className="fixed bottom-[88px] right-4 z-50 w-80 max-h-[420px] overflow-y-auto rounded-2xl
-                     bg-gray-900 border border-amber-900/40 shadow-2xl shadow-black/60"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-[76px] right-4 z-50 w-[min(20rem,calc(100vw-2rem))] max-h-[420px] overflow-y-auto rounded-[6px]
+                     bg-[var(--bg-elevated)] text-[var(--ink-primary)] border border-[var(--border-hairline)]"
           onMouseLeave={() => setShowReciterDropdown(false)}
         >
-          <div className="sticky top-0 bg-gray-900/95 backdrop-blur-sm px-4 py-3 border-b border-gray-800">
-            <p className="text-sm font-semibold text-amber-400 flex items-center gap-2">
+          <div className="sticky top-0 bg-[var(--bg-subtle)] px-4 py-3 border-b border-[var(--border-hairline)]">
+            <p className="font-mono text-xs uppercase tracking-wider text-[var(--accent-brass)] flex items-center gap-2">
               <Mic2 className="w-4 h-4" /> Select Reciter
             </p>
           </div>
@@ -202,14 +202,14 @@ export function AudioPlayer() {
 
       {/* Fixed Player Bar */}
       <div
-        className="fixed bottom-0 inset-x-0 z-50 bg-gradient-to-t from-gray-950 to-gray-900
-                   border-t border-amber-900/30 shadow-2xl shadow-black/80"
+        className="fixed bottom-[calc(3.4rem+env(safe-area-inset-bottom))] lg:bottom-0 inset-x-0 z-40 bg-[#1E1D1A] text-[#EDE8DC]
+                   border-t border-[rgba(237,232,220,0.16)]"
       >
         {/* Progress Bar */}
         <div
           ref={progressBarRef}
           onClick={handleProgressClick}
-          className="w-full h-1 bg-gray-800 cursor-pointer group relative"
+          className="w-full h-1 bg-[#262420] cursor-pointer group relative"
           role="slider"
           aria-label="Seek"
           aria-valuenow={Math.round(progressPercent)}
@@ -217,7 +217,7 @@ export function AudioPlayer() {
           aria-valuemax={100}
         >
           <div
-            className="h-full bg-gradient-to-r from-amber-600 to-amber-400 transition-none relative"
+            className="h-full bg-[#C2A670] transition-none relative"
             style={{ width: `${progressPercent}%` }}
           >
             {/* Scrubber thumb */}
@@ -227,12 +227,12 @@ export function AudioPlayer() {
         </div>
 
         {/* Main Controls Row */}
-        <div className="flex items-center justify-between gap-4 px-4 py-3 h-[72px]">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 sm:py-3 min-h-[60px] sm:h-[72px]">
 
           {/* ── LEFT: Track info + waveform ── */}
-          <div className="flex items-center gap-3 w-56 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-none sm:w-56 sm:shrink-0">
             {/* Waveform */}
-            <div className="flex items-end gap-px h-8 shrink-0">
+            <div className="hidden sm:flex items-end gap-px h-8 shrink-0">
               {WAVEFORM_HEIGHTS.map((h, i) => (
                 <div
                   key={i}
@@ -271,8 +271,8 @@ export function AudioPlayer() {
           </div>
 
           {/* ── CENTER: Playback controls ── */}
-          <div className="flex flex-col items-center gap-1 flex-1">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col items-center gap-0.5 sm:gap-1 shrink-0 sm:flex-1">
+            <div className="flex items-center gap-1 sm:gap-2">
               {/* Previous Ayah */}
               <button
                 onClick={handlePrevAyah}
@@ -285,7 +285,7 @@ export function AudioPlayer() {
               {/* Rewind 5s */}
               <button
                 onClick={handleRewind}
-                className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-800 transition-all"
+                className="hidden sm:inline-flex p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-800 transition-all"
                 aria-label="Rewind 5 seconds"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -296,7 +296,7 @@ export function AudioPlayer() {
                 onClick={togglePlay}
                 disabled={isLoading}
                 className={cn(
-                  'w-12 h-12 rounded-full flex items-center justify-center transition-all shadow-lg',
+                  'w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center transition-all shadow-lg',
                   'ring-2 ring-amber-500 ring-offset-2 ring-offset-gray-950',
                   'bg-amber-500 hover:bg-amber-400 active:scale-95',
                   isLoading && 'opacity-60 cursor-not-allowed'
@@ -318,7 +318,7 @@ export function AudioPlayer() {
               {/* Forward 5s */}
               <button
                 onClick={handleForward}
-                className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-800 transition-all"
+                className="hidden sm:inline-flex p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-800 transition-all"
                 aria-label="Forward 5 seconds"
               >
                 <RotateCw className="w-4 h-4" />
@@ -341,10 +341,10 @@ export function AudioPlayer() {
           </div>
 
           {/* ── RIGHT: Volume, speed, loop, reciter ── */}
-          <div className="flex items-center gap-2 w-56 justify-end shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 sm:w-56 justify-end">
             {/* Volume */}
             <div
-              className="relative"
+              className="hidden sm:block relative"
               onMouseEnter={handleVolumeMouseEnter}
               onMouseLeave={handleVolumeMouseLeave}
             >
@@ -384,8 +384,19 @@ export function AudioPlayer() {
               )}
             </div>
 
-            {/* Speed selector */}
-            <div className="flex items-center gap-0.5">
+            {/* Speed selector (compact single cycler on mobile, full row on desktop) */}
+            <button
+              type="button"
+              onClick={() => {
+                const idx = SPEEDS.indexOf(playbackRate);
+                handleSpeedChange(SPEEDS[(idx + 1) % SPEEDS.length] ?? 1);
+              }}
+              className="sm:hidden text-[11px] font-mono tabular-nums px-2 py-1 min-h-[36px] border border-gray-700 rounded text-gray-200 hover:text-white whitespace-nowrap"
+              aria-label={`Playback speed ${playbackRate}x — tap to cycle`}
+            >
+              {playbackRate}x
+            </button>
+            <div className="hidden sm:flex items-center gap-0.5">
               {SPEEDS.map((s) => (
                 <button
                   key={s}
@@ -437,7 +448,7 @@ export function AudioPlayer() {
               aria-label="Select reciter"
             >
               <Mic2 className="w-3.5 h-3.5" />
-              <span className="max-w-[80px] truncate">{reciter.name.split(' ')[0]}</span>
+              <span className="hidden sm:inline max-w-[80px] truncate">{reciter.name.split(' ')[0]}</span>
               <ChevronUp className={cn('w-3 h-3 transition-transform', showReciterDropdown ? 'rotate-180' : '')} />
             </button>
           </div>
@@ -445,7 +456,7 @@ export function AudioPlayer() {
       </div>
 
       {/* Spacer so page content doesn't sit behind the fixed bar */}
-      <div className="h-[88px]" aria-hidden="true" />
+      <div className="h-[124px] md:h-[88px]" aria-hidden="true" />
     </>
   );
 }

@@ -1,18 +1,47 @@
 import type { TajweedChunk, TajweedHead } from '@quran-lab/tajweedformer';
 
 export type TajweedRuleKind =
-  | 'ghunnah'
-  | 'iqlab'
-  | 'idgham_ghunnah'
+  | 'istiadhah_basmalah'
+  | 'izhar_halqi'
+  | 'idgham_bi_ghunnah'
   | 'idgham_bila_ghunnah'
-  | 'ikhfa'
-  | 'izhar'
-  | 'qalqalah'
-  | 'tafkheem'
+  | 'iqlab'
+  | 'ikhfa_haqiqi'
+  | 'ikhfa_shafawi'
+  | 'idgham_mithlayn_saghir'
+  | 'izhar_shafawi'
+  | 'ghunnah_mushaddadah'
+  | 'qalqalah_sughra'
+  | 'qalqalah_kubra'
+  | 'tafkheem_istila'
+  | 'lam_jalalah'
+  | 'raa_ahkam'
+  | 'alif_maddiyah'
+  | 'lam_shamsiyyah'
+  | 'lam_qamariyyah'
+  | 'lam_fiil_ism_harf'
+  | 'idgham_relations'
   | 'madd_tabii'
-  | 'madd_farai';
+  | 'madd_wajib_muttasil'
+  | 'madd_jaiz_munfasil'
+  | 'madd_lazim_kalimi'
+  | 'madd_lazim_harfi'
+  | 'madd_arid_lissukun'
+  | 'sakt_hafs'
+  | 'imalah_kubra'
+  | 'tashil'
+  | 'ishmam_rawm'
+  | 'naql_qasr_specials';
 
 export type TajweedRuleFamily = 'nasal' | 'madd' | 'heavy' | 'echo' | 'clear';
+
+export const TAJWEED_FAMILY_COLORS: Record<TajweedRuleFamily, string> = {
+  nasal: '#236B4E', // Emerald — Ghunnah / Idgham / Ikhfa / Iqlab
+  madd: '#B57C24', // Ochre — Madd 2/4/6
+  echo: '#A8382B', // Vermilion — Qalqalah
+  heavy: '#2B5B84', // Cobalt/Slate — Tafkheem / Isti'la
+  clear: '#5B6470', // Slate — Clear articulation / Lam / Hafs markers
+};
 
 export type WordMasteryStatus = 'mastered' | 'needs_polish' | 'missed';
 
@@ -22,8 +51,12 @@ export interface DetectedTajweedRule {
   atlasId: string;
   nameEn: string;
   nameAr: string;
+  subLabel?: string;
   targetBeats: number | null;
   beatsTarget?: string;
+  tafkheemRank?: 1 | 2 | 3 | 4 | 5;
+  triggerLetter?: string;
+  colorHex?: string;
   cue: string;
   span: {
     wordIndex: number;
@@ -32,16 +65,38 @@ export interface DetectedTajweedRule {
   };
 }
 
+export interface LetterTajweedSpan {
+  startChar: number;
+  endChar: number;
+  colorHex: string;
+  triggerLetter: string;
+  rule: DetectedTajweedRule;
+}
+
+export interface WordTajweedSegment {
+  text: string;
+  startChar: number;
+  endChar: number;
+  colorHex: string | null;
+  rule: DetectedTajweedRule | null;
+}
+
 export interface WordTajweedAnalysis {
   wordIndex: number;
   word: string;
   rules: DetectedTajweedRule[];
   primaryRule: DetectedTajweedRule | null;
+  letterSpans: LetterTajweedSpan[];
 }
 
 export interface AyahTajweedAnalysis {
   words: WordTajweedAnalysis[];
-  countsByKind: Record<TajweedRuleKind, number>;
+  countsByKind: Partial<Record<TajweedRuleKind, number>>;
+}
+
+export interface AyahContextOptions {
+  surahNumber?: number;
+  ayahNumber?: number;
 }
 
 export interface TelemetryEmaState {
@@ -79,7 +134,7 @@ export interface CompositeWordScoreInput {
 
 export interface CompositeWordScore {
   wordIndex: number;
-  score: number; // 0..100
+  score: number;
   status: WordMasteryStatus;
   reasons: string[];
 }
@@ -90,12 +145,18 @@ const SHADDAH = '\u0651';
 const FATHAH = '\u064E';
 const DAMMAH = '\u064F';
 const KASRAH = '\u0650';
+const FATHATAN = '\u064B';
+const DAMMATAN = '\u064C';
+const KASRATAN = '\u064D';
 const DAGGER_ALIF = '\u0670';
 const MADDAH = '\u0653';
+const SMALL_MEEM = '\u06E2';
+const SAKTAH_MARK = '\u06DC';
 const TANWEEN_RE = /[\u064B\u064C\u064D]/;
 const DIACRITICS_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
 const SUKOON_RE = /[\u0652\u06E1]/;
 
+const ISTILA_LETTERS = new Set(['خ', 'ص', 'ض', 'غ', 'ط', 'ق', 'ظ']);
 const ISTILA_RE = /[خصضغطقظ]/;
 const QALQALAH_LETTERS = new Set(['ق', 'ط', 'ب', 'ج', 'د']);
 const IDGHAM_GHUNNAH_LETTERS = new Set(['ي', 'ن', 'م', 'و']);
@@ -104,9 +165,33 @@ const IKHFA_LETTERS = new Set([
   'ت', 'ث', 'ج', 'د', 'ذ', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ف', 'ق', 'ك',
 ]);
 const IZHAR_LETTERS = new Set(['ء', 'أ', 'إ', 'ئ', 'ؤ', 'ه', 'ع', 'ح', 'غ', 'خ']);
+const SHAMSIYYAH_LETTERS = new Set([
+  'ت', 'ث', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ل', 'ن',
+]);
+const QAMARIYYAH_LETTERS = new Set([
+  'ا', 'أ', 'إ', 'ء', 'ب', 'ج', 'ح', 'خ', 'ع', 'غ', 'ف', 'ق', 'ك', 'م', 'ه', 'و', 'ي',
+]);
 const HAMZAH_RE = /[ءأإئؤ]/;
 
-// Makhraj confusion pairs by TajweedFormer token ID (see engine.ts TOKEN_NAMES)
+// 4 Izhar Mutlaq single-word exceptions in Hafs 'an 'Asim
+const IZHAR_MUTLAQ_WORDS = new Set(['الدنيا', 'بنيان', 'قنوان', 'صنوان']);
+
+// Muqatta'at openings (stripped of diacritics)
+const MUQATTAAT_WORDS = new Set([
+  'الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'ص', 'حم', 'عسق', 'ق', 'ن',
+]);
+
+// 6-beat Madd Lazim Harfi letters: ن ق ص ع س ل ك م
+const LAZIM_HARFI_LETTERS = new Set(['ن', 'ق', 'ص', 'ع', 'س', 'ل', 'ك', 'م']);
+
+// Hafs Saktat triggers
+const HAFS_SAKT_WORDS = new Set(['عوجا', 'مرقدنا', 'مراق', 'ران', 'ماليه']);
+
+// Hafs special lexical forms (stripped)
+const HAFS_SPECIAL_WORDS = new Set([
+  'الاسم', 'يبصط', 'يبسط', 'بصطة', 'بسطة', 'المصيطرون', 'بمصيطر', 'ضعف', 'سلاسل', 'سلاسلا', 'قوارير', 'قواريرا',
+]);
+
 const TOKEN_NAMES = [
   '<blank>', '|',
   'ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
@@ -124,19 +209,19 @@ const MAKHRAJ_CONFUSION_PAIRS: Array<[string, string, string]> = [
   ['ء', 'ع', 'Engage middle throat constriction for ع rather than a glottal stop ء.'],
 ];
 
-function stripDiacritics(str: string): string {
-  return str.replace(DIACRITICS_RE, '');
+export function stripArabicDiacritics(str: string): string {
+  return str.replace(DIACRITICS_RE, '').replace(/\u0671/g, 'ا');
 }
 
 function firstBaseLetter(word?: string): string {
   if (!word) return '';
-  const stripped = stripDiacritics(word);
+  const stripped = stripArabicDiacritics(word);
   return stripped[0] ?? '';
 }
 
 function lastBaseLetter(word?: string): string {
   if (!word) return '';
-  const stripped = stripDiacritics(word);
+  const stripped = stripArabicDiacritics(word);
   return stripped[stripped.length - 1] ?? '';
 }
 
@@ -151,48 +236,155 @@ function lastVowelDiacritic(word?: string): string {
 
 function endsWithNoonSakinahOrTanween(word: string): boolean {
   if (TANWEEN_RE.test(word.slice(-3))) return true;
-  const stripped = stripDiacritics(word);
+  const stripped = stripArabicDiacritics(word);
   if (!stripped.endsWith('ن')) return false;
   const lastNoonIdx = word.lastIndexOf('ن');
   const afterNoon = word.slice(lastNoonIdx + 1);
-  return afterNoon === '' || SUKOON_RE.test(afterNoon);
+  return afterNoon === '' || SUKOON_RE.test(afterNoon) || afterNoon.includes(SMALL_MEEM);
 }
 
-function hasHeavyRaa(word: string): boolean {
+function endsWithMeemSakinah(word: string): boolean {
+  const stripped = stripArabicDiacritics(word);
+  if (!stripped.endsWith('م')) return false;
+  const lastMeemIdx = word.lastIndexOf('م');
+  const afterMeem = word.slice(lastMeemIdx + 1);
+  return afterMeem === '' || SUKOON_RE.test(afterMeem);
+}
+
+function getTafkheemRank(word: string): 1 | 2 | 3 | 4 | 5 | null {
+  for (let i = 0; i < word.length; i++) {
+    if (!ISTILA_LETTERS.has(word[i])) continue;
+    const after = word.slice(i + 1, i + 4);
+    if (after.includes(FATHAH) && (after.includes('ا') || after.includes(DAGGER_ALIF))) return 1;
+    if (after.includes(FATHAH) || after.includes(FATHATAN)) return 2;
+    if (after.includes(DAMMAH) || after.includes(DAMMATAN)) return 3;
+    if (SUKOON_RE.test(after)) return 4;
+    if (after.includes(KASRAH) || after.includes(KASRATAN)) return 5;
+    return 2;
+  }
+  return null;
+}
+
+function analyzeRaaHeaviness(word: string, prevWord?: string): 'heavy' | 'light' | null {
   for (let i = 0; i < word.length; i++) {
     if (word[i] !== 'ر') continue;
-    const next = word[i + 1] ?? '';
-    const next2 = word[i + 2] ?? '';
-    const diacritics = next + (next2.match(DIACRITICS_RE) ? next2 : '');
-    if (diacritics.includes(FATHAH) || diacritics.includes(DAMMAH) || diacritics.includes('\u064B') || diacritics.includes('\u064C')) {
-      return true;
+    const after = word.slice(i + 1, i + 4);
+    if (after.includes(FATHAH) || after.includes(DAMMAH) || after.includes(FATHATAN) || after.includes(DAMMATAN)) {
+      return 'heavy';
     }
-    if (SUKOON_RE.test(diacritics)) {
+    if (after.includes(KASRAH) || after.includes(KASRATAN)) {
+      return 'light';
+    }
+    if (SUKOON_RE.test(after) || i === word.length - 1) {
       const prevSlice = word.slice(0, i);
-      const prevV = lastVowelDiacritic(prevSlice);
-      if (prevV === FATHAH || prevV === DAMMAH) return true;
+      const prevV = lastVowelDiacritic(prevSlice) || (prevWord ? lastVowelDiacritic(prevWord) : '');
+      const restStripped = stripArabicDiacritics(word.slice(i + 1));
+      // Sukun preceded by Kasrah + followed by Isti'la in same word (قِرْطَاس, فِرْقَة, مِرْصَاد) -> heavy
+      if (prevV === KASRAH && restStripped.length > 0 && ISTILA_LETTERS.has(restStripped[0])) {
+        return 'heavy';
+      }
+      // Kasrah 'Aridah (Hamzat al-Wasl e.g. ارْجِعِي or لِمَنِ ارْتَضَى) -> heavy
+      if (i <= 2 && (word.startsWith('ا') || word.startsWith('ٱ'))) {
+        return 'heavy';
+      }
+      if (prevV === FATHAH || prevV === DAMMAH) return 'heavy';
+      if (prevV === KASRAH) return 'light';
     }
   }
-  return false;
+  return null;
 }
 
-function hasHeavyLaamInAllah(word: string, prevWord?: string): boolean {
-  const stripped = stripDiacritics(word);
-  if (!/الله|لله/.test(stripped)) return false;
-  if (stripped.startsWith('لله')) return false; // Bismillah / lillahi preceded by kasrah
+function analyzeLamJalalah(word: string, prevWord?: string): 'heavy' | 'light' | null {
+  const stripped = stripArabicDiacritics(word);
+  if (!/الله|لله/.test(stripped)) return null;
+  if (stripped.startsWith('لله')) return 'light';
   const prevVowel = prevWord ? lastVowelDiacritic(prevWord) : '';
-  return prevVowel === '' || prevVowel === FATHAH || prevVowel === DAMMAH;
+  if (prevVowel === KASRAH) return 'light';
+  return 'heavy';
+}
+
+function detectCrossWordIdghamRelation(word: string, nextWord?: string): string | null {
+  if (!nextWord) return null;
+  const last = lastBaseLetter(word);
+  const nextFirst = firstBaseLetter(nextWord);
+  if (!last || !nextFirst) return null;
+
+  if (last === nextFirst && word !== nextWord && (SUKOON_RE.test(word.slice(-3)) || !TANWEEN_RE.test(word.slice(-3)))) {
+    if (last !== 'م' && last !== 'ن') {
+      return `Mutamathilayn (${last} → ${nextFirst})`;
+    }
+  }
+  // Mutajanisayn pairs in Hafs
+  const mutajanisaynPairs: Array<[string, string, string]> = [
+    ['ب', 'م', 'Idgham Mutajanisayn (ارْكَبْ مَعَنَا)'],
+    ['ث', 'ذ', 'Idgham Mutajanisayn (يَلْهَثْ ذَلِكَ)'],
+    ['د', 'ت', 'Idgham Mutajanisayn (قَدْ تَبَيَّنَ)'],
+    ['ت', 'د', 'Idgham Mutajanisayn (أُجِيبَتْ دَعْوَتُكُمَا)'],
+    ['ت', 'ط', 'Idgham Mutajanisayn (هَمَّتْ طَائِفَتَانِ)'],
+    ['ط', 'ت', 'Idgham Naqis Mutajanisayn (أَحَطتُ / بَسَطتَ)'],
+    ['ذ', 'ظ', 'Idgham Mutajanisayn (إِذْ ظَلَمُوا)'],
+  ];
+  for (const [a, b, label] of mutajanisaynPairs) {
+    if (last === a && nextFirst === b) return label;
+  }
+  // Mutaqaribayn (ق -> ك in أَلَمْ نَخْلُقْكُمْ, ل -> ر in قُلْ رَبِّ)
+  if (last === 'ق' && nextFirst === 'ك') return 'Idgham Mutaqaribayn (ق → ك)';
+  if (last === 'ل' && nextFirst === 'ر') return 'Idgham Mutaqaribayn (ل → ر)';
+  return null;
+}
+
+function isCombiningMark(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 0x064b && code <= 0x065f) ||
+    code === 0x0670 ||
+    (code >= 0x06d6 && code <= 0x06ed)
+  );
+}
+
+/** Expands a UTF-16 character index to encompass its full Arabic letter + trailing diacritics. */
+function expandClusterSpan(word: string, rawStart: number, numLetters = 1): [number, number] {
+  const n = word.length;
+  if (n === 0) return [0, 0];
+  let start = Math.max(0, Math.min(n - 1, rawStart));
+  while (start > 0 && isCombiningMark(word[start])) {
+    start--;
+  }
+  let end = start;
+  let seenLetters = 0;
+  while (end < n && seenLetters < numLetters) {
+    if (!isCombiningMark(word[end])) {
+      seenLetters++;
+    }
+    end++;
+    while (end < n && isCombiningMark(word[end])) {
+      end++;
+    }
+  }
+  return [start, Math.max(start + 1, end)];
+}
+
+function findLastLetterCluster(word: string, targetChars: Set<string>): [number, number] {
+  for (let i = word.length - 1; i >= 0; i--) {
+    if (targetChars.has(word[i])) {
+      return expandClusterSpan(word, i, 1);
+    }
+  }
+  return expandClusterSpan(word, Math.max(0, word.length - 1), 1);
 }
 
 /**
- * Deterministically detects all 10 Tajweed rule families in a word (with cross-word lookahead).
+ * Deterministically detects all canonical Hafs 'an 'Asim (Shatibiyyah) Tajweed rules in a word,
+ * recording exact grapheme-safe `[charStart, charEnd]` ranges and traditional Tajweed colors.
  */
 export function detectWordTajweedRules(
   word: string,
   wordIndex: number,
   nextWord?: string,
   prevWord?: string,
-  isLastWordInAyah = false
+  isLastWordInAyah = false,
+  context?: AyahContextOptions
 ): DetectedTajweedRule[] {
   const rules: DetectedTajweedRule[] = [];
   const seen = new Set<TajweedRuleKind>();
@@ -204,229 +396,846 @@ export function detectWordTajweedRules(
   ) => {
     if (!seen.has(rule.kind)) {
       seen.add(rule.kind);
+      const safeStart = Math.max(0, Math.min(word.length, charStart));
+      const safeEnd = Math.max(safeStart, Math.min(word.length, charEnd));
+      const colorHex = rule.colorHex ?? TAJWEED_FAMILY_COLORS[rule.family];
+      const triggerLetter =
+        rule.triggerLetter ??
+        (safeEnd > safeStart ? word.slice(safeStart, safeEnd) : stripArabicDiacritics(word)[0] ?? word);
       rules.push({
         ...rule,
-        span: { wordIndex, charStart, charEnd },
+        colorHex,
+        triggerLetter,
+        span: { wordIndex, charStart: safeStart, charEnd: safeEnd },
       });
     }
   };
 
-  const stripped = stripDiacritics(word);
+  const stripped = stripArabicDiacritics(word);
+  const nextStripped = nextWord ? stripArabicDiacritics(nextWord) : '';
+  const prevStripped = prevWord ? stripArabicDiacritics(prevWord) : '';
   const nextFirst = firstBaseLetter(nextWord);
   const noonEnd = endsWithNoonSakinahOrTanween(word);
+  const meemEnd = endsWithMeemSakinah(word);
 
-  // 1. Ghunnah (Noon or Meem Mushaddadah)
-  const ghunnahMatch = word.match(new RegExp(`[نم]${SHADDAH}`));
-  if (ghunnahMatch && ghunnahMatch.index !== undefined) {
+  // 1. Al-Isti'adhah & Al-Basmalah
+  if (
+    (wordIndex === 0 && (stripped === 'أعوذ' || stripped === 'بسم')) ||
+    (stripped === 'بسم' && nextStripped.startsWith('الله'))
+  ) {
+    addRule({
+      kind: 'istiadhah_basmalah',
+      family: 'clear',
+      atlasId: 'lam-ra-wasl-waqf',
+      nameEn: 'Isti‘adhah & Basmalah',
+      nameAr: 'الاستعاذة والبسملة',
+      targetBeats: null,
+      cue:
+        context?.surahNumber === 9
+          ? 'Surah At-Tawbah begins without Basmalah; join or pause cleanly.'
+          : 'Four permitted ways to join Isti‘adhah, Basmalah, and the opening ayah.',
+    });
+  }
+
+  // 10a. Hafs Special Riwayah: Saktat
+  if (
+    word.includes(SAKTAH_MARK) ||
+    HAFS_SAKT_WORDS.has(stripped) ||
+    (stripped === 'من' && nextStripped === 'راق') ||
+    (stripped === 'بل' && nextStripped === 'ران')
+  ) {
+    const saktIdx = word.indexOf(SAKTAH_MARK);
+    const [cs, ce] = saktIdx >= 0 ? expandClusterSpan(word, saktIdx, 1) : findLastLetterCluster(word, new Set(Array.from(stripped)));
     addRule(
       {
-        kind: 'ghunnah',
-        family: 'nasal',
-        atlasId: 'meem-sakinah-ghunnah',
-        nameEn: 'Ghunnah',
-        nameAr: 'غنة مشددة',
-        targetBeats: 2,
-        beatsTarget: '2 beats',
-        cue: 'Hold nasal resonance from Al-Khayshum for 2 beats.',
+        kind: 'sakt_hafs',
+        family: 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: 'Sakt (Hafs)',
+        nameAr: 'السكت عند حفص',
+        targetBeats: null,
+        cue: 'Brief breathless pause (~2 beats) without taking a breath before continuing.',
       },
-      ghunnahMatch.index,
-      ghunnahMatch.index + 2
+      cs,
+      ce
     );
   }
 
-  // 2. Iqlab (Noon Sakinah / Tanween before Ba)
-  const intraIqlab = word.match(/ن[\u0652\u06E1\u06E2]?ب/);
-  if (intraIqlab || (noonEnd && nextFirst === 'ب')) {
-    addRule({
-      kind: 'iqlab',
-      family: 'nasal',
-      atlasId: 'noon-sakinah-tanween',
-      nameEn: 'Iqlab',
-      nameAr: 'إقلاب',
-      targetBeats: 2,
-      beatsTarget: '2 beats',
-      cue: 'Convert Noon into a light Meem with 2-beat nasalization before ب.',
-    });
+  // 10b. Hafs Imalah Kubra (Hud 41: مَجْر۪ىٰهَا)
+  if (stripped.includes('مجريها') || stripped.includes('مجراها') || word.includes('\u06EA')) {
+    const raIdx = word.indexOf('ر');
+    const [cs, ce] = raIdx >= 0 ? expandClusterSpan(word, raIdx, 2) : [0, word.length];
+    addRule(
+      {
+        kind: 'imalah_kubra',
+        family: 'madd',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: 'Imalah Kubra',
+        nameAr: 'الإمالة الكبرى',
+        targetBeats: 2,
+        beatsTarget: '2 beats',
+        cue: 'Incline Fathah toward Kasrah and Alif toward Yaa on مَجْر۪ىٰهَا (Hud 11:41).',
+      },
+      cs,
+      ce
+    );
   }
 
-  // 3. Idgham with Ghunnah (Noon Sakinah / Tanween before ي ن م و)
-  if (noonEnd && IDGHAM_GHUNNAH_LETTERS.has(nextFirst)) {
-    addRule({
-      kind: 'idgham_ghunnah',
-      family: 'nasal',
-      atlasId: 'noon-sakinah-tanween',
-      nameEn: 'Idgham Ghunnah',
-      nameAr: 'إدغام بغنة',
-      targetBeats: 2,
-      beatsTarget: '2 beats',
-      cue: `Merge Noon/Tanween into ${nextFirst} with 2-beat nasalization.`,
-    });
+  // 10c. Hafs Tashil (Fussilat 44: ءَا۬عْجَمِيٌّ)
+  if (stripped === 'أأعجمي' || stripped === 'ءاعجمي' || word.includes('\u06EC')) {
+    const dotIdx = word.indexOf('\u06EC');
+    const [cs, ce] = dotIdx >= 0 ? expandClusterSpan(word, Math.max(0, dotIdx - 1), 1) : expandClusterSpan(word, 0, 2);
+    addRule(
+      {
+        kind: 'tashil',
+        family: 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: 'Tashil',
+        nameAr: 'التسهيل',
+        targetBeats: null,
+        cue: 'Soften the second Hamzah between Hamzah and Alif (Fussilat 41:44).',
+      },
+      cs,
+      ce
+    );
   }
 
-  // 4. Idgham Bila Ghunnah (Noon Sakinah / Tanween before ل ر)
-  if (noonEnd && IDGHAM_BILA_GHUNNAH_LETTERS.has(nextFirst)) {
+  // 10d. Hafs Ishmam / Rawm (Yusuf 11: تَأْمَنَّا)
+  if (stripped.includes('تأمنا')) {
+    const nIdx = word.indexOf('ن');
+    const [cs, ce] = nIdx >= 0 ? expandClusterSpan(word, nIdx, 1) : [0, word.length];
+    addRule(
+      {
+        kind: 'ishmam_rawm',
+        family: 'nasal',
+        atlasId: 'meem-sakinah-ghunnah',
+        nameEn: 'Ishmam / Rawm',
+        nameAr: 'الإشمام والروم',
+        targetBeats: 2,
+        beatsTarget: '2 beats',
+        cue: 'Round lips silently during Noon Ghunnah (Ishmam) or reduce Damma (Rawm).',
+      },
+      cs,
+      ce
+    );
+  }
+
+  // 10e. Hafs Naql / Qasr / Al-Alifat as-Sab' specials
+  if (HAFS_SPECIAL_WORDS.has(stripped)) {
     addRule({
-      kind: 'idgham_bila_ghunnah',
+      kind: 'naql_qasr_specials',
       family: 'clear',
-      atlasId: 'noon-sakinah-tanween',
-      nameEn: 'Idgham Bila Ghunnah',
-      nameAr: 'إدغام بلا غنة',
+      atlasId: 'lam-ra-wasl-waqf',
+      nameEn: 'Hafs Special Reading',
+      nameAr: 'مفردات حفص',
       targetBeats: null,
-      cue: `Merge cleanly into ${nextFirst} with zero nasal resonance.`,
+      cue: 'Follow Hafs Shatibiyyah articulation (e.g. Sin vs Sad or Al-Alifat as-Sab‘ at stop).',
     });
   }
 
-  // 5. Ikhfa Haqiqi (Noon Sakinah — bare or explicit sukun — or Tanween before 15 Ikhfa letters)
-  let hasIntraIkhfa = false;
-  for (const m of Array.from(word.matchAll(/ن[\u0652\u06E1]?([^\u064B-\u065F\u0670\u06D6-\u06ED])/g))) {
-    if (IKHFA_LETTERS.has(m[1])) {
-      hasIntraIkhfa = true;
-      break;
+  // 4. Noon & Meem Mushaddadah
+  const ghunnahMatch = word.match(new RegExp(`[نم]${SHADDAH}`));
+  if (ghunnahMatch && ghunnahMatch.index !== undefined) {
+    const [cs, ce] = expandClusterSpan(word, ghunnahMatch.index, 1);
+    addRule(
+      {
+        kind: 'ghunnah_mushaddadah',
+        family: 'nasal',
+        atlasId: 'meem-sakinah-ghunnah',
+        nameEn: 'Ghunnah Mushaddadah',
+        nameAr: 'غنة مشددة',
+        targetBeats: 2,
+        beatsTarget: '2 beats',
+        cue: 'Hold Akmal ma takun nasal resonance from Al-Khayshum for 2 beats.',
+      },
+      cs,
+      ce
+    );
+  }
+
+  // 2. Noon Sakinah & Tanween (including 4 Izhar Mutlaq single-word exceptions)
+  if (IZHAR_MUTLAQ_WORDS.has(stripped)) {
+    const [cs, ce] = findLastLetterCluster(word, new Set(['ن']));
+    addRule(
+      {
+        kind: 'izhar_halqi',
+        family: 'clear',
+        atlasId: 'noon-sakinah-tanween',
+        nameEn: 'Izhar Mutlaq',
+        nameAr: 'إظهار مطلق',
+        subLabel: 'Hafs Exception',
+        targetBeats: null,
+        cue: `Single-word exception (${stripped}): pronounce Noon clearly without Idgham.`,
+      },
+      cs,
+      ce
+    );
+  } else {
+    // Iqlab
+    const intraIqlab = word.match(/ن[\u0652\u06E1\u06E2]?ب/);
+    if (intraIqlab || (noonEnd && nextFirst === 'ب')) {
+      const [cs, ce] =
+        intraIqlab && intraIqlab.index !== undefined
+          ? expandClusterSpan(word, intraIqlab.index, 1)
+          : findLastLetterCluster(word, new Set(['ن', 'ا', 'ى', 'ة', 'ء', 'ت', 'ب', 'د', 'ر', 'س', 'ق', 'ل', 'م', 'ه', 'و', 'ي']));
+      addRule(
+        {
+          kind: 'iqlab',
+          family: 'nasal',
+          atlasId: 'noon-sakinah-tanween',
+          nameEn: 'Iqlab',
+          nameAr: 'إقلاب',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: 'Convert Noon/Tanween into a light hidden Meem with 2-beat Ghunnah before ب.',
+        },
+        cs,
+        ce
+      );
+    }
+
+    // Idgham bi Ghunnah
+    if (noonEnd && IDGHAM_GHUNNAH_LETTERS.has(nextFirst)) {
+      const noonIdx = word.lastIndexOf('ن');
+      const [cs, ce] =
+        noonIdx >= Math.max(0, word.length - 4)
+          ? expandClusterSpan(word, noonIdx, 1)
+          : expandClusterSpan(word, Math.max(0, word.length - 2), 1);
+      addRule(
+        {
+          kind: 'idgham_bi_ghunnah',
+          family: 'nasal',
+          atlasId: 'noon-sakinah-tanween',
+          nameEn: 'Idgham bi Ghunnah',
+          nameAr: 'إدغام بغنة',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: `Assimilate Noon/Tanween into ${nextFirst} with 2-beat nasal resonance.`,
+        },
+        cs,
+        ce
+      );
+    }
+
+    // Idgham bila Ghunnah (except Hafs Sakt on مَنْ ۜ رَاقٍ)
+    if (noonEnd && IDGHAM_BILA_GHUNNAH_LETTERS.has(nextFirst) && !(stripped === 'من' && nextStripped === 'راق')) {
+      const noonIdx = word.lastIndexOf('ن');
+      const [cs, ce] =
+        noonIdx >= Math.max(0, word.length - 4)
+          ? expandClusterSpan(word, noonIdx, 1)
+          : expandClusterSpan(word, Math.max(0, word.length - 2), 1);
+      addRule(
+        {
+          kind: 'idgham_bila_ghunnah',
+          family: 'clear',
+          atlasId: 'noon-sakinah-tanween',
+          nameEn: 'Idgham bila Ghunnah',
+          nameAr: 'إدغام بلا غنة',
+          targetBeats: null,
+          cue: `Complete assimilation into ${nextFirst} with zero nasalization.`,
+        },
+        cs,
+        ce
+      );
+    }
+
+    // Ikhfa Haqiqi (distinguishing heavy vs light Ghunnah)
+    let ikhfaTargetLetter: string | null = null;
+    let ikhfaNoonIdx: number | null = null;
+    for (const m of Array.from(word.matchAll(/ن[\u0652\u06E1]?([^\u064B-\u065F\u0670\u06D6-\u06ED])/g))) {
+      if (IKHFA_LETTERS.has(m[1])) {
+        ikhfaTargetLetter = m[1];
+        ikhfaNoonIdx = m.index ?? null;
+        break;
+      }
+    }
+    if (!ikhfaTargetLetter && noonEnd && IKHFA_LETTERS.has(nextFirst)) {
+      ikhfaTargetLetter = nextFirst;
+    }
+    if (ikhfaTargetLetter) {
+      const heavyGhunnah = ISTILA_LETTERS.has(ikhfaTargetLetter);
+      const [cs, ce] =
+        ikhfaNoonIdx !== null
+          ? expandClusterSpan(word, ikhfaNoonIdx, 1)
+          : word.lastIndexOf('ن') >= Math.max(0, word.length - 4)
+          ? expandClusterSpan(word, word.lastIndexOf('ن'), 1)
+          : expandClusterSpan(word, Math.max(0, word.length - 2), 1);
+      addRule(
+        {
+          kind: 'ikhfa_haqiqi',
+          family: 'nasal',
+          atlasId: 'noon-sakinah-tanween',
+          nameEn: 'Ikhfa Haqiqi',
+          nameAr: 'إخفاء حقيقي',
+          subLabel: heavyGhunnah ? 'Heavy Ghunnah' : 'Light Ghunnah',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: heavyGhunnah
+            ? `Conceal Noon with heavy Ghunnah (2 beats) preparing for Isti‘la ${ikhfaTargetLetter}.`
+            : `Conceal Noon with light Ghunnah (2 beats) near ${ikhfaTargetLetter}’s makhraj.`,
+        },
+        cs,
+        ce
+      );
+    }
+
+    // Izhar Halqi
+    let hasIntraIzhar = false;
+    let izharNoonIdx: number | null = null;
+    for (const m of Array.from(word.matchAll(/ن[\u0652\u06E1]([^\u064B-\u065F\u0670\u06D6-\u06ED])/g))) {
+      if (IZHAR_LETTERS.has(m[1])) {
+        hasIntraIzhar = true;
+        izharNoonIdx = m.index ?? null;
+        break;
+      }
+    }
+    if (hasIntraIzhar || (noonEnd && IZHAR_LETTERS.has(nextFirst))) {
+      const [cs, ce] =
+        izharNoonIdx !== null
+          ? expandClusterSpan(word, izharNoonIdx, 1)
+          : word.lastIndexOf('ن') >= Math.max(0, word.length - 4)
+          ? expandClusterSpan(word, word.lastIndexOf('ن'), 1)
+          : expandClusterSpan(word, Math.max(0, word.length - 2), 1);
+      addRule(
+        {
+          kind: 'izhar_halqi',
+          family: 'clear',
+          atlasId: 'noon-sakinah-tanween',
+          nameEn: 'Izhar Halqi',
+          nameAr: 'إظهار حلقي',
+          targetBeats: null,
+          cue: 'Articulate Noon crisply before throat letter with zero extra Ghunnah.',
+        },
+        cs,
+        ce
+      );
     }
   }
-  if (hasIntraIkhfa || (noonEnd && IKHFA_LETTERS.has(nextFirst))) {
-    addRule({
-      kind: 'ikhfa',
-      family: 'nasal',
-      atlasId: 'noon-sakinah-tanween',
-      nameEn: 'Ikhfa Haqiqi',
-      nameAr: 'إخفاء حقيقي',
-      targetBeats: 2,
-      beatsTarget: '2 beats',
-      cue: 'Conceal Noon near the upcoming letter’s makhraj with 2-beat Ghunnah.',
-    });
-  }
 
-  // 6. Izhar Halqi (Noon Sakinah / Tanween before throat letters ء ه ع ح غ خ)
-  let hasIntraIzhar = false;
-  for (const m of Array.from(word.matchAll(/ن[\u0652\u06E1]([^\u064B-\u065F\u0670\u06D6-\u06ED])/g))) {
-    if (IZHAR_LETTERS.has(m[1])) {
-      hasIntraIzhar = true;
-      break;
+  // 3. Meem Sakinah Rules
+  if (meemEnd && nextFirst) {
+    const [mStart, mEnd] = findLastLetterCluster(word, new Set(['م']));
+    if (nextFirst === 'ب') {
+      addRule(
+        {
+          kind: 'ikhfa_shafawi',
+          family: 'nasal',
+          atlasId: 'meem-sakinah-ghunnah',
+          nameEn: 'Ikhfa Shafawi',
+          nameAr: 'إخفاء شفوي',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: 'Lightly conceal Meem Sakinah with 2-beat Ghunnah before ب.',
+        },
+        mStart,
+        mEnd
+      );
+    } else if (nextFirst === 'م') {
+      addRule(
+        {
+          kind: 'idgham_mithlayn_saghir',
+          family: 'nasal',
+          atlasId: 'meem-sakinah-ghunnah',
+          nameEn: 'Idgham Shafawi',
+          nameAr: 'إدغام مثلين صغير',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: 'Merge Meem Sakinah into the following Meem with 2-beat Ghunnah.',
+        },
+        mStart,
+        mEnd
+      );
+    } else {
+      const extraCare = nextFirst === 'و' || nextFirst === 'ف';
+      addRule(
+        {
+          kind: 'izhar_shafawi',
+          family: 'clear',
+          atlasId: 'meem-sakinah-ghunnah',
+          nameEn: 'Izhar Shafawi',
+          nameAr: 'إظهار شفوي',
+          subLabel: extraCare ? `Care before ${nextFirst}` : undefined,
+          targetBeats: null,
+          cue: extraCare
+            ? `Articulate Meem clearly without hiding before ${nextFirst}.`
+            : 'Pronounce Meem Sakinah cleanly without lingering.',
+        },
+        mStart,
+        mEnd
+      );
     }
   }
-  if (hasIntraIzhar || (noonEnd && IZHAR_LETTERS.has(nextFirst))) {
-    addRule({
-      kind: 'izhar',
-      family: 'clear',
-      atlasId: 'noon-sakinah-tanween',
-      nameEn: 'Izhar Halqi',
-      nameAr: 'إظهار حلقي',
-      targetBeats: null,
-      cue: 'Articulate Noon crisply from its makhraj with no added Ghunnah.',
-    });
-  }
 
-  // 7. Qalqalah (ق ط ب ج د with Sukun mid-word = Sughra, or end-of-ayah Waqf = Kubra)
-  let qalqalahKind: 'Sughra' | 'Kubra' | null = null;
+  // 5. Qalqalah (Sughra vs Kubra / Akbar)
+  let qalqalahKind: 'sughra' | 'kubra' | null = null;
+  let qalqalahAkbar = false;
+  let qalCharIdx: number | null = null;
   for (let i = 0; i < word.length; i++) {
     if (QALQALAH_LETTERS.has(word[i]) && (word[i + 1] === SUKOON || word[i + 1] === UTHMANI_SUKOON)) {
-      qalqalahKind = isLastWordInAyah && i >= word.length - 3 ? 'Kubra' : 'Sughra';
+      qalqalahKind = isLastWordInAyah && i >= word.length - 3 ? 'kubra' : 'sughra';
+      qalCharIdx = i;
       break;
     }
   }
   if (!qalqalahKind && isLastWordInAyah && QALQALAH_LETTERS.has(lastBaseLetter(word))) {
-    qalqalahKind = 'Kubra';
+    qalqalahKind = 'kubra';
+    for (let i = word.length - 1; i >= 0; i--) {
+      if (QALQALAH_LETTERS.has(word[i])) {
+        qalCharIdx = i;
+        break;
+      }
+    }
+    if (word.includes(SHADDAH) && word.lastIndexOf(SHADDAH) >= word.length - 3) {
+      qalqalahAkbar = true;
+    }
   }
-  if (qalqalahKind) {
-    addRule({
-      kind: 'qalqalah',
-      family: 'echo',
-      atlasId: 'sifat-qalqalah',
-      nameEn: `Qalqalah ${qalqalahKind}`,
-      nameAr: qalqalahKind === 'Kubra' ? 'قلقلة كبرى' : 'قلقلة صغرى',
-      targetBeats: null,
-      cue:
-        qalqalahKind === 'Kubra'
-          ? 'Strong echoing bounce on the final silent consonant at the stop.'
-          : 'Crisp mid-word echoing release without adding a vowel.',
-    });
+  if (qalqalahKind === 'kubra') {
+    const [qs, qe] = qalCharIdx !== null ? expandClusterSpan(word, qalCharIdx, 1) : [0, word.length];
+    addRule(
+      {
+        kind: 'qalqalah_kubra',
+        family: 'echo',
+        atlasId: 'sifat-qalqalah',
+        nameEn: qalqalahAkbar ? 'Qalqalah Akbar' : 'Qalqalah Kubra',
+        nameAr: qalqalahAkbar ? 'قلقلة أكبر' : 'قلقلة كبرى',
+        targetBeats: null,
+        cue: qalqalahAkbar
+          ? 'Hold doubled consonant briefly, then release a strong final echoing bounce.'
+          : 'Strong echoing release on the final silent consonant at waqf.',
+      },
+      qs,
+      qe
+    );
+  } else if (qalqalahKind === 'sughra') {
+    const [qs, qe] = qalCharIdx !== null ? expandClusterSpan(word, qalCharIdx, 1) : [0, word.length];
+    addRule(
+      {
+        kind: 'qalqalah_sughra',
+        family: 'echo',
+        atlasId: 'sifat-qalqalah',
+        nameEn: 'Qalqalah Sughra',
+        nameAr: 'قلقلة صغرى',
+        targetBeats: null,
+        cue: 'Crisp mid-word echoing release without adding a vowel.',
+      },
+      qs,
+      qe
+    );
   }
 
-  // 8. Tafkheem (Isti'la letters, heavy Raa, heavy Laam in Allah)
-  if (ISTILA_RE.test(stripped) || hasHeavyRaa(word) || hasHeavyLaamInAllah(word, prevWord)) {
-    addRule({
-      kind: 'tafkheem',
-      family: 'heavy',
-      atlasId: 'makharij-tafkheem',
-      nameEn: 'Tafkheem',
-      nameAr: 'تفخيم',
-      targetBeats: null,
-      cue: 'Elevate posterior tongue toward the soft palate for full resonance.',
-    });
+  // 6. Tafkheem & Tarqeeq
+  const lamJalalah = analyzeLamJalalah(word, prevWord);
+  if (lamJalalah) {
+    const lIdx = word.indexOf('ل');
+    const [ls, le] = lIdx >= 0 ? expandClusterSpan(word, lIdx, 2) : [0, word.length];
+    addRule(
+      {
+        kind: 'lam_jalalah',
+        family: lamJalalah === 'heavy' ? 'heavy' : 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: lamJalalah === 'heavy' ? 'Lam Jalalah (Heavy)' : 'Lam Jalalah (Light)',
+        nameAr: lamJalalah === 'heavy' ? 'تفخيم لام الجلالة' : 'ترقيق لام الجلالة',
+        targetBeats: null,
+        cue:
+          lamJalalah === 'heavy'
+            ? 'Elevate posterior tongue for full Laam in الله after Fathah/Dammah.'
+            : 'Keep Laam in الله light after Kasrah.',
+      },
+      ls,
+      le
+    );
   }
 
-  // 9. Madd Far'i (4-6 beats: Muttasil, Munfasil, Lazim, 'Arid lis-Sukun)
-  const hasMaddah = word.includes(MADDAH);
-  const hasLazimShaddah = new RegExp(
-    `(${FATHAH}ا|${DAMMAH}و|${KASRAH}ي|${DAGGER_ALIF})[^\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]${SHADDAH}`
-  ).test(word);
-  const hasMuttasil =
-    new RegExp(
-      `[${FATHAH}]ا[${HAMZAH_RE.source}]|[${DAMMAH}]و[${HAMZAH_RE.source}]|[${KASRAH}]ي[${HAMZAH_RE.source}]`
-    ).test(word) || /[اوي][ءأإئؤ]/.test(stripped);
-  const hasMunfasil =
-    (stripped.endsWith('ا') || stripped.endsWith('و') || stripped.endsWith('ي') || stripped.endsWith('ى')) &&
-    HAMZAH_RE.test(nextFirst);
-  const hasAared =
-    isLastWordInAyah &&
-    new RegExp(`(${FATHAH}ا|${DAMMAH}و|${KASRAH}ي|${DAGGER_ALIF})[^اويء]$`).test(
-      word.replace(/[\u064B-\u0652]/g, (m) => (m === FATHAH || m === DAMMAH || m === KASRAH ? m : ''))
+  const raaKind = analyzeRaaHeaviness(word, prevWord);
+  if (raaKind) {
+    const [rs, re] = findLastLetterCluster(word, new Set(['ر']));
+    addRule(
+      {
+        kind: 'raa_ahkam',
+        family: raaKind === 'heavy' ? 'heavy' : 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: raaKind === 'heavy' ? 'Raa Tafkheem' : 'Raa Tarqeeq',
+        nameAr: raaKind === 'heavy' ? 'تفخيم الراء' : 'ترقيق الراء',
+        targetBeats: null,
+        cue:
+          raaKind === 'heavy'
+            ? 'Pronounce Raa with heavy pharyngeal fullness without excessive trilling.'
+            : 'Keep tongue flat for light Raa (Tarqeeq).',
+      },
+      rs,
+      re
+    );
+  }
+
+  if (ISTILA_RE.test(stripped)) {
+    const rank = getTafkheemRank(word) ?? 2;
+    let firstIstilaIdx = -1;
+    for (let i = 0; i < word.length; i++) {
+      if (ISTILA_LETTERS.has(word[i])) {
+        firstIstilaIdx = i;
+        break;
+      }
+    }
+    const [isStart, isEnd] = firstIstilaIdx >= 0 ? expandClusterSpan(word, firstIstilaIdx, 1) : [0, word.length];
+    addRule(
+      {
+        kind: 'tafkheem_istila',
+        family: 'heavy',
+        atlasId: 'makharij-tafkheem',
+        nameEn: 'Tafkheem',
+        nameAr: 'تفخيم الاستعلاء',
+        subLabel: `Rank ${rank}/5`,
+        tafkheemRank: rank,
+        targetBeats: null,
+        cue: `Isti‘la elevation (Rank ${rank}/5): raise the back of the tongue toward the soft palate.`,
+      },
+      isStart,
+      isEnd
     );
 
-  if (hasMaddah || hasLazimShaddah || hasMuttasil || hasMunfasil || hasAared) {
-    const isLazim = hasLazimShaddah || (hasMaddah && new RegExp(`${MADDAH}.?${SHADDAH}`).test(word));
-    addRule({
-      kind: 'madd_farai',
-      family: 'madd',
-      atlasId: 'madd-rules-counts',
-      nameEn: "Madd Far'i",
-      nameAr: isLazim ? 'مد لازم' : 'مد فرعي',
-      targetBeats: isLazim ? 6 : 4.5,
-      beatsTarget: isLazim ? '6 beats' : '4–5 beats',
-      cue: isLazim
-        ? 'Sustain Madd Lazim steadily for 6 full beats.'
-        : 'Sustain extended Madd steadily for 4–5 beats.',
-    });
+    const alifMadMatch = word.match(new RegExp(`[خصضغطقظ]${FATHAH}ا`));
+    if (alifMadMatch && alifMadMatch.index !== undefined) {
+      const aPos = word.indexOf('ا', alifMadMatch.index);
+      const [as, ae] = aPos >= 0 ? expandClusterSpan(word, aPos, 1) : [isStart, isEnd];
+      addRule(
+        {
+          kind: 'alif_maddiyah',
+          family: 'heavy',
+          atlasId: 'makharij-tafkheem',
+          nameEn: 'Alif Maddiyah (Heavy)',
+          nameAr: 'تفخيم الألف المدية',
+          targetBeats: 2,
+          beatsTarget: '2 beats',
+          cue: 'Keep Alif resonant (Mufakham) following the preceding Isti‘la letter.',
+        },
+        as,
+        ae
+      );
+    }
   }
 
-  // 10. Madd Tabi'i (2 beats)
+  // 7. Lam Sakinah Rules
+  if (stripped.startsWith('ال') && stripped.length > 2) {
+    const afterLam = stripped[2];
+    const lPos = word.indexOf('ل');
+    const [ls, le] = lPos >= 0 ? expandClusterSpan(word, lPos, 1) : [0, 2];
+    if (SHAMSIYYAH_LETTERS.has(afterLam)) {
+      addRule(
+        {
+          kind: 'lam_shamsiyyah',
+          family: 'clear',
+          atlasId: 'lam-ra-wasl-waqf',
+          nameEn: 'Lam Shamsiyyah',
+          nameAr: 'لام شمسية',
+          targetBeats: null,
+          cue: `Assimilate the definite Laam completely into sun letter ${afterLam}.`,
+        },
+        ls,
+        le
+      );
+    } else if (QAMARIYYAH_LETTERS.has(afterLam)) {
+      addRule(
+        {
+          kind: 'lam_qamariyyah',
+          family: 'clear',
+          atlasId: 'lam-ra-wasl-waqf',
+          nameEn: 'Lam Qamariyyah',
+          nameAr: 'لام قمرية',
+          targetBeats: null,
+          cue: `Pronounce the definite Laam clearly before moon letter ${afterLam}.`,
+        },
+        ls,
+        le
+      );
+    }
+  }
+  if ((stripped === 'قل' || stripped === 'بل' || stripped === 'هل') && (nextFirst === 'ر' || nextFirst === 'ل')) {
+    const [ls, le] = findLastLetterCluster(word, new Set(['ل']));
+    addRule(
+      {
+        kind: 'lam_fiil_ism_harf',
+        family: 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: 'Lam Sakinah',
+        nameAr: 'لام الفعل والحرف',
+        targetBeats: null,
+        cue:
+          stripped === 'بل' && nextStripped === 'ران'
+            ? 'Hafs Sakt prevents assimilation between بَلْ and رَانَ.'
+            : `Assimilate silent Laam cleanly into ${nextFirst}.`,
+      },
+      ls,
+      le
+    );
+  }
+
+  // 8. Idgham Relations (Mutamathilayn, Mutajanisayn, Mutaqaribayn)
+  const relLabel = detectCrossWordIdghamRelation(word, nextWord);
+  if (relLabel) {
+    const [rs, re] = expandClusterSpan(word, Math.max(0, word.length - 2), 1);
+    addRule(
+      {
+        kind: 'idgham_relations',
+        family: 'clear',
+        atlasId: 'noon-sakinah-tanween',
+        nameEn: 'Idgham Relation',
+        nameAr: 'إدغام متماثلين/متجانسين',
+        subLabel: relLabel,
+        targetBeats: null,
+        cue: `${relLabel}: merge the first consonant into the second smoothly.`,
+      },
+      rs,
+      re
+    );
+  }
+
+  // 9. Complete Al-Madd Taxonomy
+  // 9a. Madd Lazim Harfi (Muqatta'at openings)
+  if (MUQATTAAT_WORDS.has(stripped)) {
+    const hasSixBeatLetter = Array.from(stripped).some((ch) => LAZIM_HARFI_LETTERS.has(ch));
+    if (hasSixBeatLetter) {
+      addRule({
+        kind: 'madd_lazim_harfi',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: 'Madd Lazim Harfi',
+        nameAr: 'مد لازم حرفي',
+        targetBeats: 6,
+        beatsTarget: '6 beats',
+        cue: 'Sustain Muqatta‘at letters (ن ق ص ع س ل ك م) for 6 full beats.',
+      });
+    }
+  }
+
+  // 9b. Madd Lazim Kalimi (6 beats)
+  const hasMaddah = word.includes(MADDAH);
+  const lazimMatch = word.match(
+    new RegExp(`(${FATHAH}ا|${DAMMAH}و|${KASRAH}ي|${DAGGER_ALIF})[^\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]${SHADDAH}`)
+  );
+  if (lazimMatch || (hasMaddah && (word.includes(SHADDAH) || stripped.startsWith('آل')))) {
+    const rawIdx =
+      lazimMatch && lazimMatch.index !== undefined
+        ? lazimMatch.index + (lazimMatch[0].startsWith(DAGGER_ALIF) ? 0 : 1)
+        : Math.max(0, word.indexOf(MADDAH) - 1);
+    const [ms, me] = expandClusterSpan(word, rawIdx, 1);
+    addRule(
+      {
+        kind: 'madd_lazim_kalimi',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: 'Madd Lazim Kalimi',
+        nameAr: lazimMatch ? 'مد لازم كلمي مثقل' : 'مد لازم كلمي مخفف',
+        targetBeats: 6,
+        beatsTarget: '6 beats',
+        cue: 'Hold Madd Lazim steadily for 6 full harakat beats.',
+      },
+      ms,
+      me
+    );
+  }
+
+  // 9c. Madd Wajib Muttasil (4-5 beats)
+  const muttasilMatch =
+    word.match(
+      new RegExp(`[${FATHAH}]ا[${HAMZAH_RE.source}]|[${DAMMAH}]و[${HAMZAH_RE.source}]|[${KASRAH}]ي[${HAMZAH_RE.source}]`)
+    ) || word.match(/[اوي][ءأإئؤ]/);
+  if (!seen.has('madd_lazim_kalimi') && (muttasilMatch || (hasMaddah && HAMZAH_RE.test(stripped)))) {
+    const rawIdx =
+      muttasilMatch && muttasilMatch.index !== undefined
+        ? muttasilMatch[0].startsWith('ا') || muttasilMatch[0].startsWith('و') || muttasilMatch[0].startsWith('ي')
+          ? muttasilMatch.index
+          : muttasilMatch.index + 1
+        : Math.max(0, word.indexOf(MADDAH) - 1);
+    const [ms, me] = expandClusterSpan(word, rawIdx, 1);
+    addRule(
+      {
+        kind: 'madd_wajib_muttasil',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: 'Madd Wajib Muttasil',
+        nameAr: 'مد واجب متصل',
+        targetBeats: 4.5,
+        beatsTarget: '4–5 beats',
+        cue: 'Obligatory connected elongation: hold 4–5 beats (6 if Hamza is at waqf).',
+      },
+      ms,
+      me
+    );
+  }
+
+  // 9d. Madd Jaiz Munfasil (4-5 beats via Shatibiyyah)
+  const hasMunfasil =
+    (stripped.endsWith('ا') || stripped.endsWith('و') || stripped.endsWith('ي') || stripped.endsWith('ى')) &&
+    HAMZAH_RE.test(nextFirst) &&
+    stripped !== 'أنا';
+  if (hasMunfasil) {
+    const [ms, me] = findLastLetterCluster(word, new Set(['ا', 'و', 'ي', 'ى']));
+    addRule(
+      {
+        kind: 'madd_jaiz_munfasil',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: 'Madd Jaiz Munfasil',
+        nameAr: 'مد جائز منفصل',
+        targetBeats: 4.5,
+        beatsTarget: '4–5 beats',
+        cue: 'Separated elongation (Shatibiyyah): sustain 4–5 beats across the word boundary.',
+      },
+      ms,
+      me
+    );
+  }
+
+  // 9e. Madd 'Arid lis-Sukun & Madd Leen (2, 4, or 6 beats at stop)
+  const wordKeepMainVowels = word.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, (m) =>
+    m === FATHAH || m === DAMMAH || m === KASRAH || m === DAGGER_ALIF ? m : ''
+  );
+  const hasAared =
+    isLastWordInAyah &&
+    new RegExp(
+      `(${FATHAH}ا|${DAMMAH}و|${KASRAH}ي|${DAGGER_ALIF})[^\\u064B-\\u065F\\u0670\\u06D6-\\u06EDاويء][\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]*$`
+    ).test(wordKeepMainVowels);
+  const hasLeen =
+    isLastWordInAyah &&
+    new RegExp(
+      `${FATHAH}[وي][${SUKOON}${UTHMANI_SUKOON}]?[^\\u064B-\\u065F\\u0670\\u06D6-\\u06EDاويء][\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]*$`
+    ).test(word);
+  if ((hasAared || hasLeen) && !seen.has('madd_lazim_kalimi')) {
+    const [ms, me] = findLastLetterCluster(word, new Set(['ا', 'و', 'ي', DAGGER_ALIF]));
+    addRule(
+      {
+        kind: 'madd_arid_lissukun',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: hasLeen ? 'Madd Leen' : "Madd 'Arid lis-Sukun",
+        nameAr: hasLeen ? 'مد اللين' : 'مد عارض للسكون',
+        targetBeats: 4,
+        beatsTarget: '2/4/6 beats',
+        cue: 'Maintain consistent 2, 4, or 6 beats at waqf across your recitation.',
+      },
+      ms,
+      me
+    );
+  }
+
+  // 9f. Madd Tabi'i (2 beats: natural, Badal, Iwad, Silah Sughra)
+  const tabiiMatch = word.match(new RegExp(`${FATHAH}ا|${DAMMAH}و|${KASRAH}ي`));
+  const hasDaggerAlif = word.includes(DAGGER_ALIF);
+  const hasIwad = isLastWordInAyah && word.includes(FATHATAN) && stripped.endsWith('ا');
   if (
-    !seen.has('madd_farai') &&
-    (word.includes(DAGGER_ALIF) ||
-      new RegExp(`${FATHAH}ا|${DAMMAH}و|${KASRAH}ي`).test(word))
+    !seen.has('madd_lazim_kalimi') &&
+    !seen.has('madd_wajib_muttasil') &&
+    !seen.has('madd_jaiz_munfasil') &&
+    !seen.has('madd_arid_lissukun') &&
+    (hasDaggerAlif || tabiiMatch || hasIwad)
   ) {
-    addRule({
-      kind: 'madd_tabii',
-      family: 'madd',
-      atlasId: 'madd-rules-counts',
-      nameEn: "Madd Tabi'i",
-      nameAr: 'مد طبيعي',
-      targetBeats: 2,
-      beatsTarget: '2 beats',
-      cue: 'Hold natural vowel elongation cleanly for 2 beats.',
-    });
+    let ms = 0;
+    let me = word.length;
+    if (tabiiMatch && tabiiMatch.index !== undefined) {
+      [ms, me] = expandClusterSpan(word, tabiiMatch.index + 1, 1);
+    } else if (hasDaggerAlif) {
+      const dIdx = word.indexOf(DAGGER_ALIF);
+      [ms, me] = expandClusterSpan(word, Math.max(0, dIdx - 1), 1);
+    } else if (hasIwad) {
+      [ms, me] = findLastLetterCluster(word, new Set(['ا']));
+    }
+    addRule(
+      {
+        kind: 'madd_tabii',
+        family: 'madd',
+        atlasId: 'madd-rules-counts',
+        nameEn: "Madd Tabi'i",
+        nameAr: 'مد طبيعي',
+        targetBeats: 2,
+        beatsTarget: '2 beats',
+        cue: 'Hold natural elongation steadily for 2 harakat beats.',
+      },
+      ms,
+      me
+    );
   }
 
   return rules;
 }
 
+const FAMILY_VISUAL_PRIORITY: Record<TajweedRuleFamily, number> = {
+  echo: 5,
+  nasal: 4,
+  madd: 3,
+  heavy: 2,
+  clear: 1,
+};
+
 /**
- * Analyzes an entire ayah's array of words for all 10 Tajweed rule types.
+ * Splits a single Arabic word cleanly along non-overlapping Tajweed character spans.
+ * Produces pure inline segments with zero mid-grapheme cuts so Arabic cursive ligatures remain intact.
  */
-export function analyzeAyahTajweed(words: string[]): AyahTajweedAnalysis {
-  const countsByKind: Record<TajweedRuleKind, number> = {
-    ghunnah: 0,
-    iqlab: 0,
-    idgham_ghunnah: 0,
-    idgham_bila_ghunnah: 0,
-    ikhfa: 0,
-    izhar: 0,
-    qalqalah: 0,
-    tafkheem: 0,
-    madd_tabii: 0,
-    madd_farai: 0,
-  };
+export function segmentWordByTajweedRules(
+  word: string,
+  rules: DetectedTajweedRule[],
+  filterFamily?: TajweedRuleFamily | 'all'
+): WordTajweedSegment[] {
+  if (!word) return [];
+  const filtered =
+    filterFamily && filterFamily !== 'all'
+      ? rules.filter((r) => r.family === filterFamily)
+      : rules;
+
+  if (filtered.length === 0) {
+    return [{ text: word, startChar: 0, endChar: word.length, colorHex: null, rule: null }];
+  }
+
+  // Assign each UTF-16 code unit its highest-priority rule (preferring tight letter spans over full-word spans)
+  const owner: (DetectedTajweedRule | null)[] = new Array(word.length).fill(null);
+  const ownerRank: number[] = new Array(word.length).fill(-1);
+
+  for (const rule of filtered) {
+    const start = Math.max(0, rule.span.charStart);
+    const end = Math.min(word.length, rule.span.charEnd);
+    const spanLen = Math.max(1, end - start);
+    const isSpecific = spanLen < word.length ? 10 : 0;
+    const rank = isSpecific + FAMILY_VISUAL_PRIORITY[rule.family];
+    for (let i = start; i < end; i++) {
+      if (rank >= ownerRank[i]) {
+        ownerRank[i] = rank;
+        owner[i] = rule;
+      }
+    }
+  }
+
+  const segments: WordTajweedSegment[] = [];
+  let segStart = 0;
+  let currentRule = owner[0];
+
+  for (let i = 1; i <= word.length; i++) {
+    const nextRule = i < word.length ? owner[i] : undefined;
+    if (i === word.length || nextRule !== currentRule) {
+      const colorHex = currentRule
+        ? currentRule.colorHex ?? TAJWEED_FAMILY_COLORS[currentRule.family]
+        : null;
+      segments.push({
+        text: word.slice(segStart, i),
+        startChar: segStart,
+        endChar: i,
+        colorHex,
+        rule: currentRule ?? null,
+      });
+      segStart = i;
+      currentRule = nextRule ?? null;
+    }
+  }
+
+  return segments;
+}
+
+/**
+ * Analyzes an entire ayah's words under the complete Hafs 'an 'Asim taxonomy.
+ */
+export function analyzeAyahTajweed(
+  words: string[],
+  context?: AyahContextOptions
+): AyahTajweedAnalysis {
+  const countsByKind: Partial<Record<TajweedRuleKind, number>> = {};
 
   const wordAnalyses: WordTajweedAnalysis[] = words.map((word, idx) => {
     const rules = detectWordTajweedRules(
@@ -434,16 +1243,25 @@ export function analyzeAyahTajweed(words: string[]): AyahTajweedAnalysis {
       idx,
       words[idx + 1],
       words[idx - 1],
-      idx === words.length - 1
+      idx === words.length - 1,
+      context
     );
     for (const r of rules) {
-      countsByKind[r.kind]++;
+      countsByKind[r.kind] = (countsByKind[r.kind] ?? 0) + 1;
     }
+    const letterSpans: LetterTajweedSpan[] = rules.map((r) => ({
+      startChar: r.span.charStart,
+      endChar: r.span.charEnd,
+      colorHex: r.colorHex ?? TAJWEED_FAMILY_COLORS[r.family],
+      triggerLetter: r.triggerLetter ?? word.slice(r.span.charStart, r.span.charEnd),
+      rule: r,
+    }));
     return {
       wordIndex: idx,
       word,
       rules,
       primaryRule: rules[0] ?? null,
+      letterSpans,
     };
   });
 
@@ -503,7 +1321,6 @@ function estimateMaddBeats(timingHead: TajweedHead | null): number | null {
   }
 
   if (bestRun === 0) return 0;
-  // 120ms = 1 harakah beat
   return Number(Math.min(6, (bestRun * frameMs) / 120).toFixed(1));
 }
 
@@ -541,7 +1358,6 @@ function inspectInter1Layer(
       sumProb += Math.min(1, Math.exp(bestLp));
       count++;
 
-      // Check subtle consonant confusion if runner-up is close (margin < 1.2 nats)
       if (!hint && secondTok >= 2 && secondTok <= 29 && bestLp - secondLp < 1.2) {
         const a = TOKEN_NAMES[bestTok];
         const b = TOKEN_NAMES[secondTok];
@@ -562,8 +1378,7 @@ function inspectInter1Layer(
 }
 
 /**
- * Extracts smoothed 20ms frame-level telemetry across TajweedFormer V4 heads
- * and evaluates adherence against the active word's Tajweed rules.
+ * Extracts smoothed 20ms frame-level telemetry across TajweedFormer V4 heads.
  */
 export function extract20msFrameTelemetry(
   chunk: TajweedChunk,
@@ -580,11 +1395,17 @@ export function extract20msFrameTelemetry(
     chunk.heads.get('inter1_log_probs')
   );
 
-  const requiresGhunnah = wordRules.some((r) =>
-    r.kind === 'ghunnah' || r.kind === 'ikhfa' || r.kind === 'idgham_ghunnah' || r.kind === 'iqlab'
+  const requiresGhunnah = wordRules.some(
+    (r) =>
+      r.kind === 'ghunnah_mushaddadah' ||
+      r.kind === 'ikhfa_haqiqi' ||
+      r.kind === 'ikhfa_shafawi' ||
+      r.kind === 'idgham_bi_ghunnah' ||
+      r.kind === 'idgham_mithlayn_saghir' ||
+      r.kind === 'iqlab'
   );
   const forbidsGhunnah = wordRules.some(
-    (r) => r.kind === 'izhar' || r.kind === 'idgham_bila_ghunnah'
+    (r) => r.kind === 'izhar_halqi' || r.kind === 'izhar_shafawi' || r.kind === 'idgham_bila_ghunnah'
   );
 
   let ghunnahAssessment: FrameTelemetry['ghunnahAssessment'] = 'neutral';
@@ -596,7 +1417,7 @@ export function extract20msFrameTelemetry(
     }
   }
 
-  const requiresTafkheem = wordRules.some((r) => r.kind === 'tafkheem');
+  const requiresTafkheem = wordRules.some((r) => r.family === 'heavy');
   let tafkheemAssessment: FrameTelemetry['tafkheemAssessment'] = 'neutral';
   if (smoothedTafkheem !== null) {
     if (requiresTafkheem) {
@@ -606,7 +1427,7 @@ export function extract20msFrameTelemetry(
     }
   }
 
-  const maddRule = wordRules.find((r) => r.kind === 'madd_farai' || r.kind === 'madd_tabii');
+  const maddRule = wordRules.find((r) => r.family === 'madd' && r.targetBeats !== null);
   let maddAssessment: FrameTelemetry['maddAssessment'] = 'neutral';
   if (maddRule && maddBeats !== null && maddBeats > 0) {
     const target = maddRule.targetBeats ?? 2;
@@ -650,8 +1471,7 @@ export function extract20msFrameTelemetry(
 }
 
 /**
- * Combines settled phoneme/vowel accuracy, calibrated engine flags, and 20ms attribute
- * adherence into a composite per-word mastery score and human-readable feedback reasons.
+ * Computes weighted composite per-word mastery score & coaching reasons.
  */
 export function computeCompositeWordScore(input: CompositeWordScoreInput): CompositeWordScore {
   let score = 100;
@@ -676,7 +1496,7 @@ export function computeCompositeWordScore(input: CompositeWordScoreInput): Compo
     reasons.push('Qalqalah echo missing on silent consonant');
   }
 
-  const maddRule = input.rules.find((r) => r.kind === 'madd_farai' || r.kind === 'madd_tabii');
+  const maddRule = input.rules.find((r) => r.family === 'madd' && r.targetBeats !== null);
   if (input.engineMaddFlagged) {
     score -= 25;
     if (input.engineMaddRatio !== null && maddRule) {
@@ -696,9 +1516,7 @@ export function computeCompositeWordScore(input: CompositeWordScoreInput): Compo
 
   if (input.telemetrySnapshot?.ghunnahAssessment === 'needs_nasal') {
     score -= 15;
-    const nasalRule = input.rules.find(
-      (r) => r.kind === 'ghunnah' || r.kind === 'ikhfa' || r.kind === 'idgham_ghunnah' || r.kind === 'iqlab'
-    );
+    const nasalRule = input.rules.find((r) => r.family === 'nasal');
     reasons.push(`Missing Ghunnah on ${nasalRule?.nameEn ?? 'nasal rule'}`);
   } else if (input.telemetrySnapshot?.ghunnahAssessment === 'excess_nasal') {
     score -= 10;
@@ -724,5 +1542,176 @@ export function computeCompositeWordScore(input: CompositeWordScoreInput): Compo
     score,
     status,
     reasons,
+  };
+}
+
+
+// ============================================================================
+// Waqf (Stopping Marks) & Ibtida (Breath Resumption) Engine
+// ============================================================================
+
+export type WaqfMarkKind = 'lazim' | 'awla' | 'wasl_awla' | 'jaiz' | 'mamnu' | 'muanaqah';
+
+export interface WordWaqfAnnotation {
+  wordIndex: number;
+  mark: WaqfMarkKind;
+  glyph: string;
+  label: string;
+  recommendation: 'stop' | 'permissible' | 'continue' | 'forbid_stop';
+}
+
+export interface IbtidaRecommendation {
+  resumeWordIndex: number;
+  waqfWordIndex: number | null;
+  usedValidWaqf: boolean;
+  reason: string;
+}
+
+const WAQF_CHAR_MAP: Record<
+  string,
+  Omit<WordWaqfAnnotation, 'wordIndex'>
+> = {
+  '\u06D8': {
+    mark: 'lazim',
+    glyph: 'مـ',
+    label: 'Compulsory Stop (مـ)',
+    recommendation: 'stop',
+  },
+  '\u06D7': {
+    mark: 'awla',
+    glyph: 'قلى',
+    label: 'Preferred Stop (قلى)',
+    recommendation: 'stop',
+  },
+  '\u06D6': {
+    mark: 'wasl_awla',
+    glyph: 'صلى',
+    label: 'Continue Preferred (صلى)',
+    recommendation: 'continue',
+  },
+  '\u06DA': {
+    mark: 'jaiz',
+    glyph: 'ج',
+    label: 'Permissible Stop (ج)',
+    recommendation: 'permissible',
+  },
+  '\u06D9': {
+    mark: 'mamnu',
+    glyph: 'لا',
+    label: 'Prohibited Stop (لا)',
+    recommendation: 'forbid_stop',
+  },
+  '\u06DB': {
+    mark: 'muanaqah',
+    glyph: '∴',
+    label: 'Paired Stop (∴)',
+    recommendation: 'permissible',
+  },
+};
+
+const STANDALONE_WAQF_CHARS_RE = /^[\u06D6-\u06DB]+$/;
+const CONTINUATION_PARTICLES = new Set([
+  'في', 'من', 'على', 'إلى', 'عن', 'ب', 'ل', 'إن', 'أن', 'و', 'ف', 'ثم', 'الذي', 'الذين', 'التي', 'ما', 'لا',
+]);
+
+/**
+ * Detects Uthmani Waqf stopping marks attached to words or following punctuation tokens.
+ */
+export function detectWaqfMarksInAyah(words: string[]): Map<number, WordWaqfAnnotation> {
+  const result = new Map<number, WordWaqfAnnotation>();
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    for (const [ch, meta] of Object.entries(WAQF_CHAR_MAP)) {
+      if (w.includes(ch)) {
+        const targetIdx = STANDALONE_WAQF_CHARS_RE.test(w.trim()) && i > 0 ? i - 1 : i;
+        if (!result.has(targetIdx)) {
+          result.set(targetIdx, {
+            wordIndex: targetIdx,
+            ...meta,
+          });
+        }
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Computes the grammatically sound Ibtida (resumption) word index if a learner runs
+ * out of breath or pauses mid-ayah at `pauseWordIdx`.
+ */
+export function computeIbtidaResumptionIndex(
+  words: string[],
+  pauseWordIdx: number
+): IbtidaRecommendation {
+  if (words.length === 0) {
+    return {
+      resumeWordIndex: 0,
+      waqfWordIndex: null,
+      usedValidWaqf: false,
+      reason: 'Start from the beginning of the ayah.',
+    };
+  }
+
+  const clampedPause = Math.max(0, Math.min(words.length - 1, pauseWordIdx));
+  const waqfMap = detectWaqfMarksInAyah(words);
+  const pauseWaqf = waqfMap.get(clampedPause);
+
+  const findNextRealWord = (startIdx: number): number => {
+    for (let j = startIdx; j < words.length; j++) {
+      if (!STANDALONE_WAQF_CHARS_RE.test(words[j].trim())) return j;
+    }
+    return Math.min(words.length - 1, startIdx);
+  };
+
+  // Acceptable mid-ayah Waqf mark on the paused word itself
+  if (pauseWaqf && pauseWaqf.recommendation !== 'forbid_stop') {
+    const resumeIdx = findNextRealWord(Math.min(words.length - 1, clampedPause + 1));
+    return {
+      resumeWordIndex: resumeIdx,
+      waqfWordIndex: clampedPause,
+      usedValidWaqf: true,
+      reason: `Stopped cleanly at ${pauseWaqf.label} — resume directly from word ${resumeIdx + 1}.`,
+    };
+  }
+
+  // Prohibited stop (لا) or breath ran out mid-phrase: check for preceding safe Waqf
+  for (let i = clampedPause - 1; i >= 0; i--) {
+    const prevWaqf = waqfMap.get(i);
+    if (prevWaqf && prevWaqf.recommendation !== 'forbid_stop') {
+      const resumeIdx = findNextRealWord(i + 1);
+      if (resumeIdx <= clampedPause) {
+        return {
+          resumeWordIndex: resumeIdx,
+          waqfWordIndex: i,
+          usedValidWaqf: false,
+          reason:
+            pauseWaqf?.recommendation === 'forbid_stop'
+              ? `Avoid stopping at ${pauseWaqf.label}; resume cleanly after ${prevWaqf.label}.`
+              : `Mid-phrase breath pause — resume after ${prevWaqf.label} to preserve meaning.`,
+        };
+      }
+    }
+  }
+
+  // Syntactic rewind: back up 1-2 words before particles so meaning stays connected
+  let resumeIdx = Math.max(0, clampedPause - 1);
+  const strippedPrev = stripArabicDiacritics(words[resumeIdx] ?? '');
+  if (resumeIdx > 0 && CONTINUATION_PARTICLES.has(strippedPrev)) {
+    resumeIdx = Math.max(0, resumeIdx - 1);
+  }
+  while (resumeIdx > 0 && STANDALONE_WAQF_CHARS_RE.test(words[resumeIdx].trim())) {
+    resumeIdx--;
+  }
+
+  return {
+    resumeWordIndex: resumeIdx,
+    waqfWordIndex: null,
+    usedValidWaqf: false,
+    reason:
+      pauseWaqf?.recommendation === 'forbid_stop'
+        ? `Paused at Prohibited Stop (لا) — rewind and resume from “${words[resumeIdx]}”.`
+        : `Breath pause mid-phrase — step back for connected Ibtida from “${words[resumeIdx]}”.`,
   };
 }

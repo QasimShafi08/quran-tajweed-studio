@@ -1,10 +1,13 @@
 'use client';
 
 // ============================================================================
-// components/coach/RecitationFeedbackCard.tsx — Sacred Acoustics & Tajweed Coach
+// components/coach/RecitationFeedbackCard.tsx — Archival Diagnostics & Snippet Replay
 // ============================================================================
 
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
+import { Volume2, Square, Trash2 } from 'lucide-react';
+import type { MistakeAudioSnippet } from '@/lib/offline/storage';
 
 export interface MaddFlag {
   ruleName: string;
@@ -26,10 +29,175 @@ export interface RecitationFeedbackAnalysis {
   overallTajweedRecommendation: string;
 }
 
+export interface MistakeSnippetCompareListProps {
+  snippets: MistakeAudioSnippet[];
+  reciterSubfolder?: string;
+  onDelete?: (id: string) => void;
+  compact?: boolean;
+}
+
+function buildEveryAyahAudioUrl(surah: number, ayah: number, subfolder = 'Alafasy_128kbps'): string {
+  return `https://everyayah.com/data/${subfolder}/${String(surah).padStart(3, '0')}${String(ayah).padStart(3, '0')}.mp3`;
+}
+
+/**
+ * Shared "Hear My Take" vs. "Hear Qari" 2-second mistake audio comparison list
+ * used across the Review drawer, Take Summary, and RecitationFeedbackCard.
+ */
+export const MistakeSnippetCompareList: React.FC<MistakeSnippetCompareListProps> = ({
+  snippets,
+  reciterSubfolder = 'Alafasy_128kbps',
+  onDelete,
+  compact = false,
+}) => {
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const stopAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+    setPlayingKey(null);
+  };
+
+  useEffect(() => stopAudio, []);
+
+  const handleHearMyTake = (snippet: MistakeAudioSnippet) => {
+    const key = `take:${snippet.id}`;
+    if (playingKey === key) {
+      stopAudio();
+      return;
+    }
+    stopAudio();
+    const url = URL.createObjectURL(snippet.audioBlob);
+    objectUrlRef.current = url;
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    setPlayingKey(key);
+    audio.onended = stopAudio;
+    audio.onerror = stopAudio;
+    audio.play().catch(stopAudio);
+  };
+
+  const handleHearQari = (snippet: MistakeAudioSnippet) => {
+    const key = `qari:${snippet.id}`;
+    if (playingKey === key) {
+      stopAudio();
+      return;
+    }
+    stopAudio();
+    const audio = new Audio(buildEveryAyahAudioUrl(snippet.surah, snippet.ayah, reciterSubfolder));
+    audioRef.current = audio;
+    setPlayingKey(key);
+    audio.onended = stopAudio;
+    audio.onerror = stopAudio;
+    audio.play().catch(stopAudio);
+  };
+
+  if (snippets.length === 0) return null;
+
+  return (
+    <div className="divide-y divide-[#DCD6C8] dark:divide-[#2B2824] border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px]">
+      {snippets.map((snippet) => {
+        const takeActive = playingKey === `take:${snippet.id}`;
+        const qariActive = playingKey === `qari:${snippet.id}`;
+        return (
+          <div key={snippet.id} className={compact ? 'p-2.5 space-y-2' : 'p-3.5 space-y-2'}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 border border-[#B57C24] text-[#B57C24] rounded-[2px]">
+                    {snippet.ruleLabel}
+                  </span>
+                  <span className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82] tabular-nums">
+                    {snippet.surah}:{snippet.ayah} · W{snippet.wordIndex + 1} · {snippet.score}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#635E56] dark:text-[#968E82] mt-1">
+                  {snippet.reason}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {snippet.wordArabic && (
+                  <span dir="rtl" lang="ar" className="font-quran text-xl text-[#181715] dark:text-[#EDE8DE]">
+                    {snippet.wordArabic}
+                  </span>
+                )}
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => onDelete(snippet.id)}
+                    aria-label="Dismiss snippet"
+                    className="p-1 text-[#635E56] dark:text-[#968E82] hover:text-[#A8382B] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 pointer-events-none" strokeWidth={1.5} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleHearMyTake(snippet)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
+                  takeActive
+                    ? 'border-[#A8382B] bg-[#A8382B] text-[#F6F3EC]'
+                    : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#181715] dark:text-[#EDE8DE] hover:border-[#B57C24]'
+                }`}
+              >
+                {takeActive ? (
+                  <Square className="w-2.5 h-2.5 pointer-events-none" strokeWidth={1.5} />
+                ) : (
+                  <Volume2 className="w-3 h-3 text-[#B57C24] pointer-events-none" strokeWidth={1.5} />
+                )}
+                <span>{takeActive ? 'Stop Take' : 'Hear My Take (2s)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleHearQari(snippet)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
+                  qariActive
+                    ? 'border-[#236B4E] bg-[#236B4E] text-[#F6F3EC]'
+                    : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#181715] dark:text-[#EDE8DE] hover:border-[#236B4E]'
+                }`}
+              >
+                {qariActive ? (
+                  <Square className="w-2.5 h-2.5 pointer-events-none" strokeWidth={1.5} />
+                ) : (
+                  <Volume2 className="w-3 h-3 text-[#236B4E] pointer-events-none" strokeWidth={1.5} />
+                )}
+                <span>{qariActive ? 'Stop Qari' : 'Hear Qari'}</span>
+              </button>
+
+              <Link
+                href={`/surah/${snippet.surah}?ayah=${snippet.ayah}&studio=1`}
+                className="ml-auto font-mono text-[10px] uppercase tracking-wider text-[#236B4E] hover:underline"
+              >
+                Practice Ayah →
+              </Link>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export interface RecitationFeedbackCardProps {
   analysis: RecitationFeedbackAnalysis;
   masterDuration: number;
   userDuration: number;
+  mistakeSnippets?: MistakeAudioSnippet[];
+  reciterSubfolder?: string;
   onRetry?: () => void;
   onSaveProgress?: () => void;
 }
@@ -38,17 +206,19 @@ export const RecitationFeedbackCard: React.FC<RecitationFeedbackCardProps> = ({
   analysis,
   masterDuration,
   userDuration,
+  mistakeSnippets = [],
+  reciterSubfolder,
   onRetry,
   onSaveProgress,
 }) => {
   const getVerdictLabel = (verdict: RecitationFeedbackAnalysis['paceVerdict']) => {
     switch (verdict) {
       case 'rushed':
-        return { text: 'Accelerated Pace (Hadr tendency)', color: 'text-amber-400' };
+        return { text: 'Accelerated Pace (Hadr tendency)', color: 'text-[#B57C24]' };
       case 'measured':
-        return { text: 'Balanced Measured Tempo (Tahqiq/Tarteel)', color: 'text-emerald-400' };
+        return { text: 'Balanced Measured Tempo (Tahqiq/Tarteel)', color: 'text-[#236B4E]' };
       case 'hesitant':
-        return { text: 'Prolonged / Hesitant Cadence', color: 'text-slate-300' };
+        return { text: 'Prolonged / Hesitant Cadence', color: 'text-[#635E56] dark:text-[#968E82]' };
     }
   };
 
@@ -56,126 +226,124 @@ export const RecitationFeedbackCard: React.FC<RecitationFeedbackCardProps> = ({
 
   return (
     <article
-      className="w-full bg-obsidian-900 border border-slate-800/80 p-6 sm:p-8 space-y-8 text-sand-100"
+      className="w-full bg-[#EFECE3] dark:bg-[#1A1816] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] p-5 sm:p-6 space-y-6 text-[#181715] dark:text-[#EDE8DE]"
       dir="ltr"
     >
       {/* Header Evaluation Bar */}
-      <div className="flex flex-wrap items-baseline justify-between gap-4 pb-4 border-b border-slate-800/60">
+      <div className="flex flex-wrap items-baseline justify-between gap-4 pb-3 border-b border-[#DCD6C8] dark:border-[#2B2824]">
         <div>
-          <span className="text-[10px] uppercase font-ceremonial tracking-widest text-gold-muted block">
-            Acoustics Evaluation &bull; Mizan al-Qira'ah
+          <span className="text-[10px] uppercase font-mono tracking-widest text-[#B57C24] block">
+            Acoustics Evaluation &bull; Mizan al-Qira&apos;ah
           </span>
-          <h3 className="text-xl font-ceremonial text-sand-50 mt-1">
-            Recitation Diagnostics
-          </h3>
+          <h3 className="text-lg font-semibold mt-0.5">Recitation Diagnostics</h3>
         </div>
 
-        {/* Holistic Score Badge */}
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <span className="text-[10px] uppercase tracking-wider text-sand-400 font-sans block">
-              Cadence Match
-            </span>
-            <span className="font-ceremonial text-2xl text-gold-antique">
-              {analysis.paceScore}%
-            </span>
-          </div>
+        <div className="text-right">
+          <span className="text-[10px] uppercase tracking-wider text-[#635E56] dark:text-[#968E82] font-mono block">
+            Cadence Match
+          </span>
+          <span className="font-mono text-2xl font-semibold text-[#B57C24] tabular-nums">
+            {analysis.paceScore}%
+          </span>
         </div>
       </div>
 
-      {/* Primary Metrics Grid (Text-driven hierarchy, minimal borders) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-        {/* Tempo Assessment */}
-        <div className="p-4 bg-slate-mineral/30 border border-slate-800/60 space-y-1">
-          <span className="text-[10px] uppercase font-ceremonial text-gold-muted tracking-wider block">
-            Tempo & Cadence
+      {/* Primary Metrics Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="p-3.5 bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] space-y-1">
+          <span className="text-[10px] uppercase font-mono text-[#635E56] dark:text-[#968E82] tracking-wider block">
+            Tempo &amp; Cadence
           </span>
-          <div className={`text-sm font-sans font-medium ${verdictMeta.color}`}>
-            {verdictMeta.text}
-          </div>
-          <p className="text-xs text-sand-400 leading-relaxed pt-1">
-            Duration ratio: {analysis.tempoRatio.toFixed(2)}x ({userDuration.toFixed(1)}s user vs {masterDuration.toFixed(1)}s master).
+          <div className={`text-sm font-medium ${verdictMeta.color}`}>{verdictMeta.text}</div>
+          <p className="text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed pt-1 tabular-nums">
+            Ratio {analysis.tempoRatio.toFixed(2)}x ({userDuration.toFixed(1)}s vs{' '}
+            {masterDuration.toFixed(1)}s Qari).
           </p>
         </div>
 
-        {/* Waqf (Pauses) Alignment */}
-        <div className="p-4 bg-slate-mineral/30 border border-slate-800/60 space-y-1">
-          <span className="text-[10px] uppercase font-ceremonial text-gold-muted tracking-wider block">
-            Breath & Pauses (Waqf)
+        <div className="p-3.5 bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] space-y-1">
+          <span className="text-[10px] uppercase font-mono text-[#635E56] dark:text-[#968E82] tracking-wider block">
+            Breath &amp; Pauses (Waqf)
           </span>
-          <div className="text-sm font-sans font-medium text-sand-100">
+          <div className="text-sm font-medium tabular-nums">
             {analysis.pauseAlignmentScore}% Breath Alignment
           </div>
-          <p className="text-xs text-sand-400 leading-relaxed pt-1">
-            Detected {analysis.pauseCountUser} pauses (Master observed {analysis.pauseCountMaster}).
+          <p className="text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed pt-1 tabular-nums">
+            {analysis.pauseCountUser} pauses (Qari: {analysis.pauseCountMaster}).
           </p>
         </div>
 
-        {/* Madd Harakat Accuracy */}
-        <div className="p-4 bg-slate-mineral/30 border border-slate-800/60 space-y-1">
-          <span className="text-[10px] uppercase font-ceremonial text-gold-muted tracking-wider block">
+        <div className="p-3.5 bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] space-y-1">
+          <span className="text-[10px] uppercase font-mono text-[#635E56] dark:text-[#968E82] tracking-wider block">
             Madd Elongation Integrity
           </span>
-          <div className="text-sm font-sans font-medium text-gold-antique">
-            {analysis.maddFlags.filter((f) => f.status === 'optimal').length} of {analysis.maddFlags.length} Met
+          <div className="text-sm font-medium text-[#B57C24] tabular-nums">
+            {analysis.maddFlags.filter((f) => f.status === 'optimal').length} of{' '}
+            {analysis.maddFlags.length} Met
           </div>
-          <p className="text-xs text-sand-400 leading-relaxed pt-1">
+          <p className="text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed pt-1">
             Evaluates 2, 4, and 6 harakat counts against canonical vowel durations.
           </p>
         </div>
       </div>
 
-      {/* Madd Harakat Duration Detail Flags */}
+      {/* 2-Second Mistake Audio Snippet Comparison */}
+      {mistakeSnippets.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="font-mono text-[10px] uppercase tracking-widest text-[#A8382B]">
+            2-Second Mistake Snippets · Hear My Take vs. Hear Qari
+          </div>
+          <MistakeSnippetCompareList
+            snippets={mistakeSnippets}
+            reciterSubfolder={reciterSubfolder}
+          />
+        </div>
+      )}
+
+      {/* Madd Flags */}
       {analysis.maddFlags.length > 0 && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-800/60">
-            <h4 className="text-xs font-ceremonial uppercase tracking-wider text-gold-antique">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between pb-2 border-b border-[#DCD6C8] dark:border-[#2B2824]">
+            <h4 className="text-[10px] font-mono uppercase tracking-widest text-[#B57C24]">
               Madd Elongation Verification (2, 4, 6 Counts)
             </h4>
-            <span className="text-[11px] text-sand-400 font-sans">
-              1 count &asymp; 0.45s at moderate tarteel
+            <span className="text-[11px] font-mono text-[#635E56] dark:text-[#968E82]">
+              1 count ≈ 120ms baseline
             </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2">
             {analysis.maddFlags.map((flag, idx) => (
               <div
                 key={idx}
-                className="p-3.5 bg-obsidian-800 border border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs"
+                className="p-3 bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div>
                   <div className="flex items-center gap-2">
                     <span
-                      className={`w-2 h-2 rounded-full ${
+                      className={`w-2 h-2 inline-block ${
                         flag.status === 'optimal'
-                          ? 'bg-emerald-400'
+                          ? 'bg-[#236B4E]'
                           : flag.status === 'under_elongated'
-                          ? 'bg-amber-400'
-                          : 'bg-rose-400'
+                          ? 'bg-[#B57C24]'
+                          : 'bg-[#A8382B]'
                       }`}
                     />
-                    <span className="font-sans font-medium text-sand-100">
-                      {flag.ruleName}
-                    </span>
-                    <span className="text-slate-700">•</span>
-                    <span className="text-gold-muted font-ceremonial text-[11px]">
-                      Required: {flag.expectedCounts} counts (~{flag.expectedDurationSeconds.toFixed(1)}s)
+                    <span className="font-medium">{flag.ruleName}</span>
+                    <span className="text-[#635E56] dark:text-[#968E82] font-mono text-[10px]">
+                      Req {flag.expectedCounts} beats (~{flag.expectedDurationSeconds.toFixed(1)}s)
                     </span>
                   </div>
-                  <p className="text-sand-400 text-[11px] mt-1 pl-4">
+                  <p className="text-[#635E56] dark:text-[#968E82] text-[11px] mt-1 pl-4">
                     {flag.recommendation}
                   </p>
                 </div>
 
-                <div className="text-right">
-                  <span className="text-[10px] text-sand-400 block uppercase font-mono">
+                <div className="text-right font-mono tabular-nums">
+                  <span className="text-[9px] text-[#635E56] dark:text-[#968E82] block uppercase">
                     Observed
                   </span>
-                  <span
-                    className={`font-mono text-xs ${
-                      flag.status === 'optimal' ? 'text-emerald-400' : 'text-amber-400'
-                    }`}
-                  >
+                  <span className={flag.status === 'optimal' ? 'text-[#236B4E]' : 'text-[#B57C24]'}>
                     {flag.observedDurationSeconds.toFixed(2)}s
                   </span>
                 </div>
@@ -185,38 +353,37 @@ export const RecitationFeedbackCard: React.FC<RecitationFeedbackCardProps> = ({
         </div>
       )}
 
-      {/* Pedagogical Guidance Banner */}
-      <div className="p-4 bg-slate-mineral/20 border-l-2 border-gold-antique space-y-1">
-        <span className="text-[10px] uppercase font-ceremonial text-gold-antique tracking-widest block">
+      {/* Pedagogical Guidance */}
+      <div className="p-3.5 bg-[#F6F3EC] dark:bg-[#121110] border-l-2 border-[#B57C24] space-y-1">
+        <span className="text-[10px] uppercase font-mono text-[#B57C24] tracking-widest block">
           Tarteel Recommendation
         </span>
-        <p className="text-xs text-sand-200 leading-relaxed font-sans">
-          {analysis.overallTajweedRecommendation}
-        </p>
+        <p className="text-xs leading-relaxed">{analysis.overallTajweedRecommendation}</p>
       </div>
 
-      {/* Action Footer */}
-      <div className="pt-4 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-3">
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="px-4 py-2 text-xs font-sans uppercase tracking-wider bg-slate-mineral border border-slate-800 hover:border-gold-antique/60 hover:text-gold-antique text-sand-200 transition-colors"
-          >
-            Record New Attempt
-          </button>
-        )}
-
-        {onSaveProgress && (
-          <button
-            type="button"
-            onClick={onSaveProgress}
-            className="px-5 py-2 text-xs font-sans uppercase tracking-wider font-medium bg-gold-antique text-obsidian-900 hover:bg-gold-light transition-colors"
-          >
-            Log to Quranic Portfolio
-          </button>
-        )}
-      </div>
+      {/* Footer Actions */}
+      {(onRetry || onSaveProgress) && (
+        <div className="pt-3 border-t border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-center justify-between gap-3">
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-4 py-1.5 text-xs font-mono uppercase tracking-wider bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] hover:border-[#B57C24] rounded-[2px] cursor-pointer"
+            >
+              Record New Attempt
+            </button>
+          )}
+          {onSaveProgress && (
+            <button
+              type="button"
+              onClick={onSaveProgress}
+              className="px-4 py-1.5 text-xs font-mono uppercase tracking-wider bg-[#236B4E] text-[#F6F3EC] rounded-[2px] cursor-pointer"
+            >
+              Log to Portfolio
+            </button>
+          )}
+        </div>
+      )}
     </article>
   );
 };

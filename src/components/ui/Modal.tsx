@@ -25,7 +25,9 @@ const sizeClasses: Record<string, string> = {
 export function Modal({ isOpen, onClose, title, children, size = 'md', className, hideClose }: ModalProps) {
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     document.addEventListener('keydown', handler);
     document.body.style.overflow = 'hidden';
     return () => {
@@ -37,19 +39,20 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', className
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      {/* Content */}
-      <div className={cn(
-        'relative w-full bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col',
-        sizeClasses[size], className
-      )}>
+    <div dir="ltr" className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+      <div className="absolute inset-0 bg-[#161513]/65" onClick={onClose} aria-hidden="true" />
+      <div
+        className={cn(
+          'relative w-full bg-[var(--bg-elevated)] text-[var(--ink-primary)] border border-[var(--border-hairline)] rounded-[6px] overflow-hidden max-h-[90dvh] flex flex-col',
+          sizeClasses[size],
+          className
+        )}
+      >
         {(title || !hideClose) && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-            {title && <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h2>}
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+            {title && <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">{title}</h2>}
             {!hideClose && (
-              <Button variant="ghost" size="sm" onClick={onClose} className="ml-auto -mr-2">
+              <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close modal" className="ml-auto -mr-1">
                 <X className="w-4 h-4" />
               </Button>
             )}
@@ -73,24 +76,39 @@ interface DrawerProps {
 export function Drawer({ isOpen, onClose, title, children, position = 'right', width = 'max-w-md' }: DrawerProps) {
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [isOpen, onClose]);
 
   return (
-    <div className={cn('fixed inset-0 z-50', !isOpen && 'pointer-events-none')}>
-      <div className={cn('absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity duration-300', isOpen ? 'opacity-100' : 'opacity-0')} onClick={onClose} />
-      <div className={cn(
-        'absolute top-0 bottom-0 w-full bg-white dark:bg-gray-900 shadow-2xl flex flex-col transition-transform duration-300 ease-in-out',
-        width,
-        position === 'right' ? 'right-0' : 'left-0',
-        isOpen ? 'translate-x-0' : position === 'right' ? 'translate-x-full' : '-translate-x-full'
-      )}>
+    <div dir="ltr" className={cn('fixed inset-0 z-50', !isOpen && 'pointer-events-none')}>
+      <div
+        className={cn(
+          'absolute inset-0 bg-[#161513]/60 transition-opacity duration-200',
+          isOpen ? 'opacity-100' : 'opacity-0'
+        )}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={cn(
+          'absolute top-0 bottom-0 w-full bg-[var(--bg-elevated)] text-[var(--ink-primary)] border-[var(--border-hairline)] flex flex-col transition-transform duration-200 ease-in-out pb-[env(safe-area-inset-bottom)]',
+          position === 'right' ? 'border-l right-0' : 'border-r left-0',
+          width,
+          isOpen ? 'translate-x-0' : position === 'right' ? 'translate-x-full' : '-translate-x-full'
+        )}
+      >
         {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-            <div className="text-lg font-semibold text-gray-900 dark:text-white">{title}</div>
-            <Button variant="ghost" size="sm" onClick={onClose}><X className="w-4 h-4" /></Button>
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+            <div className="font-serif text-lg font-semibold text-[var(--ink-primary)]">{title}</div>
+            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close drawer">
+              <X className="w-4 h-4" />
+            </Button>
           </div>
         )}
         <div className="flex-1 overflow-y-auto">{children}</div>

@@ -6,15 +6,17 @@ node_modules/
 out/
 .test-dist/
 
-# local env files
-.env*.local
-.env.local
+# native ios / capacitor pods
+ios/App/Pods/
+ios/App/build/
+.capacitor/
 
-# quranlab skill check timestamp
-.agents/skills/quranlab-sdk/quranlab-sdk.checked
-.vercel
-node_modules/
-.next/
+# vercel & local env files
 .vercel/
 .env*
 !.env.example
+
+# misc
+.DS_Store
+coverage/
+.agents/skills/quranlab-sdk/quranlab-sdk.checked

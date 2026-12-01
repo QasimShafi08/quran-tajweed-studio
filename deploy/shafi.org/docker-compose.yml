@@ -1,0 +1,25 @@
+services:
+  tajweed-studio:
+    build:
+      context: ../..
+      dockerfile: deploy/shafi.org/Dockerfile
+      args:
+        NEXT_PUBLIC_DSP_URL: ${NEXT_PUBLIC_DSP_URL:-https://dsp.shafi.org}
+        NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
+    container_name: tajweed-studio-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+
+  # Praat Parselmouth DSP microservice (enhances browser LPC formants & YIN pitch when connected)
+  tajweed-dsp:
+    build:
+      context: ../../dsp-service
+      dockerfile: Dockerfile
+    container_name: tajweed-studio-dsp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"

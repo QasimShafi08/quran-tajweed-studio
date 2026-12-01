@@ -1,85 +1,63 @@
-# القرآن الكريم — Modern Quran & Islamic Web Application
+# Tajweed Studio — Hafs 'an 'Asim Recitation & Acoustic Phonetics Studio
 
-A production-ready Quran Web and Mobile Application built with modern UI/UX: clean Islamic geometric aesthetics, high-legibility Uthmani typography, dark/light modes, and responsive design.
-
----
-
-## 🕌 Architecture & Tech Stack
-
-- **Framework**: Next.js 14 (App Router), TypeScript, Tailwind CSS, Lucide icons
-- **State & Data**: Zustand (persisted stores), TanStack React Query v5
-- **Audio Recitation Engine**: Howler.js with ayah-by-ayah synchronization, active word tracking, and multi-reciter streaming
-- **Voice & Speech Studio**: Web Audio API & MediaRecorder for live voice capture, decibel calculation, and waveform visualization
-- **Offline / PWA**: next-pwa Service Worker + IndexedDB (`idb`) caching for surahs, prayer calculations, and offline study
-- **Data Sources**:
-  - **AlQuran Cloud API** & **Quran.com API v4**: Mushaf text, translations, word-by-word morphology, and recitation streams
-  - **Aladhan API**: Prayer times, Qibla compass bearing, and calculation conventions
+An editorial **Mushaf, Tajweed Diagnostic, and A Cappella Vocal Imitation Studio** powered by `@quran-lab/tajweedformer` V4 (`20ms` frame-level acoustic heads) and client-side Web Audio YIN pitch extraction. Designed in the **Raw Cotton Paper & Sumi Ink** archival aesthetic with zero musical instruments or synthesized tones.
 
 ---
 
-## 🌟 Core Features
+## Core Modules
 
-### 1. Interactive Tajweed & Mushaf Engine
-- Full 114 Surahs rendered in authentic Uthmani script font (`font-quran`).
-- Dynamic Tajweed color-coding overlay covering:
-  - **Madd** (Tabee'i, Munfasil, Muttasil, Lazim, Lin, 'Arid)
-  - **Ghunnah** (Nasalization)
-  - **Qalqalah** (Sughra & Kubra echoing)
-  - **Idgham** (Kamil, Naqis, Shamsiyya)
-  - **Ikhfa** (Concealment)
-  - **Iqlab** (Conversion to Meem)
-  - **Izhar** (Clear pronunciation)
-  - **Tafkheem & Tarqeeq** (Heavy & Light letters)
-- Interactive Word Inspection: Click any word to trigger a detailed Tajweed Rule drawer displaying rule classification, anatomical Makhraj point, Sifat (inherent characteristics), madd harakat counts, and textual examples.
-
-### 2. Multi-Reciter Audio Player (10 Qira'at & Maqamat Melodic Modes)
-- Ayah-by-ayah synchronized playback with auto-scrolling and current ayah highlighting.
-- 10 Canonical Qira'at support (Hafs 'an 'Asim, Warsh 'an Nafi', Qalun, Al-Susi, Al-Duri, Shu'bah, etc.).
-- Melodic Maqam categorization: Filter and identify recitations by mode (**Bayati**, **Rast**, **Hijaz**, **Nahawand**, **Sikah**, **Saba**, **Ajam**, **Kurd**), accompanied by explanations of each Maqam's emotional resonance.
-
-### 3. Voice Recitation Studio & Pronunciation Coach
-- Browser microphone access to record recitation per Ayah.
-- Real-time 32-band audio visualizer and live dB meter.
-- Audio comparison player to listen back and cross-check against master Qari recitation.
-- Recitation feedback badges evaluating pace, detected pauses, and madd timing.
-
-### 4. Surah Meanings & Tafsir Explorer
-- Multi-language translation support: Saheeh International, Pickthall, Yusuf Ali, Ahmed Ali (Urdu), Jalandhry (Urdu), Hamidullah (French), Indonesian Ministry, and more.
-- Classical & contemporary Tafsir reader (Ibn Kathir, Al-Jalalayn, Ma'ariful Quran).
-- Word-by-word lexical examination and roots breakdown.
-
-### 5. Quranic Arabic Learning Academy
-- Top Quranic vocabulary powered by the **SM-2 Spaced Repetition Algorithm (SRS)**:
-  - Automatically calculates review intervals (Again, Hard, Good, Easy).
-  - Tracks vocabulary mastery across New, Learning, Review, and Mastered stages.
-  - XP points, level progression, and daily review queues.
-- Interactive Quiz Engine:
-  - Translation matching
-  - Arabic root identification
-  - Fill-in-the-blank contextual Quranic sentences
-  - Meaning-to-Arabic reverse selection
-
-### 6. Built-in Adhan Clock & Qibla Compass
-- Automatic browser geolocation with manual city/country fallback.
-- Support for all major calculation conventions: ISNA, Muslim World League, Umm Al-Qura, Egyptian General Authority, Karachi, etc.
-- Live countdown timer to the upcoming prayer with Fajr/Isha twilight indicators.
-- Digital Qibla Compass with real-time device orientation alignment and bearing toward the Kaaba in Mecca.
+- **Voice Recitation Studio (`/surah/[id]?studio=1`)**: Real-time 320ms word-by-word phoneme alignment, 20ms acoustic telemetry (*Ghunnah*, *Tafkheem*, *Madd harakat* duration meter, early-layer Makhraj clarity), Hifz blind modes (*Hide Harakat* / *Hide Words*), tap-to-replay word slices, and local Review Queue.
+- **Comprehensive Tajweed Diagnostic Test (`/tajweed-test`)**:
+  - **Quick Diagnostic (6 Stages / ~3 mins)** & **Full Comprehensive Exam (12 Stages)** covering every canonical Hafs 'an 'Asim (*Tariq ash-Shatibiyyah*) rule category (*Makharij*, *Izhar Mutlaq*, *Idgham*, *Iqlab*, *Ikhfa*, *Meem Sakinah*, *Mushaddadah*, *Qalqalah*, *Tafkheem & Raa*, *Lam Sakinah*, *Madd Tabi'i/Muttasil/Lazim Harfi*, and *Hafs Saktat / Imalah / Tashil*).
+  - Outputs a **Rule-by-Rule Mastery Ledger (`0–100%`)**, pinpoints exact weak points, and launches one-click targeted drills.
+- **Baseline Diagnostic (`/baseline`)**: 6-stage cold benchmark ledger (`quranlab_baseline_v1`) comparing initial attempt vs progress over time.
+- **Recitation & Imitation Training Ground (`/training-ground`)**:
+  - **100% Pure Human A Cappella Analysis**: Uses authentic Qari recordings (*Al-Husary*, *Al-Minshawi*, *Mishary Alafasy*, *Abdul Basit*, *Sudais*), never synthesized tones or musical instruments.
+  - Client-side **YIN $F_0$ Pitch Engine (`src/lib/audio/pitchEngine.ts`)** computes normalized semitone curves (`12 * log2(f / f_tonic)`), DTW alignment, pacing ratio, vocal stability, breath/waqf pause alignment, and analytical *Maqam* phrasing descriptors.
+- **Tajweed Atlas (`/tajweed-atlas`) & Curriculum (`/learn`)**: Interactive theory atlas, SRS vocabulary, and baseline-prioritized study plan.
 
 ---
 
-## 🚀 Getting Started
+## Local Setup (macOS / Apple Silicon & Windows RTX 4060)
 
-Once Node.js (v18+) is installed on your system:
-
+### 1. MacBook Air (Local Standalone — Works 100% Offline in Browser)
 ```bash
-# Navigate to the project directory
-cd ~/.gemini/antigravity/scratch/quran-app
-
-# Install dependencies
+git clone <your-repo-url> quran-app
+cd quran-app
+cp .env.example .env.local   # add your Quran Lab publishable key if needed
 npm install
-
-# Run the development server
 npm run dev
 ```
+Open [http://localhost:3000](http://localhost:3000). Pitch contours run natively in the browser via Web Audio (`pitchEngine.ts`) without requiring Python/Docker.
 
-Open [http://localhost:3000](http://localhost:3000) to view the application in your browser.
+### 2. Optional Windows / CUDA (RTX 4060) Praat DSP Server
+If you run a local Python FastAPI/Praat microservice on `:8000` (for optional formant enrichment):
+```bash
+# In .env.local:
+NEXT_PUBLIC_DSP_URL=http://localhost:8000
+```
+If `:8000` is stopped or unreachable, the UI falls back silently to the built-in browser YIN pitch engine.
+
+---
+
+## Self-Hosting on `tajweed.shafi.org`
+
+Complete reverse-proxy & container deployment files live under [`deploy/shafi.org/`](deploy/shafi.org/):
+- `deploy/shafi.org/Caddyfile` & `deploy/shafi.org/nginx.conf` (configured with `proxy_buffering off;` and microphone permissions policy)
+- `deploy/shafi.org/docker-compose.yml` & `deploy/shafi.org/Dockerfile`
+- **Important:** Register `https://tajweed.shafi.org` in your Quran Lab SDK Allowed Origins dashboard (`https://sdk.quranlab.ai/keys/keg4fuuwgv5i`) before going live.
+
+---
+
+## iOS App Integration (`org.shafi.tajweedstudio`)
+
+See [`ios-integration/INTEGRATION.md`](ios-integration/INTEGRATION.md) for:
+- `ios-integration/TajweedStudioWebView.swift` (`WKWebView` with mic permissions & inline playback)
+- `ios-integration/TajweedStudioEmbed.tsx` (React / iframe host bridge)
+- `capacitor.config.ts` & `IS_NATIVE=true npm run build` static export configuration.
+
+---
+
+## License & Compliance (NPL-1.3)
+
+`@quran-lab/tajweedformer` models and SDK are licensed under the **Non-Profit Public License (NPL-1.3)**. Any hosted instance (`tajweed.shafi.org`), GitHub fork, or embedded iOS app using Tajweed Studio must remain **free of charge** for learners with no commercial monetization or paywalls on Tajweed grading features.

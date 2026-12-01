@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Reciter, MaqamMetadata, QiraatType } from '@/types/quran';
+import type { MaqamIdentificationResult } from '@/lib/audio/pitchEngine';
 import { RECITERS, MAQAM_METADATA } from '@/types/quran';
 
 export type LoopMode = 'none' | 'ayah' | 'surah';
@@ -25,6 +26,9 @@ export interface AudioState {
   activeReciter: Reciter;
   activeMaqam: MaqamMetadata;
   activeQiraat: QiraatType;
+  detectedRefMaqam: MaqamIdentificationResult | null;
+  detectedUserMaqam: MaqamIdentificationResult | null;
+  maqamMatchPct: number | null;
 
   // Actions
   play: () => void;
@@ -38,6 +42,11 @@ export interface AudioState {
   setCurrentTrack: (surah: number, ayah: number) => void;
   setTimeAndDuration: (time: number, duration: number) => void;
   setBuffering: (buffering: boolean) => void;
+  setLiveMaqamTelemetry: (payload: {
+    refMaqam?: MaqamIdentificationResult | null;
+    userMaqam?: MaqamIdentificationResult | null;
+    matchPct?: number | null;
+  }) => void;
 }
 
 const DEFAULT_RECITER = RECITERS[0]; // Mishary Rashid Alafasy
@@ -59,6 +68,9 @@ export const useAudioStore = create<AudioState>()(
       activeReciter: DEFAULT_RECITER,
       activeMaqam: DEFAULT_MAQAM,
       activeQiraat: DEFAULT_RECITER.qiraat,
+      detectedRefMaqam: null,
+      detectedUserMaqam: null,
+      maqamMatchPct: null,
 
       play: () => set({ isPlaying: true }),
       pause: () => set({ isPlaying: false }),
@@ -98,6 +110,16 @@ export const useAudioStore = create<AudioState>()(
         }),
 
       setBuffering: (buffering) => set({ isBuffering: buffering }),
+
+      setLiveMaqamTelemetry: (payload) =>
+        set((state) => ({
+          detectedRefMaqam:
+            payload.refMaqam !== undefined ? payload.refMaqam : state.detectedRefMaqam,
+          detectedUserMaqam:
+            payload.userMaqam !== undefined ? payload.userMaqam : state.detectedUserMaqam,
+          maqamMatchPct:
+            payload.matchPct !== undefined ? payload.matchPct : state.maqamMatchPct,
+        })),
     }),
     {
       name: 'antigravity-audio-storage',

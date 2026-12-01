@@ -13,16 +13,25 @@ import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
 import type { QuranWord, Ayah } from '@/types/quran';
+import {
+  buildInitialFsrsDeck,
+  FSRS_UPDATED_EVENT,
+  loadFsrsDeck,
+  type FsrsDeckState,
+} from '@/lib/arabic/fsrsEngine';
+import { classifyWordComprehensionStatus } from '@/lib/arabic/comprehensionEngine';
 
 interface MushafViewerProps {
   surahNumber: number;
+  externalActiveAyah?: number;
+  onSelectAyahExternal?: (ayahNum: number) => void;
 }
 
 const FONT_SIZE_MAPPING: Record<QuranFontSize, { container: string; leading: string }> = {
-  sm: { container: 'text-2xl sm:text-3xl', leading: 'leading-[2.4]' },
-  md: { container: 'text-3xl sm:text-4xl', leading: 'leading-[2.6]' },
-  lg: { container: 'text-4xl sm:text-5xl', leading: 'leading-[2.9]' },
-  xl: { container: 'text-5xl sm:text-6xl', leading: 'leading-[3.3]' },
+  sm: { container: 'text-[22px] sm:text-3xl', leading: 'leading-[2.2]' },
+  md: { container: 'text-[26px] sm:text-[32px] md:text-[36px]', leading: 'leading-[2.2] sm:leading-[2.5]' },
+  lg: { container: 'text-[30px] sm:text-4xl md:text-5xl', leading: 'leading-[2.4] sm:leading-[2.8]' },
+  xl: { container: 'text-[34px] sm:text-5xl md:text-6xl', leading: 'leading-[2.6] sm:leading-[3.2]' },
 };
 
 function toEasternArabicNumerals(n: number): string {
@@ -34,13 +43,18 @@ function toEasternArabicNumerals(n: number): string {
     .join('');
 }
 
-export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
+export const MushafViewer: React.FC<MushafViewerProps> = ({
+  surahNumber,
+  externalActiveAyah,
+  onSelectAyahExternal,
+}) => {
   const {
     currentSurah,
     fontSize,
     displayMode,
     showTranslation,
     showTajweed,
+    showComprehension,
     selectedTranslation,
     selectedAyahNumber,
     setCurrentAyahs,
@@ -50,6 +64,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
     setFontSize,
     setDisplayMode,
     toggleTajweed,
+    toggleComprehension,
     toggleTranslation,
     updateReadingProgress,
     wordByWordMap,
@@ -65,7 +80,15 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
   } = useAudioStore();
 
   const [activeAyahFocusIndex, setActiveAyahFocusIndex] = useState<number>(1);
+  const [fsrsDeck, setFsrsDeck] = useState<FsrsDeckState>(() => buildInitialFsrsDeck(0));
   const ayahRefs = useRef<Map<number, HTMLElement>>(new Map());
+
+  useEffect(() => {
+    setFsrsDeck(loadFsrsDeck());
+    const onUpdated = () => setFsrsDeck(loadFsrsDeck());
+    window.addEventListener(FSRS_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(FSRS_UPDATED_EVENT, onUpdated);
+  }, []);
 
   // Fetch Surah verses and translations
   const { data, isLoading, isError, error } = useQuery({
@@ -100,22 +123,38 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
     }
   }, [wordsMap, setWordByWordForAyah]);
 
-  // Synchronize active reciting Ayah scroll
+  // Synchronize active reciting Ayah scroll (from AudioPlayer or live multi-ayah rollover)
   useEffect(() => {
-    if (audioCurrentSurah === surahNumber && audioCurrentAyah) {
-      setActiveAyahFocusIndex(audioCurrentAyah);
-      setSelectedAyah(audioCurrentAyah);
-      const targetElement = ayahRefs.current.get(audioCurrentAyah);
+    const activeTarget =
+      externalActiveAyah ?? (audioCurrentSurah === surahNumber ? audioCurrentAyah : null);
+    if (activeTarget) {
+      setActiveAyahFocusIndex(activeTarget);
+      setSelectedAyah(activeTarget);
+      const targetElement = ayahRefs.current.get(activeTarget);
       if (targetElement) {
         targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
-  }, [audioCurrentSurah, audioCurrentAyah, surahNumber, setSelectedAyah]);
+  }, [audioCurrentSurah, audioCurrentAyah, externalActiveAyah, surahNumber, setSelectedAyah]);
 
   const translationsLookup = useMemo(() => {
     if (!data?.translations) return new Map<number, string>();
     return new Map(data.translations.map((t) => [t.numberInSurah, t.text]));
   }, [data?.translations]);
+
+  const loadedAyahs = data?.ayahs ?? [];
+  const currentFocusAyahPreview =
+    loadedAyahs.find((a) => a.numberInSurah === activeAyahFocusIndex) || loadedAyahs[0];
+  const currentMadaniPage = currentFocusAyahPreview?.page ?? 1;
+
+  const pageAyahs = useMemo(
+    () => loadedAyahs.filter((a) => a.page === currentMadaniPage),
+    [loadedAyahs, currentMadaniPage]
+  );
+  const surahPages = useMemo(
+    () => Array.from(new Set(loadedAyahs.map((a) => a.page))).sort((a, b) => a - b),
+    [loadedAyahs]
+  );
 
   // Fallback word splitter when offline or word lexicon is loading
   const getAyahWords = (ayah: Ayah): QuranWord[] => {
@@ -137,6 +176,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
   const handleSelectAyah = (ayahNum: number) => {
     setSelectedAyah(ayahNum);
     setActiveAyahFocusIndex(ayahNum);
+    onSelectAyahExternal?.(ayahNum);
     setCurrentTrack(surahNumber, ayahNum);
     play();
   };
@@ -171,55 +211,45 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
   const currentFocusAyah = ayahs.find((a) => a.numberInSurah === activeAyahFocusIndex) || ayahs[0];
 
   return (
-    <div className="relative min-h-screen bg-obsidian text-sand-100 selection:bg-gold-antique/20 selection:text-gold-antique">
-      {/* Subtle 8-fold geometric lattice overlay */}
-      <div
-        className="fixed inset-0 pointer-events-none opacity-[0.035] bg-[radial-gradient(#C5A880_1px,transparent_1px)] [background-size:24px_24px]"
-        aria-hidden="true"
-      />
-
-      <div className="relative max-w-4xl mx-auto px-4 sm:px-8 pt-6 pb-40">
+    <div className="relative min-h-[100dvh] bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]">
+      <div className="relative max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-40 sm:pb-36">
         {/* Editorial Top Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 py-3 mb-8 border-b border-slate-800/40 text-xs font-sans">
-          {/* Mode Switch: Continuous vs Ayah Focus */}
-          <div className="flex items-center border border-slate-800 bg-obsidian-800">
-            <button
-              type="button"
-              onClick={() => setDisplayMode('continuous')}
-              className={`px-3 py-1.5 uppercase tracking-wider font-ceremonial transition-colors ${
-                displayMode === 'continuous'
-                  ? 'bg-slate-mineral text-gold-antique'
-                  : 'text-sand-400 hover:text-sand-100'
-              }`}
-            >
-              Continuous Mushaf
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayMode('ayah')}
-              className={`px-3 py-1.5 uppercase tracking-wider font-ceremonial transition-colors ${
-                displayMode === 'ayah'
-                  ? 'bg-slate-mineral text-gold-antique'
-                  : 'text-sand-400 hover:text-sand-100'
-              }`}
-            >
-              Ayah Focus
-            </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 py-3 mb-6 border-b border-[#DCD6C8] dark:border-[#2B2824] text-xs font-sans">
+          {/* Mode Switch: Continuous vs 604-Page Madani vs Ayah Focus */}
+          <div className="inline-flex border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] overflow-hidden">
+            {([
+              { id: 'continuous', label: 'Continuous' },
+              { id: 'page', label: `Page ${currentMadaniPage}` },
+              { id: 'ayah', label: 'Ayah Focus' },
+            ] as const).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setDisplayMode(m.id)}
+                className={`px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider transition-colors cursor-pointer ${
+                  displayMode === m.id
+                    ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                    : 'bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82] hover:text-[#181715] dark:hover:text-[#EDE8DE]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
 
           {/* Reader Preferences (Font Size, Tajweed, Translation) */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Font Size Selector */}
-            <div className="flex border border-slate-800 bg-obsidian-800">
+            <div className="inline-flex border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] overflow-hidden">
               {(['sm', 'md', 'lg', 'xl'] as QuranFontSize[]).map((size) => (
                 <button
                   key={size}
                   type="button"
                   onClick={() => setFontSize(size)}
-                  className={`px-2.5 py-1 uppercase text-[11px] transition-colors ${
+                  className={`px-2 py-1 font-mono uppercase text-[10px] transition-colors cursor-pointer ${
                     fontSize === size
-                      ? 'bg-slate-mineral text-gold-antique font-semibold'
-                      : 'text-sand-400 hover:text-sand-200'
+                      ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                      : 'bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
                   }`}
                 >
                   {size}
@@ -231,23 +261,36 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
             <button
               type="button"
               onClick={toggleTajweed}
-              className={`px-3 py-1 border text-[11px] uppercase tracking-wider transition-colors ${
+              className={`px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
                 showTajweed
-                  ? 'border-gold-antique/60 bg-gold-antique/10 text-gold-antique'
-                  : 'border-slate-800 bg-obsidian-800 text-sand-400 hover:text-sand-200'
+                  ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
               }`}
             >
               Tajweed: {showTajweed ? 'On' : 'Off'}
+            </button>
+
+            {/* Comprehension Mastery Highlight Toggle */}
+            <button
+              type="button"
+              onClick={toggleComprehension}
+              className={`px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
+                showComprehension
+                  ? 'border-[#236B4E] bg-[#236B4E] text-[#F6F3EC]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
+              }`}
+            >
+              Comprehension: {showComprehension ? 'On' : 'Off'}
             </button>
 
             {/* Translation Toggle */}
             <button
               type="button"
               onClick={toggleTranslation}
-              className={`px-3 py-1 border text-[11px] uppercase tracking-wider transition-colors ${
+              className={`px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
                 showTranslation
-                  ? 'border-emerald-deep/80 bg-emerald-deep/20 text-emerald-tint'
-                  : 'border-slate-800 bg-obsidian-800 text-sand-400 hover:text-sand-200'
+                  ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#B57C24]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
               }`}
             >
               Translation: {showTranslation ? 'On' : 'Off'}
@@ -258,18 +301,54 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
         {/* Traditional Surah Unwan (Illuminated Header) */}
         <SurahHeader surah={surah} showBismillah={surah.number !== 1} />
 
-        {/* ─── Mode 1: Continuous Reading Page Flow ───────────────────────── */}
-        {displayMode === 'continuous' && (
-          <section className="mt-8 space-y-12">
+        {/* ─── Mode 1: Continuous or 604-Page Madani Mushaf Flow ───────────── */}
+        {(displayMode === 'continuous' || displayMode === 'page') && (
+          <section className="mt-8 space-y-10">
+            {displayMode === 'page' && (
+              <div
+                dir="ltr"
+                className="flex items-center justify-between py-2.5 px-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
+              >
+                <button
+                  type="button"
+                  disabled={surahPages.indexOf(currentMadaniPage) <= 0}
+                  onClick={() => {
+                    const prevPg = surahPages[surahPages.indexOf(currentMadaniPage) - 1];
+                    const firstOnPg = ayahs.find((a) => a.page === prevPg);
+                    if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+                  }}
+                  className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
+                >
+                  &larr; Prev Page
+                </button>
+                <span className="uppercase tracking-wider text-[#B57C24]">
+                  Madani Page {currentMadaniPage} / 604 · Juz {currentFocusAyah?.juz ?? 1}
+                </span>
+                <button
+                  type="button"
+                  disabled={surahPages.indexOf(currentMadaniPage) >= surahPages.length - 1}
+                  onClick={() => {
+                    const nextPg = surahPages[surahPages.indexOf(currentMadaniPage) + 1];
+                    const firstOnPg = ayahs.find((a) => a.page === nextPg);
+                    if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+                  }}
+                  className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
+                >
+                  Next Page &rarr;
+                </button>
+              </div>
+            )}
+
             <div
               dir="rtl"
               lang="ar"
-              className={`text-right font-uthmani text-sand-50 select-text ${FONT_SIZE_MAPPING[fontSize].container} ${FONT_SIZE_MAPPING[fontSize].leading}`}
+              className={`text-right font-quran text-[#181715] dark:text-[#EDE8DE] select-text ${FONT_SIZE_MAPPING[fontSize].container} ${FONT_SIZE_MAPPING[fontSize].leading}`}
             >
-              {ayahs.map((ayah) => {
+              {(displayMode === 'page' ? pageAyahs : ayahs).map((ayah) => {
                 const words = getAyahWords(ayah);
                 const isRecitingThis =
-                  audioCurrentSurah === surahNumber && audioCurrentAyah === ayah.numberInSurah;
+                  (externalActiveAyah !== undefined && externalActiveAyah === ayah.numberInSurah) ||
+                  (audioCurrentSurah === surahNumber && audioCurrentAyah === ayah.numberInSurah);
                 const isSelected = selectedAyahNumber === ayah.numberInSurah;
 
                 return (
@@ -282,36 +361,46 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
                     onClick={() => handleSelectAyah(ayah.numberInSurah)}
                     className={`inline transition-colors duration-200 cursor-pointer ${
                       isRecitingThis
-                        ? 'bg-slate-mineral/80 text-sand-50'
+                        ? 'bg-[#236B4E]/10'
                         : isSelected
-                        ? 'bg-slate-mineral/40'
-                        : 'hover:bg-slate-mineral/20'
+                        ? 'bg-[#EFECE3] dark:bg-[#1A1816]'
+                        : 'hover:bg-[#EFECE3]/60 dark:hover:bg-[#1A1816]/60'
                     }`}
                   >
-                    {/* Words rendering with Tajweed & Phonetics inspection */}
+                    {/* Words rendering with Letter-Level Tajweed, Comprehension & Rule Inspector */}
                     {words.map((word, wordIndex) => (
                       <TajweedWord
                         key={`${ayah.numberInSurah}-${wordIndex}`}
                         word={word}
+                        wordIndex={wordIndex}
+                        prevWord={words[wordIndex - 1]}
+                        nextWord={words[wordIndex + 1]}
+                        isLastWordInAyah={wordIndex === words.length - 1}
                         ayahNumber={ayah.numberInSurah}
                         surahNumber={surahNumber}
                         isAyahActive={isRecitingThis}
+                        showComprehension={showComprehension}
+                        comprehensionStatus={
+                          showComprehension
+                            ? classifyWordComprehensionStatus(word.arabic, fsrsDeck).status
+                            : 'unseen'
+                        }
                       />
                     ))}
 
-                    {/* Classical End of Ayah Calligraphic Marker (Rub el Hizb Khatam) */}
+                    {/* Classical End of Ayah Calligraphic Marker */}
                     <span
-                      className="inline-flex items-center justify-center align-middle mx-2.5 relative select-none"
+                      className="inline-flex items-center justify-center align-middle mx-2 relative select-none"
                       title={`آية ${ayah.numberInSurah}`}
                     >
                       <svg
-                        className={`w-9 h-9 transition-colors ${
-                          isRecitingThis ? 'text-gold-antique' : 'text-gold-muted/60'
+                        className={`w-8 h-8 transition-colors ${
+                          isRecitingThis ? 'text-[#236B4E]' : 'text-[#B57C24]/75'
                         }`}
                         viewBox="0 0 36 36"
                         fill="none"
                       >
-                        <circle cx="18" cy="18" r="14" stroke="currentColor" strokeWidth="0.8" />
+                        <circle cx="18" cy="18" r="14" stroke="currentColor" strokeWidth="0.9" />
                         <circle
                           cx="18"
                           cy="18"
@@ -321,7 +410,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
                           strokeDasharray="1.5 1.5"
                         />
                       </svg>
-                      <span className="absolute inset-0 flex items-center justify-center font-uthmani text-xs text-gold-antique font-normal">
+                      <span className="absolute inset-0 flex items-center justify-center font-quran text-xs text-[#B57C24] font-normal">
                         {toEasternArabicNumerals(ayah.numberInSurah)}
                       </span>
                     </span>
@@ -330,27 +419,28 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
               })}
             </div>
 
-            {/* Translations Stack Underneath Continuous Text */}
+            {/* Translations Stack Underneath */}
             {showTranslation && (
-              <div className="pt-12 border-t border-slate-800/40 space-y-6" dir="ltr">
-                <div className="text-[11px] font-ceremonial uppercase tracking-widest text-gold-muted">
+              <div className="pt-8 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-4" dir="ltr">
+                <div className="text-[10px] font-mono uppercase tracking-widest text-[#B57C24]">
                   Translation Commentary ({selectedTranslation})
                 </div>
-                {ayahs.map((ayah) => {
+                {(displayMode === 'page' ? pageAyahs : ayahs).map((ayah) => {
                   const translationText = translationsLookup.get(ayah.numberInSurah);
                   const isRecitingThis =
-                    audioCurrentSurah === surahNumber && audioCurrentAyah === ayah.numberInSurah;
+                    (externalActiveAyah !== undefined && externalActiveAyah === ayah.numberInSurah) ||
+                    (audioCurrentSurah === surahNumber && audioCurrentAyah === ayah.numberInSurah);
 
                   return (
                     <div
                       key={ayah.number}
-                      className={`py-3 px-4 border-l-2 transition-colors ${
+                      className={`py-2.5 px-4 border-l-2 transition-colors ${
                         isRecitingThis
-                          ? 'border-gold-antique bg-slate-mineral/40 text-sand-100'
-                          : 'border-slate-800/60 text-sand-300'
+                          ? 'border-[#236B4E] bg-[#EFECE3] dark:bg-[#1A1816]'
+                          : 'border-[#DCD6C8] dark:border-[#2B2824] text-[#635E56] dark:text-[#968E82]'
                       }`}
                     >
-                      <span className="font-ceremonial text-xs text-gold-muted uppercase mr-2">
+                      <span className="font-mono text-xs text-[#B57C24] mr-2">
                         {ayah.numberInSurah}.
                       </span>
                       <span className="font-sans text-sm leading-relaxed">
@@ -368,50 +458,60 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
         {displayMode === 'ayah' && currentFocusAyah && (
           <section className="mt-8 space-y-8" dir="ltr">
             {/* Stepper Navigation */}
-            <div className="flex items-center justify-between text-xs font-ceremonial tracking-widest uppercase text-gold-muted border-b border-slate-800/40 pb-3">
+            <div className="flex items-center justify-between text-xs font-mono tracking-wider uppercase text-[#635E56] dark:text-[#968E82] border-b border-[#DCD6C8] dark:border-[#2B2824] pb-3">
               <button
                 type="button"
                 disabled={activeAyahFocusIndex <= 1}
                 onClick={() => handleSelectAyah(activeAyahFocusIndex - 1)}
-                className="px-3 py-1 border border-slate-800 disabled:opacity-30 hover:border-gold-antique transition-colors"
+                className="px-3 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-30 hover:border-[#B57C24] transition-colors cursor-pointer"
               >
                 &larr; Previous Ayah
               </button>
 
-              <span className="text-sand-100">
-                Ayah {activeAyahFocusIndex} of {surah.numberOfAyahs}
+              <span className="text-[#181715] dark:text-[#EDE8DE]">
+                Ayah {activeAyahFocusIndex} of {surah.numberOfAyahs} · Page {currentFocusAyah.page}
               </span>
 
               <button
                 type="button"
                 disabled={activeAyahFocusIndex >= surah.numberOfAyahs}
                 onClick={() => handleSelectAyah(activeAyahFocusIndex + 1)}
-                className="px-3 py-1 border border-slate-800 disabled:opacity-30 hover:border-gold-antique transition-colors"
+                className="px-3 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-30 hover:border-[#B57C24] transition-colors cursor-pointer"
               >
                 Next Ayah &rarr;
               </button>
             </div>
 
             {/* Sacred Ayah Focus Canvas */}
-            <article className="py-12 px-6 sm:px-12 bg-slate-mineral/20 border border-slate-800/40 relative">
+            <article className="py-10 px-6 sm:px-10 bg-[#EFECE3]/60 dark:bg-[#1A1816]/60 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] relative">
               <div
                 dir="rtl"
                 lang="ar"
-                className={`font-uthmani text-sand-50 text-right select-text ${FONT_SIZE_MAPPING[fontSize].container} ${FONT_SIZE_MAPPING[fontSize].leading}`}
+                className={`font-quran text-right select-text ${FONT_SIZE_MAPPING[fontSize].container} ${FONT_SIZE_MAPPING[fontSize].leading}`}
               >
-                {getAyahWords(currentFocusAyah).map((word, wIdx) => (
+                {getAyahWords(currentFocusAyah).map((word, wIdx, arr) => (
                   <TajweedWord
                     key={wIdx}
                     word={word}
+                    wordIndex={wIdx}
+                    prevWord={arr[wIdx - 1]}
+                    nextWord={arr[wIdx + 1]}
+                    isLastWordInAyah={wIdx === arr.length - 1}
                     ayahNumber={currentFocusAyah.numberInSurah}
                     surahNumber={surahNumber}
                     isAyahActive={true}
+                    showComprehension={showComprehension}
+                    comprehensionStatus={
+                      showComprehension
+                        ? classifyWordComprehensionStatus(word.arabic, fsrsDeck).status
+                        : 'unseen'
+                    }
                   />
                 ))}
 
                 {/* Khatam Ayah Marker */}
                 <span className="inline-flex items-center justify-center align-middle mx-3 relative select-none">
-                  <svg className="w-10 h-10 text-gold-antique" viewBox="0 0 36 36" fill="none">
+                  <svg className="w-9 h-9 text-[#B57C24]" viewBox="0 0 36 36" fill="none">
                     <circle cx="18" cy="18" r="14" stroke="currentColor" strokeWidth="1" />
                     <circle
                       cx="18"
@@ -422,7 +522,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
                       strokeDasharray="1.5 1.5"
                     />
                   </svg>
-                  <span className="absolute inset-0 flex items-center justify-center font-uthmani text-sm text-gold-antique">
+                  <span className="absolute inset-0 flex items-center justify-center font-quran text-sm text-[#B57C24]">
                     {toEasternArabicNumerals(currentFocusAyah.numberInSurah)}
                   </span>
                 </span>
@@ -430,8 +530,8 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({ surahNumber }) => {
 
               {/* Translation */}
               {showTranslation && (
-                <div className="mt-8 pt-6 border-t border-slate-800/40">
-                  <p className="font-sans text-base text-sand-200 leading-relaxed max-w-3xl">
+                <div className="mt-8 pt-6 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                  <p className="font-sans text-base leading-relaxed max-w-3xl">
                     {translationsLookup.get(currentFocusAyah.numberInSurah)}
                   </p>
                 </div>

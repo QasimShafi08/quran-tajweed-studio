@@ -11,28 +11,63 @@ import {
   Repeat,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Check,
+  BookOpen,
 } from 'lucide-react';
 import { getTajweedClient, getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
 import { runFeedbackEngine, type EngineResult } from '@/lib/feedback/engine';
 import {
   analyzeAyahTajweed,
+  detectWordTajweedRules,
+  segmentWordByTajweedRules,
   extract20msFrameTelemetry,
   computeCompositeWordScore,
+  detectWaqfMarksInAyah,
+  computeIbtidaResumptionIndex,
   type DetectedTajweedRule,
   type TajweedRuleFamily,
   type FrameTelemetry,
   type TelemetryEmaState,
   type CompositeWordScore,
+  type IbtidaRecommendation,
 } from '@/lib/tajweedRules';
+import { findMutashabihatForAyah, computeMutashabihDiffMask } from '@/data/mutashabihat';
+import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@quran-lab/tajweedformer';
 import { cn } from '@/lib/utils';
+import { useAudioStore } from '@/store/audioStore';
+import { useQuranStore } from '@/store/quranStore';
 import { PitchContourChart, type PitchComparisonData } from './PitchContourChart';
+import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
+import { saveMistakeSnippet, type MistakeAudioSnippet } from '@/lib/offline/storage';
+import {
+  extractPitchFromBlob,
+  fetchAndExtractRefPitch,
+  computePitchComparison,
+  fetchOptionalPraatComparison,
+  extractLPCFormantsFromBlob,
+  fetchOptionalPraatAnalyze,
+  RollingPCMRingBuffer,
+  downsampleMonoPCM,
+  encodePCMToWavBlob,
+  type FormantAnalysisResult,
+} from '@/lib/audio/pitchEngine';
+
+export interface StudioAyahPageItem {
+  numberInSurah: number;
+  text: string;
+  textUthmani?: string;
+  page: number;
+  juz: number;
+}
 
 interface VoiceRecorderProps {
   surahNumber: number;
   ayahNumber: number;
   totalAyahs?: number;
   ayahText: string;
+  surahAyahs?: StudioAyahPageItem[];
   masterAudioUrl: string;
   onNavigateAyah?: (nextAyah: number) => void;
 }
@@ -102,20 +137,41 @@ const RULE_LEGEND_ITEMS: Array<{ family: TajweedRuleFamily | 'all'; label: strin
 
 function formatMicroRuleLabel(rule: DetectedTajweedRule): string {
   const shortKind: Record<string, string> = {
-    ghunnah: 'GHUNNAH',
-    iqlab: 'IQLAB',
-    idgham_ghunnah: 'IDGHAM',
+    istiadhah_basmalah: 'BASMALAH',
+    izhar_halqi: 'IZHAR',
+    idgham_bi_ghunnah: 'IDGHAM',
     idgham_bila_ghunnah: 'IDGHAM',
-    ikhfa: 'IKHFA',
-    izhar: 'IZHAR',
-    qalqalah: 'QALQALAH',
-    tafkheem: 'TAFKHEEM',
+    iqlab: 'IQLAB',
+    ikhfa_haqiqi: 'IKHFA',
+    ikhfa_shafawi: 'IKHFA SH.',
+    idgham_mithlayn_saghir: 'IDGHAM SH.',
+    izhar_shafawi: 'IZHAR SH.',
+    ghunnah_mushaddadah: 'GHUNNAH',
+    qalqalah_sughra: 'QALQALAH',
+    qalqalah_kubra: 'QALQALAH',
+    tafkheem_istila: 'TAFKHEEM',
+    lam_jalalah: 'LAM',
+    raa_ahkam: 'RAA',
+    alif_maddiyah: 'ALIF',
+    lam_shamsiyyah: 'SHAMS',
+    lam_qamariyyah: 'QAMAR',
+    lam_fiil_ism_harf: 'LAM',
+    idgham_relations: 'IDGHAM',
     madd_tabii: 'MADD',
-    madd_farai: 'MADD',
+    madd_wajib_muttasil: 'MUTTASIL',
+    madd_jaiz_munfasil: 'MUNFASIL',
+    madd_lazim_kalimi: 'LAZIM',
+    madd_lazim_harfi: 'HARFI',
+    madd_arid_lissukun: 'AARED',
+    sakt_hafs: 'SAKT',
+    imalah_kubra: 'IMALAH',
+    tashil: 'TASHIL',
+    ishmam_rawm: 'ISHMAM',
+    naql_qasr_specials: 'HAFS',
   };
   const base = shortKind[rule.kind] ?? rule.nameEn.toUpperCase();
   if (rule.targetBeats !== null) {
-    return `${base} · ${rule.targetBeats >= 4 ? '4B' : `${rule.targetBeats}B`}`;
+    return `${base} · ${rule.targetBeats === 6 ? '6B' : rule.targetBeats >= 4 ? '4B' : `${rule.targetBeats}B`}`;
   }
   return base;
 }
@@ -155,13 +211,24 @@ export function VoiceRecorder({
   ayahNumber,
   totalAyahs,
   ayahText,
+  surahAyahs = [],
   masterAudioUrl,
   onNavigateAyah,
 }: VoiceRecorderProps) {
   const [isListening, setIsListening] = useState(false);
   const [isModelLoading, setIsModelLoading] = useState(false);
   const [modelReady, setModelReady] = useState(false);
+  const [wasmProgress, setWasmProgress] = useState<{ bytesDone: number; bytesTotal: number } | null>(
+    null
+  );
   const [sdkError, setSdkError] = useState<string | null>(null);
+
+  // Studio display layout: Ayah Stream vs Madani Page (1-604)
+  const [viewLayout, setViewLayout] = useState<'stream' | 'mushaf'>('stream');
+  const [showMutashabihDrawer, setShowMutashabihDrawer] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [ibtidaHint, setIbtidaHint] = useState<IbtidaRecommendation | null>(null);
+  const { openWordInspector, showComprehension, toggleComprehension } = useQuranStore();
 
   // Live streaming transcript & word-by-word alignment
   const [settledText, setSettledText] = useState('');
@@ -175,7 +242,6 @@ export function VoiceRecorder({
   // 20ms Acoustic Telemetry & Tajweed Rule Inspector
   const [showTajweedRules, setShowTajweedRules] = useState(true);
   const [activeRuleFilter, setActiveRuleFilter] = useState<TajweedRuleFamily | 'all'>('all');
-  const [inspectedRuleWordIdx, setInspectedRuleWordIdx] = useState<number | null>(null);
   const [telemetry, setTelemetry] = useState<FrameTelemetry | null>(null);
   const [compositeScores, setCompositeScores] = useState<CompositeWordScore[]>([]);
 
@@ -186,6 +252,8 @@ export function VoiceRecorder({
   const [peekWordIdx, setPeekWordIdx] = useState<number | null>(null);
   const [hintsUsed, setHintsUsed] = useState(0);
   const [autoShadowMode, setAutoShadowMode] = useState(false);
+  const [continuousFlow, setContinuousFlow] = useState(true);
+  const [takeMistakeSnippets, setTakeMistakeSnippets] = useState<MistakeAudioSnippet[]>([]);
 
   // Mastery persistence
   const [masteryRecords, setMasteryRecords] = useState<AyahMasteryRecord[]>([]);
@@ -201,6 +269,7 @@ export function VoiceRecorder({
   const [userAudioUrl, setUserAudioUrl] = useState<string | null>(null);
   const [isComparingPitch, setIsComparingPitch] = useState(false);
   const [pitchData, setPitchData] = useState<PitchComparisonData | null>(null);
+  const [formantData, setFormantData] = useState<FormantAnalysisResult | null>(null);
   const [pitchServerOffline, setPitchServerOffline] = useState(false);
   const [pitchError, setPitchError] = useState<string | null>(null);
   const [isPlayingRef, setIsPlayingRef] = useState(false);
@@ -217,6 +286,14 @@ export function VoiceRecorder({
   const modelRef = useRef<TajweedModel | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const pcmAudioCtxRef = useRef<AudioContext | null>(null);
+  const pcmProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const pcmRingBufferRef = useRef<RollingPCMRingBuffer>(new RollingPCMRingBuffer(4.0, 16000));
+  const activePcmSessionRef = useRef<TajweedSession | null>(null);
+  const continuousRunActiveRef = useRef(false);
+  const continuousFlowRef = useRef(true);
+  const activeLoopAyahRef = useRef(ayahNumber);
+  const surahAyahsRef = useRef(surahAyahs);
   const audioChunksRef = useRef<BlobPart[]>([]);
   const refAudioElRef = useRef<HTMLAudioElement | null>(null);
   const userAudioElRef = useRef<HTMLAudioElement | null>(null);
@@ -224,10 +301,16 @@ export function VoiceRecorder({
   const autoShadowRef = useRef(false);
   const sliceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ibtidaPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emaRef = useRef<TelemetryEmaState>({ ghunnah: null, tafkheem: null });
   const wordTelemetrySnapshotsRef = useRef<Map<number, FrameTelemetry>>(new Map());
 
   autoShadowRef.current = autoShadowMode;
+  continuousFlowRef.current = continuousFlow;
+  surahAyahsRef.current = surahAyahs;
+  if (!continuousRunActiveRef.current) {
+    activeLoopAyahRef.current = ayahNumber;
+  }
 
   const selectedReciter =
     REFERENCE_RECITERS.find((r) => r.id === selectedReciterId) ?? REFERENCE_RECITERS[0];
@@ -239,7 +322,27 @@ export function VoiceRecorder({
     [ayahText]
   );
 
-  const ayahAnalysis = useMemo(() => analyzeAyahTajweed(ayahWords), [ayahWords]);
+  const ayahAnalysis = useMemo(
+    () => analyzeAyahTajweed(ayahWords, { surahNumber, ayahNumber }),
+    [ayahWords, surahNumber, ayahNumber]
+  );
+  const waqfMap = useMemo(() => detectWaqfMarksInAyah(ayahWords), [ayahWords]);
+  const mutashabihatMatches = useMemo(
+    () => findMutashabihatForAyah(surahNumber, ayahNumber),
+    [surahNumber, ayahNumber]
+  );
+
+  const activeMushafPageInfo = useMemo(() => {
+    if (!surahAyahs || surahAyahs.length === 0) return null;
+    const activeObj = surahAyahs.find((a) => a.numberInSurah === ayahNumber);
+    if (!activeObj) return null;
+    const samePage = surahAyahs.filter((a) => a.page === activeObj.page);
+    return {
+      page: activeObj.page,
+      juz: activeObj.juz,
+      ayahs: samePage,
+    };
+  }, [surahAyahs, ayahNumber]);
 
   const currentMastery = useMemo<AyahMasteryLevel>(() => {
     const rec = masteryRecords.find((r) => r.surah === surahNumber && r.ayah === ayahNumber);
@@ -256,17 +359,20 @@ export function VoiceRecorder({
     }
 
     let mounted = true;
-    prefetchTajweedModel()
+    prefetchTajweedModel((p) => {
+      if (mounted) setWasmProgress(p);
+    })
       .then(() => getTajweedModel())
       .then((m) => {
         if (!mounted) return;
         modelRef.current = m;
         setSampleClips(m.sampleClips);
+        setWasmProgress(null);
         setModelReady(true);
       })
       .catch((err) => {
         if (!mounted) return;
-        setSdkError(err?.message ?? 'Failed to initialize TajweedFormer model.');
+        setSdkError(formatMicErrorMessage(err));
       });
     return () => {
       mounted = false;
@@ -277,11 +383,51 @@ export function VoiceRecorder({
     saveJsonStorage(SHOW_RULES_STORAGE_KEY, showTajweedRules);
   }, [showTajweedRules]);
 
+  // Dual-Tier Offline LPC -> Async Praat Upgrade whenever userAudioBlob changes
+  useEffect(() => {
+    if (!userAudioBlob) {
+      setFormantData(null);
+      return;
+    }
+    let active = true;
+    extractLPCFormantsFromBlob(userAudioBlob)
+      .then((lpc) => {
+        if (!active) return;
+        setFormantData(lpc);
+        const configuredDsp = process.env.NEXT_PUBLIC_DSP_URL;
+        if (!configuredDsp) return;
+        fetchOptionalPraatAnalyze(userAudioBlob, configuredDsp)
+          .then((praat) => {
+            if (!active || !praat) return;
+            setFormantData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    ...praat,
+                    source: 'praat-dsp',
+                  }
+                : null
+            );
+          })
+          .catch(() => {
+            // Silently retain On-Device LPC formants
+          });
+      })
+      .catch(() => {
+        // Ignore un-decodable empty clip
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userAudioBlob]);
+
   useEffect(() => {
     return () => {
       abLoopActiveRef.current = false;
       if (sliceTimerRef.current) clearTimeout(sliceTimerRef.current);
       if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+      if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
       refAudioElRef.current?.pause();
       userAudioElRef.current?.pause();
       if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
@@ -292,9 +438,14 @@ export function VoiceRecorder({
 
   useEffect(() => {
     stopAbLoop();
+    if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
+    setIbtidaHint(null);
+    setShowMutashabihDrawer(false);
+    setCopiedReport(false);
     setIsPlayingRef(false);
     setRefAudioError(null);
     setPitchData(null);
+    setFormantData(null);
     setPitchError(null);
     setPitchServerOffline(false);
     setLiveWordCount(0);
@@ -307,7 +458,6 @@ export function VoiceRecorder({
     setSettledText('');
     setTailText('');
     setIsFinalTake(false);
-    setInspectedRuleWordIdx(null);
     setPeekWordIdx(null);
     setHintsUsed(0);
     emaRef.current = { ghunnah: null, tafkheem: null };
@@ -351,7 +501,7 @@ export function VoiceRecorder({
     []
   );
 
-  function stopMediaRecorder() {
+  function stopTakeRecorderOnly() {
     const mr = mediaRecorderRef.current;
     if (mr && mr.state !== 'inactive') {
       try {
@@ -360,15 +510,12 @@ export function VoiceRecorder({
         // ignore
       }
     }
-    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
   }
 
-  async function startMediaRecorder() {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+  function startTakeRecorderOnStream(stream: MediaStream) {
+    stopTakeRecorderOnly();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
       audioChunksRef.current = [];
       const mr = new MediaRecorder(stream);
       mr.ondataavailable = (ev) => {
@@ -383,7 +530,6 @@ export function VoiceRecorder({
             return URL.createObjectURL(blob);
           });
         }
-        stream.getTracks().forEach((t) => t.stop());
       };
       mediaRecorderRef.current = mr;
       mr.start();
@@ -392,13 +538,73 @@ export function VoiceRecorder({
     }
   }
 
+  function stopMediaRecorder() {
+    stopTakeRecorderOnly();
+    if (pcmProcessorRef.current) {
+      pcmProcessorRef.current.disconnect();
+      pcmProcessorRef.current.onaudioprocess = null;
+      pcmProcessorRef.current = null;
+    }
+    if (pcmAudioCtxRef.current) {
+      pcmAudioCtxRef.current.close().catch(() => {});
+      pcmAudioCtxRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    mediaStreamRef.current = null;
+    activePcmSessionRef.current = null;
+    continuousRunActiveRef.current = false;
+  }
+
+  async function ensurePersistentMicCapture(): Promise<MediaStream | null> {
+    if (mediaStreamRef.current && mediaStreamRef.current.active) {
+      return mediaStreamRef.current;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      pcmRingBufferRef.current.clear();
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      pcmAudioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        const raw = ev.inputBuffer.getChannelData(0);
+        const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+        pcmRingBufferRef.current.push(pcm16k);
+        if (activePcmSessionRef.current) {
+          try {
+            activePcmSessionRef.current.push(pcm16k);
+          } catch {
+            // ignore closed session
+          }
+        }
+      };
+      source.connect(proc);
+      proc.connect(ctx.destination);
+      pcmProcessorRef.current = proc;
+      return stream;
+    } catch (err) {
+      if ((err as { name?: string })?.name) {
+        setSdkError((prev) => prev ?? formatMicErrorMessage(err));
+      }
+      return null;
+    }
+  }
+
   async function ensureModel(): Promise<TajweedModel> {
     if (modelRef.current) return modelRef.current;
     setIsModelLoading(true);
     try {
+      await prefetchTajweedModel((p) => setWasmProgress(p));
       const m = await getTajweedModel();
       modelRef.current = m;
       setSampleClips(m.sampleClips);
+      setWasmProgress(null);
       setModelReady(true);
       return m;
     } finally {
@@ -409,6 +615,10 @@ export function VoiceRecorder({
   const startTake = useCallback(
     async (fromClip?: TajweedClip) => {
       stopAbLoop();
+      if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
+      setIbtidaHint(null);
+      setCopiedReport(false);
+      await unlockWebAudio();
       if (refAudioElRef.current) {
         refAudioElRef.current.pause();
         setIsPlayingRef(false);
@@ -418,6 +628,7 @@ export function VoiceRecorder({
       setEngineResult(null);
       setCompositeScores([]);
       setNoCalibrationNote(false);
+      setTakeMistakeSnippets([]);
       setSettledText('');
       setTailText('');
       setIsFinalTake(false);
@@ -439,184 +650,350 @@ export function VoiceRecorder({
         const diag = await client.diagnose();
 
         if (!fromClip) {
-          await startMediaRecorder();
+          const stream = await ensurePersistentMicCapture();
+          if (!stream) {
+            setIsListening(false);
+            return;
+          }
+          continuousRunActiveRef.current = true;
+          activeLoopAyahRef.current = ayahNumber;
+        } else {
+          continuousRunActiveRef.current = false;
         }
 
-        const session = await model.listen({
-          ...(fromClip ? { from: fromClip, pace: 'realTime' as const } : { endOnSilenceMs: 1500 }),
-          heads: [
-            'log_probs',
-            'inter1_log_probs',
-            'timing_log_probs',
-            'attr_qalqalah',
-            'gem',
-            'attr_ghunna',
-            'attr_tafkheem',
-          ],
-        });
-        sessionRef.current = session;
         setIsListening(true);
 
-        let finalSettledWordsCount = 0;
+        let keepLooping = true;
+        while (keepLooping) {
+          keepLooping = false;
+          const curAyah = fromClip ? ayahNumber : activeLoopAyahRef.current;
+          const curAyahObj = surahAyahsRef.current.find((a) => a.numberInSurah === curAyah);
+          const curText =
+            curAyah === ayahNumber && ayahText.trim()
+              ? ayahText
+              : curAyahObj?.text ?? curAyahObj?.textUthmani ?? ayahText;
+          const curWords = curText.trim() ? curText.trim().split(/\s+/) : ayahWords;
+          const curAnalysis = analyzeAyahTajweed(curWords, {
+            surahNumber,
+            ayahNumber: curAyah,
+          });
 
-        for await (const chunk of session.chunks) {
-          const tokens = chunk.decoded.tokens;
-          const settledCount = chunk.decoded.settled;
-          const decodedWords = chunk.decoded.words ?? [];
-
-          setLiveWordCount(decodedWords.length);
-          setWordTimings(decodedWords);
-
-          const activeWordIdx = Math.max(0, Math.min(ayahWords.length - 1, decodedWords.length - 1));
-          const activeRules = ayahAnalysis.words[activeWordIdx]?.rules ?? [];
-          const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
-          emaRef.current = snap.ema;
-          setTelemetry(snap);
-          if (ayahWords.length > 0) {
-            wordTelemetrySnapshotsRef.current.set(activeWordIdx, snap);
+          if (!fromClip && mediaStreamRef.current) {
+            startTakeRecorderOnStream(mediaStreamRef.current);
           }
 
-          let cumTokens = 0;
-          let settledWords = 0;
-          for (const w of decodedWords) {
-            cumTokens += w.tokens.length;
-            if (cumTokens <= settledCount) settledWords++;
-            else break;
-          }
-          finalSettledWordsCount = chunk.decoded.isFinal ? decodedWords.length : settledWords;
-          setSettledWordCount(finalSettledWordsCount);
+          emaRef.current = { ghunnah: null, tafkheem: null };
+          wordTelemetrySnapshotsRef.current.clear();
+          const takeStartElapsedMs = pcmRingBufferRef.current.currentElapsedMs;
 
-          if (tokens.length > 0 && settledCount >= 0) {
-            if (settledCount === tokens.length || chunk.decoded.isFinal) {
+          const session = fromClip
+            ? await model.listen({
+                from: fromClip,
+                pace: 'realTime' as const,
+                heads: [
+                  'log_probs',
+                  'inter1_log_probs',
+                  'timing_log_probs',
+                  'attr_qalqalah',
+                  'gem',
+                  'attr_ghunna',
+                  'attr_tafkheem',
+                ],
+              })
+            : model.session({
+                sampleRate: 16000,
+                endOnSilenceMs: 1600,
+                heads: [
+                  'log_probs',
+                  'inter1_log_probs',
+                  'timing_log_probs',
+                  'attr_qalqalah',
+                  'gem',
+                  'attr_ghunna',
+                  'attr_tafkheem',
+                ],
+              });
+
+          sessionRef.current = session;
+          if (!fromClip) {
+            activePcmSessionRef.current = session;
+          }
+
+          let finalSettledWordsCount = 0;
+          let lastObservedWordCount = 0;
+          let latestDecodedWords: TajweedWord[] = [];
+          let triggeredContinuousRollover = false;
+
+          for await (const chunk of session.chunks) {
+            if (!fromClip && !continuousRunActiveRef.current) break;
+
+            const tokens = chunk.decoded.tokens;
+            const settledCount = chunk.decoded.settled;
+            const decodedWords = chunk.decoded.words ?? [];
+            latestDecodedWords = decodedWords;
+
+            setLiveWordCount(decodedWords.length);
+            setWordTimings(decodedWords);
+
+            if (decodedWords.length !== lastObservedWordCount) {
+              lastObservedWordCount = decodedWords.length;
+              setIbtidaHint(null);
+              if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
+              if (decodedWords.length > 0 && decodedWords.length < curWords.length) {
+                const pausedIdx = Math.min(curWords.length - 1, decodedWords.length - 1);
+                ibtidaPauseTimerRef.current = setTimeout(() => {
+                  setIbtidaHint(computeIbtidaResumptionIndex(curWords, pausedIdx));
+                }, 1450);
+              }
+            }
+
+            const activeWordIdx = Math.max(0, Math.min(curWords.length - 1, decodedWords.length - 1));
+            const activeRules = curAnalysis.words[activeWordIdx]?.rules ?? [];
+            const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
+            emaRef.current = snap.ema;
+            setTelemetry(snap);
+            if (curWords.length > 0) {
+              wordTelemetrySnapshotsRef.current.set(activeWordIdx, snap);
+            }
+
+            let cumTokens = 0;
+            let settledWords = 0;
+            for (const w of decodedWords) {
+              cumTokens += w.tokens.length;
+              if (cumTokens <= settledCount) settledWords++;
+              else break;
+            }
+            finalSettledWordsCount = chunk.decoded.isFinal ? decodedWords.length : settledWords;
+            setSettledWordCount(finalSettledWordsCount);
+
+            if (tokens.length > 0 && settledCount >= 0) {
+              if (settledCount === tokens.length || chunk.decoded.isFinal) {
+                setSettledText(chunk.decoded.text);
+                setTailText('');
+              } else {
+                const fullText = chunk.decoded.text;
+                const splitIdx = Math.min(
+                  fullText.length,
+                  Math.floor((settledCount / tokens.length) * fullText.length)
+                );
+                setSettledText(fullText.slice(0, splitIdx));
+                setTailText(fullText.slice(splitIdx));
+              }
+            } else {
               setSettledText(chunk.decoded.text);
               setTailText('');
-            } else {
-              const fullText = chunk.decoded.text;
-              const splitIdx = Math.min(
-                fullText.length,
-                Math.floor((settledCount / tokens.length) * fullText.length)
-              );
-              setSettledText(fullText.slice(0, splitIdx));
-              setTailText(fullText.slice(splitIdx));
             }
+
+            // Seamless Continuous Multi-Ayah Rollover trigger when final word of current ayah settles
+            if (
+              !fromClip &&
+              continuousFlowRef.current &&
+              continuousRunActiveRef.current &&
+              onNavigateAyah &&
+              curWords.length > 0 &&
+              settledWords >= curWords.length &&
+              (!totalAyahs || curAyah < totalAyahs)
+            ) {
+              triggeredContinuousRollover = true;
+              break;
+            }
+
+            if (chunk.decoded.isFinal) {
+              setIsFinalTake(true);
+              break;
+            }
+          }
+
+          activePcmSessionRef.current = null;
+          const heads = await session.finish();
+          if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
+          if (!fromClip) stopTakeRecorderOnly();
+          sessionRef.current = null;
+
+          if (lastObservedWordCount > 0 && lastObservedWordCount < curWords.length && !triggeredContinuousRollover) {
+            setIbtidaHint(
+              computeIbtidaResumptionIndex(
+                curWords,
+                Math.min(curWords.length - 1, lastObservedWordCount - 1)
+              )
+            );
           } else {
-            setSettledText(chunk.decoded.text);
-            setTailText('');
+            setIbtidaHint(null);
           }
 
-          if (chunk.decoded.isFinal) {
-            setIsFinalTake(true);
-            break;
-          }
-        }
+          let flaggedWordsCount = 0;
 
-        const heads = await session.finish();
-        stopMediaRecorder();
-        sessionRef.current = null;
-        setIsListening(false);
-        setIsFinalTake(true);
+          if (!model.calibration) {
+            setNoCalibrationNote(true);
+          } else if (model.reference) {
+            const logProbs = heads.get('log_probs');
+            const inter1 = heads.get('inter1_log_probs');
+            const timing = heads.get('timing_log_probs');
+            const qal = heads.get('attr_qalqalah');
+            const gem = heads.get('gem');
 
-        if (!model.calibration) {
-          setNoCalibrationNote(true);
-          return;
-        }
+            if (logProbs && inter1 && timing) {
+              const refUnits = await model.reference.units(surahNumber, curAyah);
+              const result = runFeedbackEngine({
+                heads: {
+                  log_probs: logProbs,
+                  inter1_log_probs: inter1,
+                  timing_log_probs: timing,
+                  attr_qalqalah: qal,
+                  gem,
+                },
+                calibration: model.calibration.json,
+                context: diag.context ?? model.defaultContext,
+                input: {
+                  units: refUnits.units,
+                  words: refUnits.words,
+                },
+              });
+              setEngineResult(result);
 
-        if (model.reference) {
-          const logProbs = heads.get('log_probs');
-          const inter1 = heads.get('inter1_log_probs');
-          const timing = heads.get('timing_log_probs');
-          const qal = heads.get('attr_qalqalah');
-          const gem = heads.get('gem');
+              const wordCount = Math.max(curWords.length, result.words.length);
+              const scores: CompositeWordScore[] = [];
+              for (let wi = 0; wi < wordCount; wi++) {
+                const wEngine = result.words.find((w) => w.word === wi);
+                const siteReasons: string[] = [];
+                for (const [siteIdx, cls] of result.must_flag.strict) {
+                  const site = result.sites.find((s) => s.i === siteIdx);
+                  if (site && site.word === wi) {
+                    siteReasons.push(SITE_CLASS_LABELS[cls] ?? cls);
+                  }
+                }
+                const maddOnWord = result.madd.items.find((m) => result.path_word[m.i] === wi);
+                const qalOnWord = result.qalqalah.find((q) => result.path_word[q.i] === wi);
 
-          if (logProbs && inter1 && timing) {
-            const refUnits = await model.reference.units(surahNumber, ayahNumber);
-            const result = runFeedbackEngine({
-              heads: {
-                log_probs: logProbs,
-                inter1_log_probs: inter1,
-                timing_log_probs: timing,
-                attr_qalqalah: qal,
-                gem,
-              },
-              calibration: model.calibration.json,
-              context: diag.context ?? model.defaultContext,
-              input: {
-                units: refUnits.units,
-                words: refUnits.words,
-              },
-            });
-            setEngineResult(result);
+                scores.push(
+                  computeCompositeWordScore({
+                    wordIndex: wi,
+                    rules: curAnalysis.words[wi]?.rules ?? [],
+                    phonemeSettled: wi < finalSettledWordsCount || true,
+                    engineWordFlagged: Boolean(wEngine?.flagged.strict),
+                    engineSiteReasons: siteReasons,
+                    engineMaddRatio: maddOnWord?.ratio ?? null,
+                    engineMaddFlagged: Boolean(maddOnWord?.flagged.strict),
+                    engineQalqalahFlagged: Boolean(qalOnWord?.flagged.strict),
+                    telemetrySnapshot: wordTelemetrySnapshotsRef.current.get(wi) ?? null,
+                  })
+                );
+              }
+              setCompositeScores(scores);
 
-            const wordCount = Math.max(ayahWords.length, result.words.length);
-            const scores: CompositeWordScore[] = [];
-            for (let wi = 0; wi < wordCount; wi++) {
-              const wEngine = result.words.find((w) => w.word === wi);
-              const siteReasons: string[] = [];
-              for (const [siteIdx, cls] of result.must_flag.strict) {
-                const site = result.sites.find((s) => s.i === siteIdx);
-                if (site && site.word === wi) {
-                  siteReasons.push(SITE_CLASS_LABELS[cls] ?? cls);
+              const avgAccuracy =
+                scores.length > 0
+                  ? Math.round(scores.reduce((acc, s) => acc + s.score, 0) / scores.length)
+                  : 100;
+              flaggedWordsCount = scores.filter((s) => s.status !== 'mastered').length;
+
+              recordMastery(surahNumber, curAyah, avgAccuracy, flaggedWordsCount);
+
+              session.reportRecited(surahNumber, curAyah, curAyah, {
+                outcome:
+                  flaggedWordsCount === 0
+                    ? { correct: true }
+                    : { correct: false, mistakes: flaggedWordsCount },
+              });
+
+              // Capture 2-second WAV mistake snippets from rolling 4s PCM ring buffer
+              if (!fromClip && pcmRingBufferRef.current.totalSamplesPushed > 1600) {
+                const takeEndMs = pcmRingBufferRef.current.currentElapsedMs;
+                const createdSnippets: MistakeAudioSnippet[] = [];
+                const flaggedItems = scores.filter((s) => s.status !== 'mastered').slice(0, 4);
+
+                for (const fc of flaggedItems) {
+                  const primaryRule = curAnalysis.words[fc.wordIndex]?.rules[0];
+                  const wordTiming = latestDecodedWords[fc.wordIndex];
+                  const estMidMs = wordTiming
+                    ? (wordTiming.firstMs + wordTiming.lastMs) / 2
+                    : ((fc.wordIndex + 0.5) / Math.max(1, wordCount)) *
+                      Math.max(400, takeEndMs - takeStartElapsedMs);
+                  const slicePcm = pcmRingBufferRef.current.sliceAroundMs(
+                    takeStartElapsedMs + estMidMs,
+                    2.0
+                  );
+                  if (slicePcm.length > 800) {
+                    const wavBlob = encodePCMToWavBlob(slicePcm, 16000);
+                    const snippet: MistakeAudioSnippet = {
+                      id: `${surahNumber}:${curAyah}:${fc.wordIndex}:${primaryRule?.kind ?? 'rule'}:${Date.now()}-${fc.wordIndex}`,
+                      surah: surahNumber,
+                      ayah: curAyah,
+                      wordIndex: fc.wordIndex,
+                      wordArabic: curWords[fc.wordIndex] ?? '',
+                      ruleKind: primaryRule?.kind ?? 'tajweed',
+                      ruleLabel: primaryRule?.nameEn ?? 'Tajweed Rule',
+                      reason: fc.reasons[0] ?? 'Acoustic check flagged',
+                      score: fc.score,
+                      audioBlob: wavBlob,
+                      createdAt: Date.now(),
+                    };
+                    createdSnippets.push(snippet);
+                    saveMistakeSnippet(snippet).catch(() => {});
+                  }
+                }
+                if (createdSnippets.length > 0) {
+                  setTakeMistakeSnippets((prev) => [...createdSnippets, ...prev].slice(0, 8));
                 }
               }
-              const maddOnWord = result.madd.items.find((m) => result.path_word[m.i] === wi);
-              const qalOnWord = result.qalqalah.find((q) => result.path_word[q.i] === wi);
-
-              scores.push(
-                computeCompositeWordScore({
-                  wordIndex: wi,
-                  rules: ayahAnalysis.words[wi]?.rules ?? [],
-                  phonemeSettled: wi < finalSettledWordsCount || true,
-                  engineWordFlagged: Boolean(wEngine?.flagged.strict),
-                  engineSiteReasons: siteReasons,
-                  engineMaddRatio: maddOnWord?.ratio ?? null,
-                  engineMaddFlagged: Boolean(maddOnWord?.flagged.strict),
-                  engineQalqalahFlagged: Boolean(qalOnWord?.flagged.strict),
-                  telemetrySnapshot: wordTelemetrySnapshotsRef.current.get(wi) ?? null,
-                })
-              );
             }
-            setCompositeScores(scores);
+          }
 
-            const avgAccuracy =
-              scores.length > 0
-                ? Math.round(scores.reduce((acc, s) => acc + s.score, 0) / scores.length)
-                : 100;
-            const flaggedWordsCount = scores.filter((s) => s.status !== 'mastered').length;
-
-            recordMastery(surahNumber, ayahNumber, avgAccuracy, flaggedWordsCount);
-
-            session.reportRecited(surahNumber, ayahNumber, ayahNumber, {
-              outcome:
-                flaggedWordsCount === 0
-                  ? { correct: true }
-                  : { correct: false, mistakes: flaggedWordsCount },
-            });
-
+          if (
+            !fromClip &&
+            continuousFlowRef.current &&
+            continuousRunActiveRef.current &&
+            triggeredContinuousRollover &&
+            onNavigateAyah &&
+            (!totalAyahs || curAyah < totalAyahs)
+          ) {
+            const nextAyah = curAyah + 1;
+            activeLoopAyahRef.current = nextAyah;
+            setLiveWordCount(0);
+            setSettledWordCount(0);
+            setWordTimings([]);
+            setSettledText('');
+            setTailText('');
+            setCompositeScores([]);
+            setIsFinalTake(false);
+            onNavigateAyah(nextAyah);
+            keepLooping = true;
+          } else {
+            setIsFinalTake(true);
             if (
               autoShadowRef.current &&
               flaggedWordsCount === 0 &&
               onNavigateAyah &&
-              (!totalAyahs || ayahNumber < totalAyahs)
+              (!totalAyahs || curAyah < totalAyahs)
             ) {
               setTimeout(() => {
-                onNavigateAyah(ayahNumber + 1);
+                onNavigateAyah(curAyah + 1);
               }, 900);
             }
           }
         }
+
+        if (!fromClip) stopMediaRecorder();
+        setIsListening(false);
       } catch (err: any) {
+        if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
         stopMediaRecorder();
         sessionRef.current = null;
         setIsListening(false);
-        setSdkError(err?.fix ? `${err.message} (${err.fix})` : err?.message ?? 'Recitation error.');
+        setSdkError(formatMicErrorMessage(err));
       }
     },
-    [ayahAnalysis.words, ayahNumber, ayahWords.length, onNavigateAyah, recordMastery, surahNumber, totalAyahs]
+    [ayahNumber, ayahText, ayahWords, onNavigateAyah, recordMastery, surahNumber, totalAyahs]
   );
 
   const stopTake = useCallback(async () => {
+    continuousRunActiveRef.current = false;
+    activePcmSessionRef.current = null;
     stopMediaRecorder();
-    if (!sessionRef.current) return;
+    if (!sessionRef.current) {
+      setIsListening(false);
+      return;
+    }
     try {
       await sessionRef.current.finish();
     } catch {
@@ -634,42 +1011,61 @@ export function VoiceRecorder({
     setPitchServerOffline(false);
 
     try {
-      const refResp = await fetch(referenceAudioUrl);
-      if (!refResp.ok) throw new Error(`Reference audio unavailable (${refResp.status})`);
-      const refBlob = await refResp.blob();
+      const cacheKey = `${selectedReciter.id}:${surahNumber}:${ayahNumber}`;
+      const [userContour, refResult] = await Promise.all([
+        extractPitchFromBlob(userAudioBlob),
+        fetchAndExtractRefPitch(referenceAudioUrl, cacheKey),
+      ]);
 
-      const formData = new FormData();
-      formData.append('user_audio', userAudioBlob, 'user_recording.webm');
-      formData.append('ref_audio', refBlob, `${selectedReciter.id}_${surahNumber}_${ayahNumber}.mp3`);
+      const localComparison = computePitchComparison(userContour, refResult.contour);
+      useAudioStore.getState().setLiveMaqamTelemetry({
+        refMaqam: localComparison.refMaqam,
+        userMaqam: localComparison.userMaqam,
+        matchPct: localComparison.maqamMatchPct,
+      });
 
-      let res: Response;
-      try {
-        res = await fetch(`${DSP_URL}/compare-pitch`, {
-          method: 'POST',
-          body: formData,
-        });
-      } catch {
-        setPitchServerOffline(true);
-        return;
+      let finalChartData: PitchComparisonData = {
+        aligned_ref_semitones: localComparison.aligned_ref_semitones,
+        aligned_user_semitones: localComparison.aligned_user_semitones,
+        mean_semitone_error: localComparison.mean_semitone_error,
+        pacing_ratio: localComparison.pacing_ratio,
+        contourMatchPct: localComparison.contourMatchPct,
+        detectedMaqamLabel: localComparison.detectedMaqam.label,
+        source: localComparison.source,
+      };
+
+      // Optionally enrich with Praat DSP server when configured & reachable
+      if (refResult.blob) {
+        const praatPatch = await fetchOptionalPraatComparison(
+          userAudioBlob,
+          refResult.blob,
+          DSP_URL
+        );
+        if (praatPatch && praatPatch.aligned_ref_semitones && praatPatch.aligned_user_semitones) {
+          finalChartData = {
+            ...finalChartData,
+            aligned_ref_semitones: praatPatch.aligned_ref_semitones,
+            aligned_user_semitones: praatPatch.aligned_user_semitones,
+            mean_semitone_error: praatPatch.mean_semitone_error ?? finalChartData.mean_semitone_error,
+            pacing_ratio: praatPatch.pacing_ratio ?? finalChartData.pacing_ratio,
+            contourMatchPct: praatPatch.contourMatchPct ?? finalChartData.contourMatchPct,
+            source: 'praat-dsp',
+          };
+        }
       }
 
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(text || `Pitch server returned ${res.status}`);
-      }
-
-      const json = (await res.json()) as PitchComparisonData;
-      setPitchData(json);
+      setPitchData(finalChartData);
     } catch (err: any) {
-      setPitchError(err?.message ?? 'Failed to compare pitch.');
+      setPitchError(err?.message ?? 'Failed to compare vocal pitch locally.');
     } finally {
       setIsComparingPitch(false);
     }
   }
 
-  const handlePlayReference = useCallback(() => {
+  const handlePlayReference = useCallback(async () => {
     stopAbLoop();
     setRefAudioError(null);
+    await unlockWebAudio();
     const refEl = refAudioElRef.current;
     if (!refEl) return;
     if (isPlayingRef) {
@@ -695,13 +1091,28 @@ export function VoiceRecorder({
     }
   }, [isPlayingRef, startTake]);
 
-  function handleWordButtonClick(wordIdx: number, isMasked: boolean) {
+  function handleWordButtonClick(
+    wordIdx: number,
+    isMasked: boolean,
+    rawWord = '',
+    ruleKind: string | null = null
+  ) {
     if (isMasked) {
       if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
       setPeekWordIdx(wordIdx);
       setHintsUsed((h) => h + 1);
       peekTimerRef.current = setTimeout(() => setPeekWordIdx(null), 1500);
       return;
+    }
+
+    if (rawWord && !isListening) {
+      openWordInspector({
+        arabicWord: rawWord,
+        surahNumber,
+        ayahNumber,
+        wordIndex: wordIdx,
+        initialRuleKind: ruleKind,
+      });
     }
 
     if (isListening || !userAudioUrl) return;
@@ -899,21 +1310,70 @@ export function VoiceRecorder({
                 ? 'Needs Review'
                 : 'Unpracticed'}
             </span>
+
+            {mutashabihatMatches.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMutashabihDrawer((v) => !v)}
+                className={cn(
+                  'font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 border rounded-[2px] cursor-pointer transition-colors',
+                  showMutashabihDrawer
+                    ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#B57C24]'
+                    : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] text-[#635E56] dark:text-[#968E82] hover:border-[#B57C24]'
+                )}
+              >
+                {mutashabihatMatches.length} Similar Ayah{mutashabihatMatches.length > 1 ? 's' : ''}
+              </button>
+            )}
           </div>
 
-          {/* Reference Reciter Selector */}
-          <select
-            value={selectedReciterId}
-            onChange={(e) => setSelectedReciterId(e.target.value)}
-            aria-label="Master Reference Reciter"
-            className="bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] px-2.5 py-1 font-mono text-[11px] text-[#181715] dark:text-[#EDE8DE] focus:outline-none focus:border-[#B57C24] cursor-pointer"
-          >
-            {REFERENCE_RECITERS.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Compact Stream vs Madani Page Toggle */}
+            <div
+              role="group"
+              aria-label="Studio Reading Layout"
+              className="inline-flex border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setViewLayout('stream')}
+                className={cn(
+                  'px-2 py-1 font-mono text-[10px] transition-colors cursor-pointer',
+                  viewLayout === 'stream'
+                    ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                    : 'bg-[#F6F3EC] dark:bg-[#121110] text-[#635E56] dark:text-[#968E82]'
+                )}
+              >
+                Ayah Stream
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewLayout('mushaf')}
+                className={cn(
+                  'px-2 py-1 font-mono text-[10px] transition-colors cursor-pointer border-l border-[#DCD6C8] dark:border-[#2B2824]',
+                  viewLayout === 'mushaf'
+                    ? 'bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]'
+                    : 'bg-[#F6F3EC] dark:bg-[#121110] text-[#635E56] dark:text-[#968E82]'
+                )}
+              >
+                Mushaf Page{activeMushafPageInfo ? ` (${activeMushafPageInfo.page})` : ' (1–604)'}
+              </button>
+            </div>
+
+            {/* Reference Reciter Selector */}
+            <select
+              value={selectedReciterId}
+              onChange={(e) => setSelectedReciterId(e.target.value)}
+              aria-label="Master Reference Reciter"
+              className="bg-[#F6F3EC] dark:bg-[#121110] border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] px-2.5 py-1.5 font-mono text-[16px] md:text-[11px] text-[#181715] dark:text-[#EDE8DE] focus:outline-none focus:border-[#B57C24] cursor-pointer max-w-full"
+            >
+              {REFERENCE_RECITERS.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Mode Bar: Hifz Segmented Control, Auto-Shadow, Show Tajweed Rules */}
@@ -949,6 +1409,20 @@ export function VoiceRecorder({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setContinuousFlow((v) => !v)}
+              title="Automatically roll over to the next ayah (and turn Madani pages) without stopping your mic"
+              className={cn(
+                'px-2.5 py-1 border rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer',
+                continuousFlow
+                  ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
+              )}
+            >
+              Continuous Flow
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAutoShadowMode((v) => !v)}
               className={cn(
                 'px-2.5 py-1 border rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer',
@@ -967,8 +1441,21 @@ export function VoiceRecorder({
                 onChange={(e) => setShowTajweedRules(e.target.checked)}
                 className="accent-[#236B4E] cursor-pointer"
               />
-              <span>Show Tajweed Rules</span>
+              <span>Tajweed Colors</span>
             </label>
+
+            <button
+              type="button"
+              onClick={toggleComprehension}
+              className={cn(
+                'px-2.5 py-1 border rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer',
+                showComprehension
+                  ? 'border-[#236B4E] bg-[#236B4E] text-[#F6F3EC]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
+              )}
+            >
+              Word Comprehension
+            </button>
           </div>
         </div>
 
@@ -994,8 +1481,109 @@ export function VoiceRecorder({
           </div>
         )}
 
+        {/* Mutashabihat Micro-Drawer */}
+        {showMutashabihDrawer && mutashabihatMatches.length > 0 && (
+          <div className="px-5 py-4 bg-[#EFECE3] dark:bg-[#1A1816] space-y-3" dir="ltr">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
+                <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Mutashabihat Comparison · Word-Diff Highlighter</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMutashabihDrawer(false)}
+                className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82] hover:underline cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            {mutashabihatMatches.map((m) => {
+              const diffMask = computeMutashabihDiffMask(m.current.arabic, m.twin.arabic);
+              const twinWords = m.twin.arabic.trim().split(/\s+/).filter(Boolean);
+              return (
+                <div
+                  key={m.id}
+                  className="p-3 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-2 rounded-[2px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">{m.topic}</span>
+                    <span className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82]">
+                      Twin: {m.twin.surahName} {m.twin.surah}:{m.twin.ayah}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#635E56] dark:text-[#968E82] leading-relaxed">
+                    {m.note}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                    <div>
+                      <div className="font-mono text-[9px] uppercase tracking-wider text-[#236B4E]">
+                        Current ({m.current.surah}:{m.current.ayah})
+                      </div>
+                      <p dir="rtl" lang="ar" className="font-quran text-xl leading-[2.1]">
+                        {m.current.arabic}
+                      </p>
+                    </div>
+                    <div>
+                      <div className="font-mono text-[9px] uppercase tracking-wider text-[#B57C24]">
+                        Similar ({m.twin.surah}:{m.twin.ayah} · Diff Highlighted)
+                      </div>
+                      <p dir="rtl" lang="ar" className="font-quran text-xl leading-[2.1]">
+                        {twinWords.map((w, wi) => (
+                          <React.Fragment key={wi}>
+                            <span
+                              className={
+                                diffMask[wi]
+                                  ? 'border-b-2 border-[#A8382B] text-[#A8382B] px-0.5'
+                                  : undefined
+                              }
+                            >
+                              {w}
+                            </span>
+                            {wi < twinWords.length - 1 ? ' ' : ''}
+                          </React.Fragment>
+                        ))}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Centerpiece Ayah Canvas */}
-        <div className="flex-1 p-6 sm:p-10 flex flex-col justify-center">
+        <div className="flex-1 p-6 sm:p-10 flex flex-col justify-center space-y-5">
+          {viewLayout === 'mushaf' && activeMushafPageInfo && (
+            <div className="space-y-4 pb-4 border-b border-[#DCD6C8] dark:border-[#2B2824]">
+              <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
+                <span>
+                  Juz {activeMushafPageInfo.juz} · Madani Page {activeMushafPageInfo.page}
+                </span>
+                <span>{activeMushafPageInfo.ayahs.length} Ayahs from Surah on Page</span>
+              </div>
+              <div dir="rtl" lang="ar" className="flex flex-wrap items-center gap-2">
+                {activeMushafPageInfo.ayahs.map((pgAyah) => {
+                  const isCurrent = pgAyah.numberInSurah === ayahNumber;
+                  return (
+                    <button
+                      key={pgAyah.numberInSurah}
+                      type="button"
+                      onClick={() => onNavigateAyah?.(pgAyah.numberInSurah)}
+                      className={cn(
+                        'font-quran text-lg leading-relaxed px-2 py-0.5 border rounded-[2px] transition-colors cursor-pointer',
+                        isCurrent
+                          ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
+                          : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3]/60 dark:bg-[#1A1816]/60 text-[#635E56] dark:text-[#968E82] hover:border-[#181715]'
+                      )}
+                    >
+                      {hideHarakat ? stripHarakat(pgAyah.text) : pgAyah.text} ﴿{pgAyah.numberInSurah}﴾
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {ayahWords.length > 0 ? (
             <div
               className="flex flex-wrap justify-center items-start gap-x-4 gap-y-5"
@@ -1013,14 +1601,31 @@ export function VoiceRecorder({
                   hideWords && idx >= liveWordCount && !isFinalTake && peekWordIdx !== idx;
                 const canReplaySlice = !isListening && !!userAudioUrl && !!wordTimings[idx];
                 const isPlayingThisSlice = activeSliceIdx === idx;
+                const waqfHere = waqfMap.get(idx);
+                const isIbtidaTarget = ibtidaHint?.resumeWordIndex === idx;
 
                 const wordRules = ayahAnalysis.words[idx]?.rules ?? [];
+                const displayRules = hideHarakat
+                  ? detectWordTajweedRules(
+                      displayWord,
+                      idx,
+                      ayahWords[idx + 1],
+                      ayahWords[idx - 1],
+                      idx === ayahWords.length - 1,
+                      { surahNumber, ayahNumber }
+                    )
+                  : wordRules;
+                const letterSegments =
+                  showTajweedRules && !isMasked
+                    ? segmentWordByTajweedRules(displayWord, displayRules, activeRuleFilter)
+                    : null;
                 const displayedRule =
                   activeRuleFilter === 'all'
                     ? wordRules[0] ?? null
                     : wordRules.find((r) => r.family === activeRuleFilter) ?? null;
                 const isDimmed =
                   showTajweedRules && activeRuleFilter !== 'all' && !displayedRule;
+                const canInspectRules = showTajweedRules && wordRules.length > 0 && !isMasked;
 
                 return (
                   <div
@@ -1033,20 +1638,20 @@ export function VoiceRecorder({
                   >
                     <button
                       type="button"
-                      disabled={!canReplaySlice && !isMasked}
-                      onClick={() => handleWordButtonClick(idx, isMasked)}
+                      onClick={() =>
+                        handleWordButtonClick(idx, isMasked, rawWord, displayedRule?.kind ?? null)
+                      }
                       title={
                         isMasked
                           ? 'Tap to peek for 1.5s'
-                          : canReplaySlice
-                          ? 'Tap to replay your recorded word slice'
-                          : undefined
+                          : 'Tap to inspect Tajweed mechanics, 3-letter root, or replay slice'
                       }
                       className={cn(
-                        'font-quran text-3xl sm:text-4xl leading-[2.35] px-1 transition-colors border-b-2',
-                        canReplaySlice || isMasked ? 'cursor-pointer' : 'cursor-default',
+                        'font-quran text-[26px] sm:text-[32px] md:text-[36px] leading-[2.2] min-h-[44px] py-1.5 px-1 transition-colors border-b-2 cursor-pointer',
                         isMasked && 'blur-sm opacity-30 select-none',
-                        isPlayingThisSlice
+                        isIbtidaTarget
+                          ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#181715] dark:text-[#EDE8DE]'
+                          : isPlayingThisSlice
                           ? 'border-[#B57C24] text-[#B57C24]'
                           : isActiveLive
                           ? 'border-[#B57C24] text-[#181715] dark:text-[#EDE8DE]'
@@ -1059,70 +1664,73 @@ export function VoiceRecorder({
                           : 'border-transparent text-[#181715] dark:text-[#EDE8DE]'
                       )}
                     >
-                      {displayWord}
+                      {letterSegments && letterSegments.length > 0 ? (
+                        letterSegments.map((seg, sIdx) => (
+                          <span
+                            key={sIdx}
+                            style={{
+                              display: 'inline',
+                              color:
+                                isMissed || isPolish || (isSettled && (isListening || isFinalTake))
+                                  ? undefined
+                                  : seg.colorHex ?? undefined,
+                            }}
+                          >
+                            {seg.text}
+                          </span>
+                        ))
+                      ) : (
+                        displayWord
+                      )}
                     </button>
 
-                    {showTajweedRules && displayedRule && (
-                      <div dir="ltr" className="relative">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInspectedRuleWordIdx((cur) => (cur === idx ? null : idx))
-                          }
-                          className={cn(
-                            'inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider cursor-pointer hover:underline',
-                            FAMILY_TEXT_COLOR[displayedRule.family]
-                          )}
-                        >
+                    {(isIbtidaTarget || (showTajweedRules && (displayedRule || waqfHere))) && (
+                      <div dir="ltr" className="relative flex flex-wrap items-center justify-center gap-1">
+                        {isIbtidaTarget && (
+                          <span className="font-mono text-[9px] uppercase tracking-wider px-1 border border-[#B57C24] text-[#B57C24] rounded-[2px]">
+                            Resume Here
+                          </span>
+                        )}
+                        {showTajweedRules && waqfHere && (
                           <span
+                            title={waqfHere.label}
                             className={cn(
-                              'w-1.5 h-1.5 inline-block',
-                              FAMILY_TICK_COLOR[displayedRule.family]
+                              'font-quran text-xs px-1 border rounded-[2px]',
+                              waqfHere.recommendation === 'forbid_stop'
+                                ? 'border-[#A8382B] text-[#A8382B]'
+                                : waqfHere.recommendation === 'stop'
+                                ? 'border-[#236B4E] text-[#236B4E]'
+                                : 'border-[#DCD6C8] dark:border-[#2B2824] text-[#635E56] dark:text-[#968E82]'
                             )}
-                          />
-                          <span>{formatMicroRuleLabel(displayedRule)}</span>
-                        </button>
-
-                        {inspectedRuleWordIdx === idx && (
-                          <div
-                            dir="ltr"
-                            role="dialog"
-                            aria-label="Rule details"
-                            className="absolute z-30 left-1/2 -translate-x-1/2 top-full mt-1.5 w-60 p-3 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-left rounded-[2px] space-y-2"
                           >
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-xs font-semibold text-[#181715] dark:text-[#EDE8DE]">
-                                {displayedRule.nameEn}
-                              </span>
-                              <span
-                                className="font-quran text-base text-[#B57C24]"
-                                dir="rtl"
-                                lang="ar"
-                              >
-                                {displayedRule.nameAr}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-[#635E56] dark:text-[#968E82] leading-relaxed">
-                              {displayedRule.cue}
-                            </p>
-                            <div className="flex items-center justify-between pt-1.5 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                              {canReplaySlice && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleWordButtonClick(idx, false)}
-                                  className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] hover:underline cursor-pointer"
-                                >
-                                  Replay Slice
-                                </button>
+                            {waqfHere.glyph}
+                          </span>
+                        )}
+                        {showTajweedRules && displayedRule && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openWordInspector({
+                                arabicWord: rawWord,
+                                surahNumber,
+                                ayahNumber,
+                                wordIndex: idx,
+                                initialRuleKind: displayedRule.kind,
+                              })
+                            }
+                            className={cn(
+                              'inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider cursor-pointer hover:underline',
+                              FAMILY_TEXT_COLOR[displayedRule.family]
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'w-1.5 h-1.5 inline-block',
+                                FAMILY_TICK_COLOR[displayedRule.family]
                               )}
-                              <Link
-                                href={`/tajweed-atlas#${displayedRule.kind}`}
-                                className="font-mono text-[10px] uppercase tracking-wider text-[#236B4E] hover:underline ml-auto"
-                              >
-                                Atlas →
-                              </Link>
-                            </div>
-                          </div>
+                            />
+                            <span>{formatMicroRuleLabel(displayedRule)}</span>
+                          </button>
                         )}
                       </div>
                     )}
@@ -1134,6 +1742,18 @@ export function VoiceRecorder({
             <p className="text-sm text-center text-[#635E56] dark:text-[#968E82]">
               Select a surah and ayah to begin recitation practice.
             </p>
+          )}
+
+          {ibtidaHint && (
+            <div
+              dir="ltr"
+              className="mx-auto max-w-xl px-3.5 py-2 border border-[#B57C24] bg-[#EFECE3] dark:bg-[#1A1816] text-xs text-[#181715] dark:text-[#EDE8DE] rounded-[2px]"
+            >
+              <strong className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] mr-2">
+                Ibtida Guidance:
+              </strong>
+              <span>{ibtidaHint.reason}</span>
+            </div>
           )}
 
           {!isListening && userAudioUrl && wordTimings.length > 0 && ayahWords.length > 0 && (
@@ -1168,18 +1788,47 @@ export function VoiceRecorder({
                   modelReady ? 'bg-[#236B4E]' : 'bg-[#B57C24] animate-pulse'
                 )}
               />
-              {modelReady ? 'TajweedFormer V4' : 'Loading Model'}
+              {modelReady
+                ? 'TajweedFormer V4'
+                : wasmProgress && wasmProgress.bytesTotal > 0
+                ? `Loading Acoustic Engine ${Math.round(
+                    (wasmProgress.bytesDone / wasmProgress.bytesTotal) * 100
+                  )}%`
+                : 'Loading Acoustic Engine…'}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          {!modelReady && wasmProgress && wasmProgress.bytesTotal > 0 && (
+            <div className="space-y-1">
+              <div className="flex justify-between font-mono text-[10px] text-[#635E56] dark:text-[#968E82] tabular-nums">
+                <span>Downloading WASM Acoustic Weights</span>
+                <span>
+                  {(wasmProgress.bytesDone / (1024 * 1024)).toFixed(1)} /{' '}
+                  {(wasmProgress.bytesTotal / (1024 * 1024)).toFixed(1)} MB
+                </span>
+              </div>
+              <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824]">
+                <div
+                  className="h-full bg-[#B57C24] transition-all"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((wasmProgress.bytesDone / wasmProgress.bytesTotal) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => (isListening ? stopTake() : startTake())}
               disabled={isModelLoading}
               aria-label={isListening ? 'Stop Reciting' : 'Start Reciting'}
               className={cn(
-                'inline-flex items-center justify-center gap-2 px-3 py-2.5 border rounded-[2px] text-xs font-medium transition-colors cursor-pointer disabled:opacity-40',
+                'w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 border rounded-[2px] text-xs font-medium transition-colors cursor-pointer disabled:opacity-40',
                 isListening
                   ? 'bg-[#A8382B] border-[#A8382B] text-[#F6F3EC]'
                   : 'bg-[#236B4E] border-[#236B4E] text-[#F6F3EC]'
@@ -1200,7 +1849,7 @@ export function VoiceRecorder({
               onClick={handlePlayReference}
               disabled={isListening}
               className={cn(
-                'inline-flex items-center justify-center gap-2 px-3 py-2.5 border rounded-[2px] text-xs font-medium transition-colors cursor-pointer disabled:opacity-40',
+                'w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-3 py-2.5 border rounded-[2px] text-xs font-medium transition-colors cursor-pointer disabled:opacity-40',
                 isPlayingRef
                   ? 'border-[#B57C24] text-[#B57C24] bg-[#F6F3EC] dark:bg-[#121110]'
                   : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]'
@@ -1293,16 +1942,16 @@ export function VoiceRecorder({
         {/* Rail Content */}
         {railTab === 'telemetry' ? (
           <div className="p-5 space-y-5 flex-1">
-            {/* Live 20ms Telemetry Hair-Gauges */}
+            {/* Plain-English Tajweed Coaching Gauges */}
             <div className="space-y-3">
               <div className="font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
-                20ms Acoustic Readout
+                Tajweed Clarity &amp; Timing
               </div>
 
-              {/* Ghunnah Resonance */}
+              {/* Nasal Hold (Ghunnah) */}
               <div className="space-y-1">
                 <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Ghunnah Resonance</span>
+                  <span className="text-[#635E56] dark:text-[#968E82]">Nasal Hold (Ghunnah)</span>
                   <span>{telemetry?.ghunnahPct !== null && telemetry?.ghunnahPct !== undefined ? `${telemetry.ghunnahPct}%` : '—'}</span>
                 </div>
                 <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824] relative">
@@ -1314,10 +1963,10 @@ export function VoiceRecorder({
                 </div>
               </div>
 
-              {/* Tafkheem Elevation */}
+              {/* Heavy Letter Depth (Tafkheem) */}
               <div className="space-y-1">
                 <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Tafkheem Elevation</span>
+                  <span className="text-[#635E56] dark:text-[#968E82]">Heavy Letter Depth (Tafkheem)</span>
                   <span>{telemetry?.tafkheemPct !== null && telemetry?.tafkheemPct !== undefined ? `${telemetry.tafkheemPct}%` : '—'}</span>
                 </div>
                 <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824] relative">
@@ -1414,6 +2063,52 @@ export function VoiceRecorder({
               </p>
             )}
 
+            {formantData && formantData.f1MeanHz !== null && (
+              <details className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] p-3.5 rounded-[2px]">
+                <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] flex items-center justify-between gap-2 select-none">
+                  <span>Acoustic Details (F₁/F₂ · Cavity DSP)</span>
+                  <span className="text-[#B57C24]">
+                    {formantData.tafkheemIndexPct !== null
+                      ? `Depth ${formantData.tafkheemIndexPct}%`
+                      : 'Expand'}
+                  </span>
+                </summary>
+                <div className="pt-3 mt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#635E56] dark:text-[#968E82]">
+                      {formantData.tafkheemLabel}
+                    </span>
+                    <span
+                      className={cn(
+                        'font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 border rounded-[2px]',
+                        formantData.source === 'praat-dsp'
+                          ? 'border-[#236B4E] text-[#236B4E]'
+                          : 'border-[#B57C24] text-[#B57C24]'
+                      )}
+                    >
+                      {formantData.source === 'praat-dsp' ? 'Praat DSP' : 'On-Device LPC'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+                    <div>
+                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F1 MEAN</div>
+                      <div className="font-semibold">{formantData.f1MeanHz} Hz</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F2 MEAN</div>
+                      <div className="font-semibold">{formantData.f2MeanHz ?? '—'} Hz</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F2 − F1</div>
+                      <div className="font-semibold text-[#B57C24]">
+                        {formantData.f2MinusF1Hz !== null ? `${formantData.f2MinusF1Hz} Hz` : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            )}
+
             {/* End-of-Ayah Take Summary */}
             {engineResult && (
               <div className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] p-4 space-y-3">
@@ -1447,23 +2142,79 @@ export function VoiceRecorder({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                {takeMistakeSnippets.length > 0 && (
+                  <div className="pt-2 space-y-1.5 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                    <div className="font-mono text-[10px] uppercase tracking-widest text-[#A8382B]">
+                      2-Second Mistake Audio Replay
+                    </div>
+                    <MistakeSnippetCompareList
+                      snippets={takeMistakeSnippets}
+                      reciterSubfolder={selectedReciter.baseUrl.replace('https://everyayah.com/data/', '')}
+                      compact
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
                   <button
                     type="button"
-                    onClick={() => startTake()}
-                    className="px-3 py-1.5 border border-[#DCD6C8] dark:border-[#2B2824] text-xs font-medium rounded-[2px] cursor-pointer"
+                    onClick={() => {
+                      const lines = [
+                        `Tajweed Studio — Ustadh Recitation Summary`,
+                        `Verse: Surah ${surahNumber}, Ayah ${ayahNumber} (${selectedReciter.name})`,
+                        `Accuracy Score: ${sessionAccuracy !== null ? `${sessionAccuracy}%` : 'N/A'}`,
+                        `Telemetry: Ghunnah ${telemetry?.ghunnahPct ?? '—'}% · Tafkheem ${
+                          telemetry?.tafkheemPct ?? '—'
+                        }% · Madd ${maddBeatsRounded.toFixed(1)}b · Clarity ${
+                          telemetry?.consonantClarityPct ?? '—'
+                        }%`,
+                        flaggedComposite.length === 0
+                          ? `Flagged Words: None (All words verified)`
+                          : `Flagged Words:\n${flaggedComposite
+                              .map(
+                                (fc) =>
+                                  `- W${String(fc.wordIndex + 1).padStart(2, '0')} (${fc.score}%): ${fc.reasons.join('; ')}`
+                              )
+                              .join('\n')}`,
+                      ];
+                      navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+                        setCopiedReport(true);
+                        setTimeout(() => setCopiedReport(false), 2000);
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#DCD6C8] dark:border-[#2B2824] text-[11px] font-medium rounded-[2px] cursor-pointer hover:border-[#236B4E]"
                   >
-                    Retry
+                    {copiedReport ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#236B4E]" strokeWidth={1.5} />
+                        <span className="text-[#236B4E]">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" strokeWidth={1.5} />
+                        <span>Copy Report for Ustadh</span>
+                      </>
+                    )}
                   </button>
-                  {onNavigateAyah && (!totalAyahs || ayahNumber < totalAyahs) && (
+
+                  <div className="flex items-center gap-2 ml-auto">
                     <button
                       type="button"
-                      onClick={() => onNavigateAyah(ayahNumber + 1)}
-                      className="px-3 py-1.5 bg-[#236B4E] text-[#F6F3EC] text-xs font-medium rounded-[2px] cursor-pointer"
+                      onClick={() => startTake()}
+                      className="px-3 py-1.5 border border-[#DCD6C8] dark:border-[#2B2824] text-xs font-medium rounded-[2px] cursor-pointer"
                     >
-                      Next Ayah →
+                      Retry
                     </button>
-                  )}
+                    {onNavigateAyah && (!totalAyahs || ayahNumber < totalAyahs) && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateAyah(ayahNumber + 1)}
+                        className="px-3 py-1.5 bg-[#236B4E] text-[#F6F3EC] text-xs font-medium rounded-[2px] cursor-pointer"
+                      >
+                        Next Ayah →
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <p className="text-[10px] text-[#635E56] dark:text-[#968E82]">
@@ -1497,6 +2248,48 @@ export function VoiceRecorder({
 
       <audio ref={refAudioElRef} src={referenceAudioUrl} preload="none" className="hidden" />
       <audio ref={userAudioElRef} src={userAudioUrl ?? undefined} preload="none" className="hidden" />
+
+      {/* Tarteel-Style Floating Center Mic Dock */}
+      <div
+        dir="ltr"
+        className="fixed bottom-[calc(3.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 border border-[#181715] dark:border-[#EDE8DE] bg-[#F6F3EC] dark:bg-[#121110] p-1 rounded-[2px]"
+      >
+        <button
+          type="button"
+          onClick={() => (isListening ? stopTake() : startTake())}
+          disabled={isModelLoading}
+          className={cn(
+            'min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-2.5 font-mono text-xs uppercase tracking-wider font-semibold rounded-[2px] cursor-pointer transition-colors disabled:opacity-40 whitespace-nowrap',
+            isListening
+              ? 'bg-[#A8382B] text-[#F6F3EC]'
+              : 'bg-[#236B4E] text-[#F6F3EC]'
+          )}
+        >
+          {isModelLoading ? (
+            <Loader2 className="w-4 h-4 animate-spin pointer-events-none" />
+          ) : isListening ? (
+            <Square className="w-4 h-4 pointer-events-none" fill="currentColor" />
+          ) : (
+            <Mic className="w-4 h-4 pointer-events-none" strokeWidth={1.5} />
+          )}
+          <span>{isListening ? 'Stop Reciting' : 'Recite Live (R)'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handlePlayReference}
+          disabled={isListening}
+          aria-label="Hear Reference Qari"
+          className="min-h-[52px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] font-mono text-[11px] uppercase tracking-wider rounded-[2px] cursor-pointer disabled:opacity-40 whitespace-nowrap"
+        >
+          {isPlayingRef ? (
+            <Square className="w-3.5 h-3.5 text-[#B57C24] fill-current" />
+          ) : (
+            <Play className="w-3.5 h-3.5 text-[#B57C24]" strokeWidth={1.5} />
+          )}
+          <span className="hidden sm:inline">{isPlayingRef ? 'Stop Qari' : 'Hear Qari'}</span>
+        </button>
+      </div>
     </div>
   );
 }

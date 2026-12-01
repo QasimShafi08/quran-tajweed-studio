@@ -12,7 +12,7 @@ export default function PrayerTimesPage() {
   return (
     <div
       dir="ltr"
-      className="min-h-screen bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]"
+      className="min-h-[100dvh] bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]"
     >
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         <header className="pb-5 border-b border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-end justify-between gap-4">

@@ -2,49 +2,127 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ─── Arabic / Uthmani fonts ─────────────────────────── */
-@font-face {
-  font-family: 'me_quran';
-  src: url('/fonts/me_quran.woff2') format('woff2');
-  font-display: swap;
-}
+/* ─── Arabic / Uthmani fonts (loaded via next/font/google) ─ */
 
 @layer base {
   :root {
-    --quran-font: 'me_quran', var(--font-scheherazade), var(--font-amiri), 'Traditional Arabic', serif;
-    --bg-canvas: #F6F3EC;
-    --bg-surface: #EFECE3;
-    --border-rule: #DCD6C8;
-    --text-ink: #181715;
-    --text-muted: #635E56;
+    --quran-font: var(--font-scheherazade), var(--font-amiri), var(--font-naskh), 'Traditional Arabic', serif;
+    --arabic-learning-font: var(--font-naskh), var(--font-amiri), 'Noto Naskh Arabic', serif;
+
+    /* Refined "Raw Cotton Paper & Sumi Ink" Tokens (Light: Warm Vellum) */
+    --bg-canvas: #F4F0E6;
+    --bg-elevated: #FAF8F2;
+    --bg-subtle: #EAE4D5;
+    --bg-surface: #FAF8F2;
+
+    --ink-primary: #24231F;
+    --ink-secondary: #57534B;
+    --ink-muted: #77736B;
+    --text-ink: #24231F;
+    --text-muted: #77736B;
+
+    --accent-brass: #A58A58;
+    --border-hairline: rgba(36, 35, 31, 0.14);
+    --border-rule: rgba(36, 35, 31, 0.14);
+
+    /* Traditional Tajweed Rule Colors */
+    --rule-ghunnah: #236B4E;
+    --rule-madd: #B57C24;
+    --rule-qalqalah: #A8382B;
+    --rule-tafkheem: #2B5B84;
+    --state-recording: #B83227;
+
     --accent-emerald: #236B4E;
-    --accent-brass: #B57C24;
     --accent-vermilion: #A8382B;
   }
 
   .dark {
     color-scheme: dark;
-    --bg-canvas: #121110;
-    --bg-surface: #1A1816;
-    --border-rule: #2B2824;
-    --text-ink: #EDE8DE;
-    --text-muted: #968E82;
+
+    /* Refined "Lampblack Archival" Tokens (Dark) */
+    --bg-canvas: #161513;
+    --bg-elevated: #1E1D1A;
+    --bg-subtle: #262420;
+    --bg-surface: #1E1D1A;
+
+    --ink-primary: #EDE8DC;
+    --ink-secondary: #B5AFA2;
+    --ink-muted: #8A8478;
+    --text-ink: #EDE8DC;
+    --text-muted: #8A8478;
+
+    --accent-brass: #C2A670;
+    --border-hairline: rgba(237, 232, 220, 0.14);
+    --border-rule: rgba(237, 232, 220, 0.14);
+
+    --rule-ghunnah: #236B4E;
+    --rule-madd: #B57C24;
+    --rule-qalqalah: #A8382B;
+    --rule-tafkheem: #2B5B84;
+    --state-recording: #B83227;
+
     --accent-emerald: #236B4E;
-    --accent-brass: #B57C24;
     --accent-vermilion: #A8382B;
   }
 
-  [lang="ar"], .font-quran, .font-arabic {
+  .font-quran {
     font-family: var(--quran-font);
+    line-height: 2.2;
+    font-feature-settings: "liga" 1, "calt" 1;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+  }
+
+  [lang="ar"], .font-arabic {
+    font-family: var(--arabic-learning-font);
+    line-height: 1.95;
+    font-feature-settings: "liga" 1, "calt" 1;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    overflow-x: hidden;
+    max-width: 100%;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 767px) {
+    input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font-size: max(16px, 1rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 @layer utilities {
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
   .text-balance { text-wrap: balance; }
+  .editorial-card {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-hairline);
+    border-radius: 4px;
+  }
   .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
   .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-  .scrollbar-thin::-webkit-scrollbar-thumb { background: #DCD6C8; }
-  .dark .scrollbar-thin::-webkit-scrollbar-thumb { background: #2B2824; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: var(--border-hairline); }
 }

@@ -66,14 +66,12 @@ const RATINGS: RatingConfig[] = [
   },
 ];
 
-// ----- Border gradient based on card state -----------------------------------
+// ----- Border tone based on card state (Zero Gradients) ----------------------
 function cardBorderClass(card: FlashCard): string {
   if (card.repetitions === 0) {
-    // New card — gold gradient
-    return 'border-transparent [background:linear-gradient(white,white)_padding-box,linear-gradient(135deg,#f59e0b,#d97706)_border-box] dark:[background:linear-gradient(#1f2937,#1f2937)_padding-box,linear-gradient(135deg,#f59e0b,#d97706)_border-box]';
+    return 'border-[#B57C24]/55 bg-[var(--bg-elevated)]';
   }
-  // Known card — emerald gradient
-  return 'border-transparent [background:linear-gradient(white,white)_padding-box,linear-gradient(135deg,#10b981,#059669)_border-box] dark:[background:linear-gradient(#1f2937,#1f2937)_padding-box,linear-gradient(135deg,#10b981,#059669)_border-box]';
+  return 'border-[#236B4E]/55 bg-[var(--bg-elevated)]';
 }
 
 // ----- Main Component --------------------------------------------------------

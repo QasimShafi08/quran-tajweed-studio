@@ -11,27 +11,39 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<string, string> = {
-  primary: 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm',
-  secondary: 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-900 dark:text-gray-100',
-  ghost: 'hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300',
-  gold: 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm shadow-amber-200 dark:shadow-amber-900',
-  emerald: 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm',
-  outline: 'border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300',
-  danger: 'bg-red-600 hover:bg-red-700 text-white',
+  primary: 'bg-[#24231F] text-[#FAF8F2] dark:bg-[#EDE8DC] dark:text-[#161513] border border-transparent hover:opacity-90',
+  secondary: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--accent-brass)]',
+  ghost: 'bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] border border-transparent',
+  gold: 'bg-[#B57C24] text-[#FAF8F2] border border-transparent hover:opacity-90',
+  emerald: 'bg-[#236B4E] text-[#FAF8F2] border border-transparent hover:opacity-90',
+  outline: 'bg-[var(--bg-elevated)] text-[var(--ink-primary)] border border-[var(--border-hairline)] hover:border-[var(--accent-brass)]',
+  danger: 'bg-[#A8382B] text-[#FAF8F2] border border-transparent hover:opacity-90',
 };
 
 const sizeClasses: Record<string, string> = {
-  xs: 'h-7 px-2.5 text-xs rounded-md gap-1',
-  sm: 'h-8 px-3 text-sm rounded-lg gap-1.5',
-  md: 'h-10 px-4 text-sm rounded-xl gap-2',
-  lg: 'h-12 px-6 text-base rounded-xl gap-2',
+  xs: 'min-h-[32px] px-2.5 text-xs rounded-[4px] gap-1',
+  sm: 'min-h-[38px] px-3 text-xs rounded-[4px] gap-1.5',
+  md: 'min-h-[44px] px-4 text-sm rounded-[4px] gap-2',
+  lg: 'min-h-[48px] px-6 text-sm rounded-[6px] gap-2',
 };
 
-export function Button({ variant = 'primary', size = 'md', isLoading, leftIcon, rightIcon, className, children, disabled, ...props }: ButtonProps) {
+export function Button({
+  variant = 'primary',
+  size = 'md',
+  isLoading,
+  leftIcon,
+  rightIcon,
+  className,
+  children,
+  disabled,
+  type = 'button',
+  ...props
+}: ButtonProps) {
   return (
     <button
+      type={type}
       className={cn(
-        'inline-flex items-center justify-center font-medium transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none active:scale-95',
+        'inline-flex items-center justify-center font-medium transition-colors duration-150 disabled:opacity-45 disabled:pointer-events-none touch-manipulation',
         variantClasses[variant],
         sizeClasses[size],
         className
@@ -44,7 +56,9 @@ export function Button({ variant = 'primary', size = 'md', isLoading, leftIcon, 
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
         </svg>
-      ) : leftIcon}
+      ) : (
+        leftIcon
+      )}
       {children}
       {!isLoading && rightIcon}
     </button>

@@ -6,17 +6,57 @@ import { TAJWEED_SYLLABUS } from '@/data/tajweedSyllabus';
 import { cn } from '@/lib/utils';
 
 const RULE_TO_MODULE_MAP: Record<string, string> = {
-  ghunnah: 'meem-sakinah-ghunnah',
-  ikhfa: 'noon-sakinah-tanween',
-  idgham_ghunnah: 'noon-sakinah-tanween',
+  ghunnah_mushaddadah: 'meem-sakinah-ghunnah',
+  ikhfa_shafawi: 'meem-sakinah-ghunnah',
+  idgham_mithlayn_saghir: 'meem-sakinah-ghunnah',
+  izhar_shafawi: 'meem-sakinah-ghunnah',
+  ikhfa_haqiqi: 'noon-sakinah-tanween',
+  idgham_bi_ghunnah: 'noon-sakinah-tanween',
   idgham_bila_ghunnah: 'noon-sakinah-tanween',
   iqlab: 'noon-sakinah-tanween',
-  izhar: 'noon-sakinah-tanween',
+  izhar_halqi: 'noon-sakinah-tanween',
+  idgham_relations: 'noon-sakinah-tanween',
+  qalqalah_sughra: 'sifat-qalqalah',
+  qalqalah_kubra: 'sifat-qalqalah',
+  tafkheem_istila: 'makharij-tafkheem',
+  alif_maddiyah: 'makharij-tafkheem',
+  madd_tabii: 'madd-rules-counts',
+  madd_wajib_muttasil: 'madd-rules-counts',
+  madd_jaiz_munfasil: 'madd-rules-counts',
+  madd_lazim_kalimi: 'madd-rules-counts',
+  madd_lazim_harfi: 'madd-rules-counts',
+  madd_arid_lissukun: 'madd-rules-counts',
+  lam_jalalah: 'lam-ra-wasl-waqf',
+  raa_ahkam: 'lam-ra-wasl-waqf',
+  lam_shamsiyyah: 'lam-ra-wasl-waqf',
+  lam_qamariyyah: 'lam-ra-wasl-waqf',
+  lam_fiil_ism_harf: 'lam-ra-wasl-waqf',
+  sakt_hafs: 'lam-ra-wasl-waqf',
+  imalah_kubra: 'lam-ra-wasl-waqf',
+  tashil: 'lam-ra-wasl-waqf',
+  ishmam_rawm: 'lam-ra-wasl-waqf',
+  naql_qasr_specials: 'lam-ra-wasl-waqf',
+  istiadhah_basmalah: 'lam-ra-wasl-waqf',
+  // Short aliases
+  ghunnah: 'meem-sakinah-ghunnah',
+  ikhfa: 'noon-sakinah-tanween',
   qalqalah: 'sifat-qalqalah',
   tafkheem: 'makharij-tafkheem',
-  madd_tabii: 'madd-rules-counts',
   madd_farai: 'madd-rules-counts',
 };
+
+const ANCHOR_PILL_IDS = [
+  'ghunnah',
+  'ikhfa',
+  'idgham_bi_ghunnah',
+  'iqlab',
+  'izhar_halqi',
+  'qalqalah',
+  'tafkheem',
+  'madd_tabii',
+  'madd_wajib_muttasil',
+  'sakt_hafs',
+] as const;
 
 const MAKHRAJ_ZONES = [
   { id: 'al-jawf', label: 'Al-Jawf', desc: 'Oral-pharyngeal cavity (Madd vowels)', x: 140, y: 92 },
@@ -48,14 +88,31 @@ export default function TajweedAtlasPage() {
   return (
     <div
       dir="ltr"
-      className="min-h-screen bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]"
+      className="min-h-[100dvh] bg-[#F6F3EC] dark:bg-[#121110] text-[#181715] dark:text-[#EDE8DE]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
         {/* Reference Manual Header */}
         <header className="pb-6 border-b border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-end justify-between gap-6">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
-              Linguistic Reference Manual · 06 Modules
+          <div className="space-y-2.5 max-w-2xl">
+            <div className="inline-flex border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] overflow-hidden">
+              <Link
+                href="/learn"
+                className="px-3.5 py-1.5 text-xs font-medium bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82] hover:text-[#181715] dark:hover:text-[#EDE8DE]"
+              >
+                Curriculum
+              </Link>
+              <Link
+                href="/tajweed-atlas"
+                className="px-3.5 py-1.5 text-xs font-medium border-l border-[#DCD6C8] dark:border-[#2B2824] bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110]"
+              >
+                Tajweed Atlas
+              </Link>
+              <Link
+                href="/learn?tab=arabic"
+                className="px-3.5 py-1.5 text-xs font-medium border-l border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82] hover:text-[#181715] dark:hover:text-[#EDE8DE]"
+              >
+                Quranic Arabic
+              </Link>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-[-0.02em]">
               Tajweed Theory &amp; Makharij Atlas
@@ -75,25 +132,28 @@ export default function TajweedAtlasPage() {
 
         {/* Rule Anchor Strip */}
         <nav aria-label="Rule Anchors" className="flex flex-wrap gap-1.5">
-          {Object.entries(RULE_TO_MODULE_MAP).map(([ruleId, modId]) => (
-            <a
-              key={ruleId}
-              id={ruleId}
-              href={`#${ruleId}`}
-              onClick={() => {
-                setActiveModuleId(modId);
-                setHighlightedRule(ruleId);
-              }}
-              className={cn(
-                'px-2 py-0.5 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors',
-                highlightedRule === ruleId
-                  ? 'border-[#236B4E] text-[#236B4E] bg-[#EFECE3] dark:bg-[#1A1816]'
-                  : 'border-[#DCD6C8] dark:border-[#2B2824] text-[#635E56] dark:text-[#968E82] hover:text-[#181715] dark:hover:text-[#EDE8DE]'
-              )}
-            >
-              #{ruleId}
-            </a>
-          ))}
+          {ANCHOR_PILL_IDS.map((ruleId) => {
+            const modId = RULE_TO_MODULE_MAP[ruleId];
+            return (
+              <a
+                key={ruleId}
+                id={ruleId}
+                href={`#${ruleId}`}
+                onClick={() => {
+                  setActiveModuleId(modId);
+                  setHighlightedRule(ruleId);
+                }}
+                className={cn(
+                  'px-2 py-0.5 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors',
+                  highlightedRule === ruleId
+                    ? 'border-[#236B4E] text-[#236B4E] bg-[#EFECE3] dark:bg-[#1A1816]'
+                    : 'border-[#DCD6C8] dark:border-[#2B2824] text-[#635E56] dark:text-[#968E82] hover:text-[#181715] dark:hover:text-[#EDE8DE]'
+                )}
+              >
+                #{ruleId}
+              </a>
+            );
+          })}
         </nav>
 
         {/* Two-Column Reference Manual Layout */}

@@ -1,0 +1,28 @@
+# Tajweed Studio — Caddy Reverse Proxy Configuration
+# Host: tajweed.shafi.org (Next.js studio on :3000) + dsp.shafi.org (Praat DSP on :8000)
+# Remember to register https://tajweed.shafi.org in Quran Lab Allowed Origins:
+# https://sdk.quranlab.ai/keys/keg4fuuwgv5i
+
+tajweed.shafi.org {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "microphone=(self)"
+    }
+
+    reverse_proxy 127.0.0.1:3000 {
+        flush_interval -1
+    }
+}
+
+dsp.shafi.org {
+    encode zstd gzip
+
+    # CORS is handled dynamically by FastAPI CORSMiddleware in dsp-service/main.py
+    # for quran-app-eight.vercel.app, tajweed.shafi.org, capacitor://localhost, and localhost:3000.
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
+}

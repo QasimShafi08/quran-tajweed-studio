@@ -66,14 +66,14 @@ export function ReciterSelector({ isOpen, onClose }: ReciterSelectorProps) {
   return (
     /* Overlay */
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#161513]/65"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       role="dialog"
       aria-modal="true"
       aria-label="Select Reciter"
     >
-      <div className="relative w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl
-                      bg-gray-900 border border-gray-700 shadow-2xl shadow-black/70 overflow-hidden">
+      <div className="relative w-full max-w-2xl max-h-[85vh] flex flex-col rounded-[6px]
+                      bg-[var(--bg-elevated)] text-[var(--ink-primary)] border border-[var(--border-hairline)] overflow-hidden">
 
         {/* ── Header ──────────────────────────────────────────────────────── */}
         <div className="shrink-0 px-6 py-4 border-b border-gray-800 flex items-start justify-between gap-4">
