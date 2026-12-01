@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  HIFZ_SURAH_CATALOG,
+  filterSurahsByJuz,
+  resolveSurahMeta,
+  sliceAyahRangeForHifz,
   formatWordForBlindMode,
   scoreHifzTake,
 } from '../hifz/hifzReviewEngine';
@@ -76,4 +80,31 @@ test('TAJWEED_RULE_AUDIO_EXAMPLES provides canonical coordinates and contrast pa
   assert.equal(izhar.ayah, 2);
   assert.ok(izhar.contrastAyah);
   assert.equal(izhar.contrastAyah?.surah, 113);
+});
+
+test('HIFZ_SURAH_CATALOG covers all 114 Surahs, Juz filtering, and custom Ayah range slicing', () => {
+  assert.equal(HIFZ_SURAH_CATALOG.length, 114);
+  assert.equal(resolveSurahMeta(67).englishName, 'Al-Mulk');
+  assert.equal(resolveSurahMeta(67).numberOfAyahs, 30);
+
+  const juz30 = filterSurahsByJuz(30);
+  assert.equal(juz30[0]?.number, 78);
+  assert.equal(juz30[juz30.length - 1]?.number, 114);
+  assert.equal(juz30.length, 37);
+
+  const mockAyahs = Array.from({ length: 15 }, (_, idx) => ({
+    numberInSurah: idx + 1,
+    text: `كلمة${idx + 1} ثانية${idx + 1}`,
+  }));
+  const sliced = sliceAyahRangeForHifz(mockAyahs, 1, 10);
+  assert.equal(sliced.start, 1);
+  assert.equal(sliced.end, 10);
+  assert.equal(sliced.ayahs.length, 10);
+  assert.equal(sliced.words.length, 20);
+
+  // Clamps out-of-bounds range safely
+  const clamped = sliceAyahRangeForHifz(mockAyahs, 12, 99);
+  assert.equal(clamped.start, 12);
+  assert.equal(clamped.end, 15);
+  assert.equal(clamped.ayahs.length, 4);
 });

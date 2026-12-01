@@ -304,10 +304,10 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
             </button>
 
             <Link
-              href="/learn?tab=hifz"
+              href={`/learn?tab=hifz&surah=${surahNumber}&ayah=${activeAyahFocusIndex}`}
               className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#236B4E] rounded-[2px] font-mono text-[10px] uppercase tracking-wider hover:border-[#236B4E]"
             >
-              Hifz Blind →
+              Test Hifz
             </Link>
           </div>
         </div>

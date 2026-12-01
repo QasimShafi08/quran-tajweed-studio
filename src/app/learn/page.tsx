@@ -27,12 +27,20 @@ type LearnSectionTab = 'curriculum' | 'foundations' | 'hifz' | 'arabic' | 'vocab
 function LearnQuerySync({
   onSync,
 }: {
-  onSync: (params: { tab: LearnSectionTab | null; stage: 1 | 2 | 3 | null; roots: string[] | null }) => void;
+  onSync: (params: {
+    tab: LearnSectionTab | null;
+    stage: 1 | 2 | 3 | null;
+    roots: string[] | null;
+    surah: number | null;
+    ayah: number | null;
+  }) => void;
 }) {
   const sp = useSearchParams();
   const tabParam = sp.get('tab');
   const stageParam = sp.get('stage');
   const rootsParam = sp.get('roots');
+  const surahParam = sp.get('surah');
+  const ayahParam = sp.get('ayah');
   const onSyncRef = React.useRef(onSync);
   onSyncRef.current = onSync;
 
@@ -54,11 +62,16 @@ function LearnQuerySync({
           .filter(Boolean)
       : null;
 
+    const parsedSurah = surahParam ? Number(surahParam) : NaN;
+    const surah = Number.isFinite(parsedSurah) && parsedSurah >= 1 && parsedSurah <= 114 ? Math.floor(parsedSurah) : null;
+    const parsedAyah = ayahParam ? Number(ayahParam) : NaN;
+    const ayah = Number.isFinite(parsedAyah) && parsedAyah >= 1 ? Math.floor(parsedAyah) : null;
+
     if (roots && roots.length > 0) {
       tab = 'arabic';
     }
-    onSyncRef.current({ tab, stage: roots && roots.length > 0 ? 3 : stage, roots });
-  }, [tabParam, stageParam, rootsParam]);
+    onSyncRef.current({ tab, stage: roots && roots.length > 0 ? 3 : stage, roots, surah, ayah });
+  }, [tabParam, stageParam, rootsParam, surahParam, ayahParam]);
 
   return null;
 }
@@ -103,6 +116,8 @@ export default function LearnPage() {
   const [completedModules, setCompletedModules] = useState<Record<string, { summary: string }>>({});
   const [arabicStageParam, setArabicStageParam] = useState<1 | 2 | 3>(1);
   const [arabicFocusRoots, setArabicFocusRoots] = useState<string[]>([]);
+  const [hifzSurahParam, setHifzSurahParam] = useState<number | undefined>(undefined);
+  const [hifzAyahParam, setHifzAyahParam] = useState<number | undefined>(undefined);
   const [latestBaseline, setLatestBaseline] = useState<BaselineReport | null>(null);
   const [latestTest, setLatestTest] = useState<TajweedTestReport | null>(null);
 
@@ -910,7 +925,9 @@ export default function LearnPage() {
         {sectionTab === 'foundations' && <RecitationMechanicsStudio />}
 
         {/* Sub-track A3: Hifz Blind Review Studio */}
-        {sectionTab === 'hifz' && <HifzBlindReviewStudio />}
+        {sectionTab === 'hifz' && (
+          <HifzBlindReviewStudio initialSurah={hifzSurahParam} initialAyah={hifzAyahParam} />
+        )}
 
         {/* Sub-track B: 3-Stage Quranic Arabic Engine & FSRS Trainer */}
         {sectionTab === 'arabic' && (
@@ -929,10 +946,12 @@ export default function LearnPage() {
 
       <Suspense fallback={null}>
         <LearnQuerySync
-          onSync={({ tab, stage, roots }) => {
+          onSync={({ tab, stage, roots, surah, ayah }) => {
             if (tab) setSectionTab(tab);
             if (stage) setArabicStageParam(stage);
             if (roots && roots.length > 0) setArabicFocusRoots(roots);
+            if (surah !== null) setHifzSurahParam(surah);
+            if (ayah !== null) setHifzAyahParam(ayah);
           }}
         />
       </Suspense>

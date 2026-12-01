@@ -9,16 +9,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import { Eye, Mic, Square, Play, RotateCcw, AlertCircle, ArrowRight } from 'lucide-react';
 import {
+  HIFZ_SURAH_CATALOG,
+  filterSurahsByJuz,
+  resolveSurahMeta,
+  sliceAyahRangeForHifz,
   formatWordForBlindMode,
   loadHifzSrsQueue,
+  getDueHifzReviews,
   saveHifzReviewResult,
   scoreHifzTake,
   HIFZ_UPDATED_EVENT,
   type BlindnessLevel,
   type HifzSrsEntry,
+  type HifzSurahMeta,
   type HifzTakeScore,
 } from '@/lib/hifz/hifzReviewEngine';
-import { fetchSurah } from '@/lib/api/quran';
+import { fetchSurah, fetchSurahList } from '@/lib/api/quran';
+import { useQuranStore } from '@/store/quranStore';
 import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
 import { playAudioUrlSync, stopSharedAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { getFocusedVocalStream, createVocalFocusChain, type VocalFocusChain } from '@/lib/audio/micStreamManager';
@@ -26,6 +33,11 @@ import { getTajweedModel } from '@/lib/quranlab/client';
 import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState } from '@/lib/tajweedRules';
 import type { Ayah } from '@/types/quran';
 import { cn } from '@/lib/utils';
+
+export interface HifzBlindReviewStudioProps {
+  initialSurah?: number;
+  initialAyah?: number;
+}
 
 const STARTER_AYAHS: Record<string, { surah: number; ayah: number; label: string; arabic: string }> = {
   '1:2': { surah: 1, ayah: 2, label: 'Al-Fatihah 1:2', arabic: 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ' },
@@ -46,10 +58,22 @@ function downsampleMonoPCM(input: Float32Array, sourceRate: number, targetRate =
   return out;
 }
 
-export function HifzBlindReviewStudio() {
-  const [selectedSurah, setSelectedSurah] = useState(1);
-  const [selectedAyah, setSelectedAyah] = useState(2);
+export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindReviewStudioProps) {
+  const lastRead = useQuranStore((s) => s.lastRead);
+
+  const [selectedJuz, setSelectedJuz] = useState<number | 'all'>('all');
+  const [selectedSurah, setSelectedSurah] = useState(() =>
+    initialSurah ? resolveSurahMeta(initialSurah).number : 1
+  );
+  const [ayahStart, setAyahStart] = useState(() =>
+    initialAyah ? Math.max(1, initialAyah) : initialSurah ? 1 : 2
+  );
+  const [ayahEnd, setAyahEnd] = useState(() =>
+    initialAyah ? Math.max(1, initialAyah) : initialSurah ? 1 : 2
+  );
+  const [surahNames, setSurahNames] = useState<Record<number, { englishName: string; arabicName: string }>>({});
   const [ayahs, setAyahs] = useState<Ayah[]>([]);
+  const [isLoadingSurah, setIsLoadingSurah] = useState(false);
   const [level, setLevel] = useState<BlindnessLevel>('first_word');
   const [autoHintOnSilence, setAutoHintOnSilence] = useState(true);
 
@@ -68,10 +92,40 @@ export function HifzBlindReviewStudio() {
   const sessionRef = useRef<any>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const resetMaskState = useCallback(() => {
+    setRevealedSet(new Set());
+    setPeekedSet(new Set());
+    setLastScore(null);
+    setErrorMsg(null);
+  }, []);
+
+  useEffect(() => {
+    if (initialSurah !== undefined) {
+      const meta = resolveSurahMeta(initialSurah);
+      const targetAyah = initialAyah !== undefined ? Math.max(1, Math.min(meta.numberOfAyahs, initialAyah)) : 1;
+      setSelectedJuz('all');
+      setSelectedSurah(meta.number);
+      setAyahStart(targetAyah);
+      setAyahEnd(targetAyah);
+      resetMaskState();
+    }
+  }, [initialSurah, initialAyah, resetMaskState]);
+
   useEffect(() => {
     setSrsQueue(loadHifzSrsQueue());
     const onUpdate = () => setSrsQueue(loadHifzSrsQueue());
     window.addEventListener(HIFZ_UPDATED_EVENT, onUpdate);
+
+    fetchSurahList()
+      .then((list) => {
+        const map: Record<number, { englishName: string; arabicName: string }> = {};
+        for (const s of list) {
+          map[s.number] = { englishName: s.englishName, arabicName: s.name };
+        }
+        setSurahNames(map);
+      })
+      .catch(() => {});
+
     return () => {
       window.removeEventListener(HIFZ_UPDATED_EVENT, onUpdate);
       stopSharedAudio();
@@ -81,32 +135,44 @@ export function HifzBlindReviewStudio() {
 
   useEffect(() => {
     let active = true;
+    setIsLoadingSurah(true);
     fetchSurah(selectedSurah)
       .then((res) => {
         if (!active) return;
         setAyahs(res.ayahs);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!active) return;
+        setAyahs([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingSurah(false);
+      });
     return () => {
       active = false;
     };
   }, [selectedSurah]);
 
-  const activeArabic = useMemo(() => {
-    const found = ayahs.find((a) => a.numberInSurah === selectedAyah);
-    if (found?.text) return found.text;
-    const starter = STARTER_AYAHS[`${selectedSurah}:${selectedAyah}`];
-    return starter?.arabic ?? 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ';
-  }, [ayahs, selectedSurah, selectedAyah]);
+  const activeSurahMeta: HifzSurahMeta = useMemo(
+    () => resolveSurahMeta(selectedSurah),
+    [selectedSurah]
+  );
 
-  const words = useMemo(() => activeArabic.trim().split(/\s+/).filter(Boolean), [activeArabic]);
+  const filteredSurahs = useMemo(() => filterSurahsByJuz(selectedJuz), [selectedJuz]);
 
-  const resetMaskState = useCallback(() => {
-    setRevealedSet(new Set());
-    setPeekedSet(new Set());
-    setLastScore(null);
-    setErrorMsg(null);
-  }, []);
+  const slicedRange = useMemo(
+    () => sliceAyahRangeForHifz(ayahs, ayahStart, ayahEnd),
+    [ayahs, ayahStart, ayahEnd]
+  );
+
+  const words = useMemo(() => {
+    if (slicedRange.words.length > 0) return slicedRange.words;
+    const starter = STARTER_AYAHS[`${selectedSurah}:${ayahStart}`];
+    const fallbackText = starter?.arabic ?? 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ';
+    return fallbackText.trim().split(/\s+/).filter(Boolean);
+  }, [ayahStart, selectedSurah, slicedRange.words]);
+
+  const dueCount = useMemo(() => getDueHifzReviews().length, [srsQueue]);
 
   const handlePeekNextWord = useCallback(() => {
     for (let i = 0; i < words.length; i++) {
@@ -180,7 +246,7 @@ export function HifzBlindReviewStudio() {
       procRef.current = proc;
       setIsListening(true);
 
-      const curAnalysis = analyzeAyahTajweed(words, { surahNumber: selectedSurah, ayahNumber: selectedAyah });
+      const curAnalysis = analyzeAyahTajweed(words, { surahNumber: selectedSurah, ayahNumber: ayahStart });
       let ema: TelemetryEmaState = { ghunnah: null, tafkheem: null };
       const tajweedScores: number[] = [];
       let localRevealed = new Set<number>();
@@ -232,8 +298,8 @@ export function HifzBlindReviewStudio() {
       setSrsQueue(
         saveHifzReviewResult({
           surah: selectedSurah,
-          ayahStart: selectedAyah,
-          ayahEnd: selectedAyah,
+          ayahStart: slicedRange.start,
+          ayahEnd: slicedRange.end,
           level,
           memoryRecallPct: finalScore.memoryRecallPct,
           tajweedIntegrityPct: finalScore.tajweedIntegrityPct,
@@ -244,7 +310,18 @@ export function HifzBlindReviewStudio() {
       setErrorMsg(formatMicErrorMessage(err));
       stopBlindTake();
     }
-  }, [autoHintOnSilence, handlePeekNextWord, level, peekedSet.size, selectedAyah, selectedSurah, stopBlindTake, words]);
+  }, [
+    autoHintOnSilence,
+    ayahStart,
+    handlePeekNextWord,
+    level,
+    peekedSet.size,
+    selectedSurah,
+    slicedRange.end,
+    slicedRange.start,
+    stopBlindTake,
+    words,
+  ]);
 
   const handleHearQari = () => {
     setErrorMsg(null);
@@ -253,7 +330,7 @@ export function HifzBlindReviewStudio() {
       setIsPlayingQari(false);
       return;
     }
-    const urls = getAyahAudioCandidateUrls('Husary_128kbps', selectedSurah, selectedAyah);
+    const urls = getAyahAudioCandidateUrls('Husary_128kbps', selectedSurah, ayahStart);
     setIsPlayingQari(true);
     playAudioUrlSync(urls[0], {
       fallbackUrls: urls.slice(1),
@@ -270,40 +347,210 @@ export function HifzBlindReviewStudio() {
     });
   };
 
+  const applyPassageSelection = (juz: number | 'all', surah: number, start: number, end: number) => {
+    const meta = resolveSurahMeta(surah);
+    const clampedStart = Math.max(1, Math.min(meta.numberOfAyahs, start));
+    const clampedEnd = Math.max(clampedStart, Math.min(meta.numberOfAyahs, end));
+    setSelectedJuz(juz);
+    setSelectedSurah(meta.number);
+    setAyahStart(clampedStart);
+    setAyahEnd(clampedEnd);
+    resetMaskState();
+  };
+
+  const handleJuzChange = (nextJuzRaw: string) => {
+    const nextJuz = nextJuzRaw === 'all' ? 'all' : Number(nextJuzRaw);
+    setSelectedJuz(nextJuz);
+    const list = filterSurahsByJuz(nextJuz);
+    if (list.length > 0 && !list.some((s) => s.number === selectedSurah)) {
+      const first = list[0];
+      setSelectedSurah(first.number);
+      setAyahStart(1);
+      setAyahEnd(Math.min(5, first.numberOfAyahs));
+      resetMaskState();
+    }
+  };
+
+  const handleSurahChange = (nextSurah: number) => {
+    const meta = resolveSurahMeta(nextSurah);
+    setSelectedSurah(meta.number);
+    setAyahStart(1);
+    setAyahEnd(Math.min(5, meta.numberOfAyahs));
+    resetMaskState();
+  };
+
   return (
     <div className="space-y-6" dir="ltr">
-      {/* Controls & Blindness Level Selector */}
+      {/* Controls & Full 114-Surah / Juz 1-30 / Custom Ayah Range Selector */}
       <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
           <div>
             <div className="font-mono text-[10px] uppercase tracking-widest text-[var(--accent-brass)]">
-              Hifz Blind Review · Progressive Memory Recall
+              Hifz Blind Review · 114 Surahs · Juz 1–30
             </div>
-            <h2 className="font-serif text-xl font-semibold">Recite from Memory</h2>
+            <h2 className="font-serif text-xl font-semibold">
+              {selectedSurah}. {surahNames[selectedSurah]?.englishName ?? activeSurahMeta.englishName} ·{' '}
+              <span className="font-mono text-base tabular-nums text-[var(--ink-secondary)]">
+                {ayahStart === ayahEnd ? `Ayah ${ayahStart}` : `Ayahs ${ayahStart}–${ayahEnd}`}
+              </span>
+            </h2>
           </div>
 
-          {/* Starter Quick Picks */}
-          <div className="flex flex-wrap gap-1.5">
-            {Object.values(STARTER_AYAHS).map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                onClick={() => {
-                  setSelectedSurah(s.surah);
-                  setSelectedAyah(s.ayah);
-                  resetMaskState();
-                }}
-                className={cn(
-                  'px-2.5 py-1 border rounded-[3px] font-mono text-[10px] transition-colors',
-                  selectedSurah === s.surah && selectedAyah === s.ayah
-                    ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
-                )}
-              >
-                {s.label}
-              </button>
-            ))}
+          <div className="font-mono text-[10px] tabular-nums text-[var(--ink-secondary)]">
+            {isLoadingSurah
+              ? 'Loading Uthmani text…'
+              : `${words.length} words · ${activeSurahMeta.numberOfAyahs} total ayahs`}
           </div>
+        </div>
+
+        {/* Quick Presets */}
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const due = getDueHifzReviews()[0] ?? srsQueue[0];
+              if (due) {
+                applyPassageSelection('all', due.surah, due.ayahStart, due.ayahEnd);
+              } else {
+                applyPassageSelection(30, 112, 1, 4);
+              }
+            }}
+            className="px-2.5 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:border-[#236B4E] rounded-[3px] font-mono text-[10px] transition-colors"
+          >
+            Due for Spaced Repetition ({dueCount})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (lastRead) {
+                const meta = resolveSurahMeta(lastRead.surah);
+                applyPassageSelection('all', meta.number, lastRead.ayah, lastRead.ayah);
+              } else {
+                applyPassageSelection(1, 1, 1, 7);
+              }
+            }}
+            className="px-2.5 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:border-[#236B4E] rounded-[3px] font-mono text-[10px] transition-colors"
+          >
+            Recently Recited in Mushaf
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyPassageSelection('all', 67, 1, 30)}
+            className={cn(
+              'px-2.5 py-1 border rounded-[3px] font-mono text-[10px] transition-colors',
+              selectedSurah === 67 && ayahStart === 1 && ayahEnd === 30
+                ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+            )}
+          >
+            Surah Al-Mulk (67)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyPassageSelection('all', 18, 1, 10)}
+            className={cn(
+              'px-2.5 py-1 border rounded-[3px] font-mono text-[10px] transition-colors',
+              selectedSurah === 18 && ayahStart === 1 && ayahEnd === 10
+                ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+            )}
+          >
+            Surah Al-Kahf (18:1–10)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyPassageSelection(30, 78, 1, 5)}
+            className={cn(
+              'px-2.5 py-1 border rounded-[3px] font-mono text-[10px] transition-colors',
+              selectedJuz === 30
+                ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+            )}
+          >
+            Juz &apos;Amma (78–114)
+          </button>
+        </div>
+
+        {/* Full 114-Surah, Juz 1-30 & From->To Ayah Range Picker */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <label className="sm:col-span-3 flex flex-col gap-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-secondary)]">
+              Juz Filter
+            </span>
+            <select
+              value={selectedJuz}
+              onChange={(e) => handleJuzChange(e.target.value)}
+              className="min-h-[40px] px-2.5 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-base sm:text-xs tabular-nums"
+            >
+              <option value="all">All 30 Juz (114 Surahs)</option>
+              {Array.from({ length: 30 }, (_, i) => i + 1).map((j) => (
+                <option key={j} value={j}>
+                  Juz {j}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="sm:col-span-5 flex flex-col gap-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-secondary)]">
+              Surah ({filteredSurahs.length} shown)
+            </span>
+            <select
+              value={selectedSurah}
+              onChange={(e) => handleSurahChange(Number(e.target.value))}
+              className="min-h-[40px] px-2.5 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-base sm:text-xs tabular-nums"
+            >
+              {(filteredSurahs.length > 0 ? filteredSurahs : HIFZ_SURAH_CATALOG).map((s) => (
+                <option key={s.number} value={s.number}>
+                  {s.number}. {surahNames[s.number]?.englishName ?? s.englishName} ({s.numberOfAyahs} ayahs)
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="sm:col-span-2 flex flex-col gap-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-secondary)]">
+              From Ayah
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={activeSurahMeta.numberOfAyahs}
+              value={ayahStart}
+              onChange={(e) => {
+                const val = Math.max(1, Math.min(activeSurahMeta.numberOfAyahs, Number(e.target.value) || 1));
+                setAyahStart(val);
+                if (ayahEnd < val) setAyahEnd(val);
+                resetMaskState();
+              }}
+              className="min-h-[40px] px-2.5 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-base sm:text-xs tabular-nums"
+            />
+          </label>
+
+          <label className="sm:col-span-2 flex flex-col gap-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-secondary)]">
+              To Ayah
+            </span>
+            <input
+              type="number"
+              min={ayahStart}
+              max={activeSurahMeta.numberOfAyahs}
+              value={ayahEnd}
+              onChange={(e) => {
+                const val = Math.max(
+                  ayahStart,
+                  Math.min(activeSurahMeta.numberOfAyahs, Number(e.target.value) || ayahStart)
+                );
+                setAyahEnd(val);
+                resetMaskState();
+              }}
+              className="min-h-[40px] px-2.5 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-base sm:text-xs tabular-nums"
+            />
+          </label>
         </div>
 
         {/* 3 Progressive Blindness Levels */}
@@ -455,7 +702,7 @@ export function HifzBlindReviewStudio() {
             Hifz Spaced-Repetition Queue ({srsQueue.length})
           </span>
           <Link
-            href={`/surah/${selectedSurah}?ayah=${selectedAyah}&mode=recite`}
+            href={`/surah/${selectedSurah}?ayah=${ayahStart}&mode=recite`}
             className="inline-flex items-center gap-1 font-mono text-[11px] text-[#236B4E] hover:underline"
           >
             <span>Open in Mushaf Masked Mode</span>
@@ -469,14 +716,20 @@ export function HifzBlindReviewStudio() {
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
             {srsQueue.slice(0, 6).map((item) => (
-              <div key={item.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => applyPassageSelection('all', item.surah, item.ayahStart, item.ayahEnd)}
+                className="w-full py-2 flex items-center justify-between gap-2 text-xs text-left hover:bg-[var(--bg-canvas)] px-1 rounded-[2px] transition-colors"
+              >
                 <span className="font-mono font-semibold">
-                  Surah {item.surah}:{item.ayahStart} ({item.level.replace('_', ' ')})
+                  Surah {item.surah}:{item.ayahStart}
+                  {item.ayahEnd > item.ayahStart ? `–${item.ayahEnd}` : ''} ({item.level.replace('_', ' ')})
                 </span>
                 <span className="font-mono tabular-nums text-[var(--ink-secondary)]">
                   Recall {item.memoryRecallPct}% · Tajweed {item.tajweedIntegrityPct}% · Next {item.intervalDays}d
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         )}
