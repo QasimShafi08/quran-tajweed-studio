@@ -9,12 +9,16 @@ import type { MaqamIdentificationResult } from '@/lib/audio/pitchEngine';
 import { RECITERS, MAQAM_METADATA } from '@/types/quran';
 
 export type LoopMode = 'none' | 'ayah' | 'surah';
+export type RepeatMode = 'off' | 'ayah' | 'surah';
 
 export interface AudioState {
   // Playback Status
   isPlaying: boolean;
   isBuffering: boolean;
   autoplayBlocked: boolean;
+  autoAdvance: boolean;
+  repeatMode: RepeatMode;
+  totalAyahsInSurah: number;
   currentSurah: number;
   currentAyah: number;
   currentTime: number;
@@ -39,6 +43,9 @@ export interface AudioState {
   setVolume: (volume: number) => void;
   setPlaybackSpeed: (speed: number) => void;
   setLoopMode: (mode: LoopMode) => void;
+  setAutoAdvance: (autoAdvance: boolean) => void;
+  setRepeatMode: (mode: RepeatMode) => void;
+  setTotalAyahsInSurah: (total: number) => void;
   setReciter: (reciterId: string) => void;
   setCurrentTrack: (surah: number, ayah: number) => void;
   setTimeAndDuration: (time: number, duration: number) => void;
@@ -60,6 +67,9 @@ export const useAudioStore = create<AudioState>()(
       isPlaying: false,
       isBuffering: false,
       autoplayBlocked: false,
+      autoAdvance: true,
+      repeatMode: 'off',
+      totalAyahsInSurah: 7,
       currentSurah: 1,
       currentAyah: 1,
       currentTime: 0,
@@ -85,7 +95,19 @@ export const useAudioStore = create<AudioState>()(
 
       setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
 
-      setLoopMode: (mode) => set({ loopMode: mode }),
+      setLoopMode: (mode) =>
+        set({
+          loopMode: mode,
+          repeatMode: mode === 'none' ? 'off' : mode,
+        }),
+      setAutoAdvance: (autoAdvance) => set({ autoAdvance }),
+      setRepeatMode: (repeatMode) =>
+        set({
+          repeatMode,
+          loopMode: repeatMode === 'off' ? 'none' : repeatMode,
+        }),
+      setTotalAyahsInSurah: (total) =>
+        set({ totalAyahsInSurah: Math.max(1, total) }),
 
       setReciter: (reciterId) => {
         const found = RECITERS.find((r) => r.id === reciterId);
@@ -132,6 +154,8 @@ export const useAudioStore = create<AudioState>()(
         volume: state.volume,
         playbackSpeed: state.playbackSpeed,
         loopMode: state.loopMode,
+        repeatMode: state.repeatMode,
+        autoAdvance: state.autoAdvance,
         activeReciter: state.activeReciter,
       }),
     }

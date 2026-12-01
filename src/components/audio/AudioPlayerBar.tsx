@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React, { useState } from 'react';
-import { useAudioStore, type LoopMode } from '@/store/audioStore';
+import { useAudioStore, type RepeatMode } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { audioEngine } from '@/lib/audio/audioEngine';
 import { MaqamBadge } from './MaqamBadge';
@@ -38,9 +38,12 @@ export const AudioPlayerBar: React.FC = () => {
     duration,
     volume,
     playbackSpeed,
-    loopMode,
+    autoAdvance,
+    repeatMode,
     activeReciter,
     activeQiraat,
+    setAutoAdvance,
+    setRepeatMode,
     setReciter,
   } = useAudioStore();
 
@@ -90,11 +93,9 @@ export const AudioPlayerBar: React.FC = () => {
   };
 
   const cycleLoopMode = () => {
-    const modes: LoopMode[] = ['none', 'ayah', 'surah'];
-    const nextIdx = (modes.indexOf(loopMode) + 1) % modes.length;
-    if (audioEngine) {
-      audioEngine.setLoopMode(modes[nextIdx]);
-    }
+    const modes: RepeatMode[] = ['off', 'ayah', 'surah'];
+    const nextIdx = (modes.indexOf(repeatMode) + 1) % modes.length;
+    setRepeatMode(modes[nextIdx]);
   };
 
   const handleSelectReciter = (reciterId: string) => {
@@ -226,20 +227,38 @@ export const AudioPlayerBar: React.FC = () => {
           )}
         </div>
 
-        {/* Right Tools: Reciter, Qira'at Picker, Speed, Loop, Volume */}
+        {/* Right Tools: Continuous/Single, Repeat, Speed, Riwayah, Reciter */}
         <div className="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0 flex-wrap sm:flex-nowrap justify-end">
-          {/* Loop Mode Pill */}
+          {/* Continuous vs Single Ayah Pill */}
+          <button
+            type="button"
+            onClick={() => setAutoAdvance(!autoAdvance)}
+            className={`px-2 py-1 text-[11px] font-sans uppercase tracking-wider border transition-colors whitespace-nowrap ${
+              autoAdvance
+                ? 'border-[#236B4E] bg-[#236B4E]/20 text-sand-100'
+                : 'border-slate-800 text-sand-400 hover:text-sand-200'
+            }`}
+            title={autoAdvance ? 'Continuous Surah playback' : 'Stop after single ayah'}
+          >
+            {autoAdvance ? 'Continuous' : 'Single Ayah'}
+          </button>
+
+          {/* Repeat Mode Pill */}
           <button
             type="button"
             onClick={cycleLoopMode}
             className={`px-2 py-1 text-[11px] font-sans uppercase tracking-wider border transition-colors whitespace-nowrap ${
-              loopMode !== 'none'
+              repeatMode !== 'off'
                 ? 'border-gold-antique/60 bg-gold-antique/10 text-gold-antique'
                 : 'border-slate-800 text-sand-400 hover:text-sand-200'
             }`}
-            title={`Loop mode: ${loopMode}`}
+            title={`Repeat: ${repeatMode}`}
           >
-            {loopMode === 'ayah' ? 'Loop: Ayah' : loopMode === 'surah' ? 'Loop: Surah' : 'Loop: Off'}
+            {repeatMode === 'ayah'
+              ? 'Repeat: 1 Ayah'
+              : repeatMode === 'surah'
+              ? 'Repeat: Surah'
+              : 'Repeat: Off'}
           </button>
 
           {/* Speed Toggle */}

@@ -210,16 +210,36 @@ export class SacredAudioEngine {
 
   private handleTrackEnded(): void {
     const audioStore = useAudioStore.getState();
+    const maxAyahs =
+      useQuranStore.getState().currentSurah?.numberOfAyahs ||
+      audioStore.totalAyahsInSurah ||
+      286;
 
-    if (audioStore.loopMode === 'ayah') {
-      // Repeat the same verse endlessly
+    if (audioStore.repeatMode === 'ayah' || audioStore.loopMode === 'ayah') {
       this.seek(0);
       this.play();
       return;
     }
 
-    // Advance to next verse smoothly
-    this.nextAyah();
+    if (audioStore.autoAdvance && audioStore.currentAyah < maxAyahs) {
+      this.nextAyah();
+      return;
+    }
+
+    if (
+      audioStore.currentAyah >= maxAyahs &&
+      (audioStore.repeatMode === 'surah' || audioStore.loopMode === 'surah')
+    ) {
+      this.loadAndPlay(
+        audioStore.currentSurah,
+        1,
+        audioStore.activeReciter.subfolder,
+        true
+      );
+      return;
+    }
+
+    this.stopAndUnload();
   }
 
   private startProgressTracking(): void {

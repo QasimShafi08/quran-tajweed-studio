@@ -20,6 +20,7 @@ import { AudioPlayer } from '@/components/audio/AudioPlayer';
 import { VoiceRecorder } from '@/components/voice/VoiceRecorder';
 import { Drawer } from '@/components/ui/Modal';
 import { useQuranStore } from '@/store/quranStore';
+import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 import {
   buildInitialFsrsDeck,
@@ -102,6 +103,7 @@ export default function SurahPage({ params }: PageProps) {
     setFsrsDeck(loadFsrsDeck());
     const onFsrsUpdate = () => setFsrsDeck(loadFsrsDeck());
     window.addEventListener(FSRS_UPDATED_EVENT, onFsrsUpdate);
+    useAudioStore.getState().setAutoAdvance(true);
 
     const search = new URLSearchParams(window.location.search);
     const ayahParam = parseInt(search.get('ayah') ?? '', 10);
@@ -115,6 +117,13 @@ export default function SurahPage({ params }: PageProps) {
     }
     return () => window.removeEventListener(FSRS_UPDATED_EVENT, onFsrsUpdate);
   }, []);
+
+  useEffect(() => {
+    const total = currentSurah?.numberOfAyahs || currentAyahs.length;
+    if (total > 0) {
+      useAudioStore.getState().setTotalAyahsInSurah(total);
+    }
+  }, [currentSurah?.numberOfAyahs, currentAyahs.length]);
 
   // Mode transitions keep UI crisp: Reading hides noise; Learning surfaces Tajweed + Inspector Rail; Recitation opens VoiceRecorder
   const handleModeSwitch = (nextMode: MushafMode) => {

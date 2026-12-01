@@ -57,6 +57,10 @@ export function AudioPlayer() {
   const { isLoading, togglePlay, seek, setVolume, setRate, playAyah, playNextAyah, reciter } =
     useAudioPlayer();
   const autoplayBlocked = useAudioStore((s) => s.autoplayBlocked);
+  const autoAdvance = useAudioStore((s) => s.autoAdvance);
+  const repeatMode = useAudioStore((s) => s.repeatMode);
+  const setAutoAdvance = useAudioStore((s) => s.setAutoAdvance);
+  const setRepeatMode = useAudioStore((s) => s.setRepeatMode);
 
   const [showReciterDropdown, setShowReciterDropdown] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
@@ -104,9 +108,11 @@ export function AudioPlayer() {
   }
 
   function cycleLoopMode() {
-    const modes: Array<'none' | 'ayah' | 'surah'> = ['none', 'ayah', 'surah'];
-    const idx = modes.indexOf(loopMode);
-    updatePlayback({ loopMode: modes[(idx + 1) % modes.length] });
+    const modes: Array<'off' | 'ayah' | 'surah'> = ['off', 'ayah', 'surah'];
+    const idx = modes.indexOf(repeatMode);
+    const nextRepeat = modes[(idx + 1) % modes.length];
+    setRepeatMode(nextRepeat);
+    updatePlayback({ loopMode: nextRepeat === 'off' ? 'none' : nextRepeat });
   }
 
   function handleVolumeMouseEnter() {
@@ -426,24 +432,40 @@ export function AudioPlayer() {
               ))}
             </div>
 
-            {/* Loop mode */}
+            {/* Continuous / Single Ayah Toggle */}
             <button
+              type="button"
+              onClick={() => setAutoAdvance(!autoAdvance)}
+              className={cn(
+                'px-2 py-1 text-[10px] font-mono uppercase tracking-wider border rounded transition-colors whitespace-nowrap',
+                autoAdvance
+                  ? 'border-[#236B4E] bg-[#236B4E]/25 text-emerald-300'
+                  : 'border-gray-700 text-gray-400 hover:text-gray-200'
+              )}
+              title={autoAdvance ? 'Continuous Surah playback' : 'Stop after single ayah'}
+            >
+              {autoAdvance ? 'Continuous' : 'Single Ayah'}
+            </button>
+
+            {/* Repeat mode */}
+            <button
+              type="button"
               onClick={cycleLoopMode}
               className={cn(
-                'p-1.5 rounded-full transition-all',
-                loopMode !== 'none'
+                'relative p-1.5 rounded-full transition-all',
+                repeatMode !== 'off'
                   ? 'text-amber-400 bg-amber-900/30 hover:bg-amber-900/50'
                   : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800'
               )}
-              aria-label={`Loop mode: ${loopMode}`}
-              title={`Loop: ${loopMode}`}
+              aria-label={`Repeat: ${repeatMode}`}
+              title={`Repeat: ${repeatMode === 'ayah' ? '1 Ayah' : repeatMode === 'surah' ? 'Surah' : 'Off'}`}
             >
-              {loopMode === 'ayah' ? (
+              {repeatMode === 'ayah' ? (
                 <Repeat1 className="w-4 h-4" />
               ) : (
                 <Repeat className="w-4 h-4" />
               )}
-              {loopMode === 'surah' && (
+              {repeatMode === 'surah' && (
                 <span className="absolute text-[8px] text-amber-400 font-bold" style={{ fontSize: 7 }}>S</span>
               )}
             </button>
