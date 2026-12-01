@@ -5,7 +5,11 @@ import {
   getExceptionsForAyah,
   matchWordTajweedException,
 } from '../../data/tajweedExceptions';
-import { detectWordTajweedRules } from '../tajweedRules';
+import {
+  detectWordTajweedRules,
+  stripOpeningBasmalahFromAyah,
+  computeCompositeWordScore,
+} from '../tajweedRules';
 
 test('getExceptionsForAyah returns exact Basmalah, Sakt, and Shatibiyyah entries by surah & ayah', () => {
   const fatihah = getExceptionsForAyah(1, 1);
@@ -52,4 +56,35 @@ test('detectWordTajweedRules attaches Hafs exception metadata and applies suppre
   });
   assert.ok(!majrehaRules.some((r) => r.kind === 'raa_ahkam'));
   assert.equal(majrehaRules[0]?.exception?.id, 'imalah-kubra-majreha');
+});
+
+test('stripOpeningBasmalahFromAyah separates Surah 2-114 opening Basmalah and ungraded trailing words have zero penalty', () => {
+  const ahzab1 = stripOpeningBasmalahFromAyah(
+    33,
+    1,
+    'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ يَا أَيُّهَا النَّبِيُّ'
+  );
+  assert.equal(ahzab1, 'يَا أَيُّهَا النَّبِيُّ');
+
+  const fatihah1 = stripOpeningBasmalahFromAyah(
+    1,
+    1,
+    'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ'
+  );
+  assert.equal(fatihah1, 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ');
+
+  const ungraded = computeCompositeWordScore({
+    wordIndex: 5,
+    rules: [],
+    phonemeSettled: false,
+    ungraded: true,
+    engineWordFlagged: true,
+    engineSiteReasons: ['Vowel omitted'],
+    engineMaddRatio: null,
+    engineMaddFlagged: false,
+    engineQalqalahFlagged: false,
+  });
+  assert.equal(ungraded.status, 'ungraded');
+  assert.equal(ungraded.score, 100);
+  assert.deepEqual(ungraded.reasons, ['Not yet recited']);
 });

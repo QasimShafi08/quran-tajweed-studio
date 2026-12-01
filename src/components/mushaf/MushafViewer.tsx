@@ -12,6 +12,7 @@ import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
+import { stripOpeningBasmalahFromAyah } from '@/lib/tajweedRules';
 import type { QuranWord, Ayah } from '@/types/quran';
 import {
   buildInitialFsrsDeck,
@@ -162,8 +163,13 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     if (cached && cached.length > 0) {
       return cached;
     }
-    // Synthesize standard words
-    return ayah.textUthmani.split(' ').map((glyph, index) => ({
+    // Synthesize standard words (ensuring opening Basmalah is never merged into Ayah 1 of Surahs 2-114)
+    const cleanText = stripOpeningBasmalahFromAyah(
+      surahNumber,
+      ayah.numberInSurah,
+      ayah.textUthmani
+    );
+    return cleanText.split(/\s+/).filter(Boolean).map((glyph, index) => ({
       position: index + 1,
       arabic: glyph,
       transliteration: '',
@@ -299,7 +305,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
         </div>
 
         {/* Traditional Surah Unwan (Illuminated Header) */}
-        <SurahHeader surah={surah} showBismillah={surah.number !== 1} />
+        <SurahHeader surah={surah} showBismillah={surah.number !== 1 && surah.number !== 9} />
 
         {/* ─── Mode 1: Continuous or 604-Page Madani Mushaf Flow ───────────── */}
         {(displayMode === 'continuous' || displayMode === 'page') && (

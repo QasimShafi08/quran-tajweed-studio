@@ -12,6 +12,7 @@ import type {
   WordMorphology,
 } from '@/types/quran';
 import type { TajweedRuleId } from '@/types/tajweed';
+import { stripOpeningBasmalahFromAyah } from '@/lib/tajweedRules';
 
 const ALQURAN_BASE_URL = 'https://api.alquran.cloud/v1';
 const QURANCOM_BASE_URL = 'https://api.quran.com/api/v4';
@@ -148,19 +149,22 @@ export async function fetchSurah(
       revelationType: raw.revelationType,
     };
 
-    const ayahs: Ayah[] = raw.ayahs.map((a) => ({
-      number: a.number,
-      numberInSurah: a.numberInSurah,
-      surah: surahNumber,
-      text: a.text,
-      textUthmani: a.text,
-      juz: a.juz,
-      manzil: a.manzil,
-      page: a.page,
-      ruku: a.ruku,
-      hizbQuarter: a.hizbQuarter,
-      sajda: a.sajda,
-    }));
+    const ayahs: Ayah[] = raw.ayahs.map((a) => {
+      const cleanText = stripOpeningBasmalahFromAyah(surahNumber, a.numberInSurah, a.text);
+      return {
+        number: a.number,
+        numberInSurah: a.numberInSurah,
+        surah: surahNumber,
+        text: cleanText,
+        textUthmani: cleanText,
+        juz: a.juz,
+        manzil: a.manzil,
+        page: a.page,
+        ruku: a.ruku,
+        hizbQuarter: a.hizbQuarter,
+        sajda: a.sajda,
+      };
+    });
 
     return { surah, ayahs };
   } catch (error) {
@@ -182,12 +186,13 @@ export async function fetchAyah(
     }>(`/ayah/${surahNumber}:${ayahNumber}/${edition}`);
 
     const a = response.data.data;
+    const cleanText = stripOpeningBasmalahFromAyah(surahNumber, a.numberInSurah, a.text);
     return {
       number: a.number,
       numberInSurah: a.numberInSurah,
       surah: surahNumber,
-      text: a.text,
-      textUthmani: a.text,
+      text: cleanText,
+      textUthmani: cleanText,
       juz: a.juz,
       manzil: a.manzil,
       page: a.page,

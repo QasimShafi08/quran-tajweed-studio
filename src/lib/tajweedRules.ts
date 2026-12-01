@@ -49,7 +49,7 @@ export const TAJWEED_FAMILY_COLORS: Record<TajweedRuleFamily, string> = {
   clear: '#5B6470', // Slate — Clear articulation / Lam / Hafs markers
 };
 
-export type WordMasteryStatus = 'mastered' | 'needs_polish' | 'missed';
+export type WordMasteryStatus = 'mastered' | 'needs_polish' | 'missed' | 'ungraded';
 
 export interface DetectedTajweedRule {
   kind: TajweedRuleKind;
@@ -138,6 +138,7 @@ export interface CompositeWordScoreInput {
   wordIndex: number;
   rules: DetectedTajweedRule[];
   phonemeSettled: boolean;
+  ungraded?: boolean;
   engineWordFlagged: boolean;
   engineSiteReasons: string[];
   engineMaddRatio: number | null;
@@ -1548,6 +1549,15 @@ export function extract20msFrameTelemetry(
  * Computes weighted composite per-word mastery score & coaching reasons.
  */
 export function computeCompositeWordScore(input: CompositeWordScoreInput): CompositeWordScore {
+  if (input.ungraded) {
+    return {
+      wordIndex: input.wordIndex,
+      score: 100,
+      status: 'ungraded',
+      reasons: ['Not yet recited'],
+    };
+  }
+
   let score = 100;
   const reasons: string[] = [];
 
@@ -1800,3 +1810,37 @@ export {
   matchWordTajweedException,
   type TajweedExceptionEntry,
 };
+
+/**
+ * Strips the prepended opening Basmalah (بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ) from Ayah 1
+ * of Surahs 2-8 and 10-114 so the Surah header Basmalah is never concatenated into Ayah 1's words[].
+ * Preserves Surah 1:1 (Al-Fatihah) and mid-ayah Basmalah in 27:30.
+ */
+export function stripOpeningBasmalahFromAyah(
+  surahNumber: number,
+  ayahNumber: number,
+  text: string
+): string {
+  if (!text) return text;
+  if (surahNumber === 1 || surahNumber === 9 || ayahNumber !== 1) {
+    return text;
+  }
+  const tokens = text.trim().split(/\s+/);
+  if (tokens.length <= 4) return text;
+
+  const normToken = (w: string) =>
+    w
+      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .trim();
+
+  if (
+    normToken(tokens[0]) === 'بسم' &&
+    normToken(tokens[1]) === 'الله' &&
+    normToken(tokens[2]) === 'الرحمن' &&
+    normToken(tokens[3]) === 'الرحيم'
+  ) {
+    return tokens.slice(4).join(' ');
+  }
+  return text;
+}
