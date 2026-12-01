@@ -9,6 +9,7 @@ import {
   detectWordTajweedRules,
   stripOpeningBasmalahFromAyah,
   computeCompositeWordScore,
+  shouldShowIbtidaGuidance,
 } from '../tajweedRules';
 
 test('getExceptionsForAyah returns exact Basmalah, Sakt, and Shatibiyyah entries by surah & ayah', () => {
@@ -87,4 +88,17 @@ test('stripOpeningBasmalahFromAyah separates Surah 2-114 opening Basmalah and un
   assert.equal(ungraded.status, 'ungraded');
   assert.equal(ungraded.score, 100);
   assert.deepEqual(ungraded.reasons, ['Not yet recited']);
+});
+
+test('shouldShowIbtidaGuidance suppresses guidance on valid Waqf symbols and anchor-word resumptions', () => {
+  const words33_1 = ['وَلَا', 'تُطِعِ', 'الْكَافِرِينَ', 'وَالْمُنَافِقِينَ', 'ۗ', 'إِنَّ', 'اللَّهَ', 'كَانَ', 'عَلِيمًا'];
+  // Pausing on وَالْمُنَافِقِينَ or standalone ۗ is a valid Waqf -> no Ibtida Guidance
+  assert.equal(shouldShowIbtidaGuidance(words33_1, 3), null);
+  assert.equal(shouldShowIbtidaGuidance(words33_1, 4), null);
+  // End of ayah is always valid -> no Ibtida Guidance
+  assert.equal(shouldShowIbtidaGuidance(words33_1, words33_1.length - 1), null);
+  // Pausing mid-clause without Waqf DOES emit guidance unless user resumed on the anchor word
+  const midClause = shouldShowIbtidaGuidance(words33_1, 6);
+  assert.ok(midClause !== null);
+  assert.equal(shouldShowIbtidaGuidance(words33_1, 6, midClause?.resumeWordIndex), null);
 });

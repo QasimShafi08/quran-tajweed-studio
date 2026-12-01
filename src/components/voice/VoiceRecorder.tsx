@@ -25,6 +25,7 @@ import {
   computeCompositeWordScore,
   detectWaqfMarksInAyah,
   computeIbtidaResumptionIndex,
+  shouldShowIbtidaGuidance,
   stripOpeningBasmalahFromAyah,
   type DetectedTajweedRule,
   type TajweedRuleFamily,
@@ -803,7 +804,7 @@ export function VoiceRecorder({
               if (decodedWords.length > 0 && decodedWords.length < curWords.length && curWords.length > 4) {
                 const pausedIdx = Math.min(curWords.length - 1, decodedWords.length - 1);
                 ibtidaPauseTimerRef.current = setTimeout(() => {
-                  setIbtidaHint(computeIbtidaResumptionIndex(curWords, pausedIdx));
+                  setIbtidaHint(shouldShowIbtidaGuidance(curWords, pausedIdx));
                 }, 1250);
               }
             }
@@ -880,7 +881,7 @@ export function VoiceRecorder({
             silenceDurationMs >= 1200
           ) {
             setIbtidaHint(
-              computeIbtidaResumptionIndex(
+              shouldShowIbtidaGuidance(
                 curWords,
                 Math.min(curWords.length - 1, lastObservedWordCount - 1)
               )

@@ -1739,8 +1739,12 @@ export function computeIbtidaResumptionIndex(
   }
 
   const clampedPause = Math.max(0, Math.min(words.length - 1, pauseWordIdx));
+  const effectivePause =
+    STANDALONE_WAQF_CHARS_RE.test(words[clampedPause]?.trim() ?? '') && clampedPause > 0
+      ? clampedPause - 1
+      : clampedPause;
   const waqfMap = detectWaqfMarksInAyah(words);
-  const pauseWaqf = waqfMap.get(clampedPause);
+  const pauseWaqf = waqfMap.get(effectivePause);
 
   const findNextRealWord = (startIdx: number): number => {
     for (let j = startIdx; j < words.length; j++) {
@@ -1749,12 +1753,22 @@ export function computeIbtidaResumptionIndex(
     return Math.min(words.length - 1, startIdx);
   };
 
+  // End-of-ayah is always a valid Waqf
+  if (effectivePause >= words.length - 1 || (words.length >= 2 && effectivePause === words.length - 2 && STANDALONE_WAQF_CHARS_RE.test(words[words.length - 1]?.trim() ?? ''))) {
+    return {
+      resumeWordIndex: effectivePause,
+      waqfWordIndex: effectivePause,
+      usedValidWaqf: true,
+      reason: 'Completed ayah cleanly at end-of-ayah Waqf.',
+    };
+  }
+
   // Acceptable mid-ayah Waqf mark on the paused word itself
   if (pauseWaqf && pauseWaqf.recommendation !== 'forbid_stop') {
-    const resumeIdx = findNextRealWord(Math.min(words.length - 1, clampedPause + 1));
+    const resumeIdx = findNextRealWord(Math.min(words.length - 1, effectivePause + 1));
     return {
       resumeWordIndex: resumeIdx,
-      waqfWordIndex: clampedPause,
+      waqfWordIndex: effectivePause,
       usedValidWaqf: true,
       reason: `Stopped cleanly at ${pauseWaqf.label} — resume directly from word ${resumeIdx + 1}.`,
     };
@@ -1798,6 +1812,23 @@ export function computeIbtidaResumptionIndex(
         ? `Paused at Prohibited Stop (لا) — rewind and resume from “${words[resumeIdx]}”.`
         : `Breath pause mid-phrase — step back for connected Ibtida from “${words[resumeIdx]}”.`,
   };
+}
+
+/**
+ * Returns Ibtida Guidance ONLY when the learner paused without a valid Waqf sign
+ * (or at a prohibited لا stop) AND has not already resumed at the recommended anchor word.
+ */
+export function shouldShowIbtidaGuidance(
+  words: string[],
+  pauseWordIdx: number,
+  resumedWordIndex?: number
+): IbtidaRecommendation | null {
+  const rec = computeIbtidaResumptionIndex(words, pauseWordIdx);
+  if (rec.usedValidWaqf) return null;
+  if (resumedWordIndex !== undefined && resumedWordIndex === rec.resumeWordIndex) {
+    return null;
+  }
+  return rec;
 }
 
 // ============================================================================
