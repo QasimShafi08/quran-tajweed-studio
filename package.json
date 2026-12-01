@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
-    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/lib/feedback/engine.test.js .test-dist/lib/__tests__/tajweedRules.test.js .test-dist/lib/__tests__/pitchEngine.test.js .test-dist/lib/__tests__/morphologyService.test.js .test-dist/lib/__tests__/fsrsEngine.test.js .test-dist/lib/__tests__/highYieldVocab.test.js .test-dist/lib/__tests__/studyPlannerEngine.test.js .test-dist/lib/__tests__/arabicDiagnostic.test.js .test-dist/lib/__tests__/tajweedExceptions.test.js .test-dist/lib/__tests__/recitationMechanics.test.js .test-dist/lib/__tests__/qariAudioResolver.test.js"
+    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/lib/feedback/engine.test.js .test-dist/lib/__tests__/tajweedRules.test.js .test-dist/lib/__tests__/pitchEngine.test.js .test-dist/lib/__tests__/morphologyService.test.js .test-dist/lib/__tests__/fsrsEngine.test.js .test-dist/lib/__tests__/highYieldVocab.test.js .test-dist/lib/__tests__/studyPlannerEngine.test.js .test-dist/lib/__tests__/arabicDiagnostic.test.js .test-dist/lib/__tests__/tajweedExceptions.test.js .test-dist/lib/__tests__/recitationMechanics.test.js .test-dist/lib/__tests__/qariAudioResolver.test.js .test-dist/lib/__tests__/ayahTimingEstimator.test.js"
   },
   "dependencies": {
     "@quran-lab/tajweedformer": "^4.0.3",

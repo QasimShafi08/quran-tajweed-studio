@@ -44,8 +44,10 @@
     "src/data/recitationMechanicsCurriculum.ts",
     "src/data/maqamCurriculum.ts",
     "src/lib/audio/qariAudioResolver.ts",
+    "src/lib/audio/ayahTimingEstimator.ts",
     "src/lib/__tests__/tajweedExceptions.test.ts",
     "src/lib/__tests__/recitationMechanics.test.ts",
-    "src/lib/__tests__/qariAudioResolver.test.ts"
+    "src/lib/__tests__/qariAudioResolver.test.ts",
+    "src/lib/__tests__/ayahTimingEstimator.test.ts"
   ]
 }

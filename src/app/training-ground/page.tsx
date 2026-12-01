@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { getFocusedVocalStream, createVocalFocusChain } from '@/lib/audio/micStreamManager';
+import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
+import { estimateAyahWordTimings } from '@/lib/audio/ayahTimingEstimator';
 import { fetchSurahList, fetchSurah } from '@/lib/api/quran';
 import { RECITERS, type Surah, type Ayah, type Reciter } from '@/types/quran';
 import { useQuranStore } from '@/store/quranStore';
@@ -171,6 +173,7 @@ export default function TrainingGroundPage() {
   const [selectedWordRange, setSelectedWordRange] = useState<[number, number] | null>(null);
   const [isPlayingRef, setIsPlayingRef] = useState(false);
   const [playbackProgressNorm, setPlaybackProgressNorm] = useState<number | null>(null);
+  const [paceGhostEnabled, setPaceGhostEnabled] = useState(true);
   const [refError, setRefError] = useState<string | null>(null);
   const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
 
@@ -1601,6 +1604,30 @@ export default function TrainingGroundPage() {
                 </span>
               )}
             </div>
+
+            {ayahWords.length > 0 && (
+              <DualTimingTracker
+                timings={estimateAyahWordTimings(
+                  ayahWords,
+                  refContour?.durationSec ?? 0,
+                  tajweedGuardrail?.harakatTempoMsPerBeat ?? 260,
+                  { surahNumber: selectedSurah, ayahNumber: selectedAyah }
+                )}
+                isPlayingQari={isPlayingRef}
+                qariCurrentSec={
+                  (playbackProgressNorm ?? 0) * (refContour?.durationSec ?? ayahWords.length * 1.15)
+                }
+                isListeningUser={isRecording}
+                userActiveWordIdx={
+                  isRecording
+                    ? Math.min(ayahWords.length - 1, Math.floor((playbackProgressNorm ?? 0) * ayahWords.length))
+                    : 0
+                }
+                userElapsedSec={0}
+                paceGhostEnabled={paceGhostEnabled}
+                onTogglePaceGhost={() => setPaceGhostEnabled((v) => !v)}
+              />
+            )}
 
             {chartData ? (
               <PitchContourChart

@@ -42,6 +42,12 @@ import {
   type MicSignalStatus,
 } from '@/lib/audio/micStreamManager';
 import { MicSignalMeter } from './MicSignalMeter';
+import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
+import {
+  estimateAyahWordTimings,
+  findWordIndexAtTime,
+  buildWordDurationComparisons,
+} from '@/lib/audio/ayahTimingEstimator';
 import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@quran-lab/tajweedformer';
 import { cn } from '@/lib/utils';
 import { useAudioStore } from '@/store/audioStore';
@@ -284,6 +290,10 @@ export function VoiceRecorder({
   const [refAudioError, setRefAudioError] = useState<string | null>(null);
   const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
   const [refActiveWordIdx, setRefActiveWordIdx] = useState<number | null>(null);
+  const [refDurationSec, setRefDurationSec] = useState<number>(0);
+  const [refCurrentSec, setRefCurrentSec] = useState<number>(0);
+  const [takeElapsedSec, setTakeElapsedSec] = useState<number>(0);
+  const [paceGhostEnabled, setPaceGhostEnabled] = useState<boolean>(true);
   const [micLevelPct, setMicLevelPct] = useState(0);
   const [micSignalStatus, setMicSignalStatus] = useState<MicSignalStatus>('Too Quiet');
 
@@ -340,6 +350,16 @@ export function VoiceRecorder({
   const ayahAnalysis = useMemo(
     () => analyzeAyahTajweed(ayahWords, { surahNumber, ayahNumber }),
     [ayahWords, surahNumber, ayahNumber]
+  );
+  const estimatedWordTimings = useMemo(
+    () =>
+      estimateAyahWordTimings(
+        ayahWords,
+        refDurationSec,
+        260,
+        { surahNumber, ayahNumber }
+      ),
+    [ayahWords, refDurationSec, surahNumber, ayahNumber]
   );
   const waqfMap = useMemo(() => detectWaqfMarksInAyah(ayahWords), [ayahWords]);
   const mutashabihatMatches = useMemo(
@@ -1131,28 +1151,34 @@ export function VoiceRecorder({
       refEl.ontimeupdate = null;
       setIsPlayingRef(false);
       setRefActiveWordIdx(null);
+      setRefCurrentSec(0);
     } else {
       refEl.currentTime = 0;
+      setRefCurrentSec(0);
+      refEl.onloadedmetadata = () => {
+        if (Number.isFinite(refEl.duration) && refEl.duration > 0) {
+          setRefDurationSec(refEl.duration);
+        }
+      };
       refEl.ontimeupdate = () => {
-        if (
-          ayahWords.length > 0 &&
-          Number.isFinite(refEl.duration) &&
-          refEl.duration > 0
-        ) {
-          const ratio = Math.max(0, Math.min(0.9999, refEl.currentTime / refEl.duration));
-          setRefActiveWordIdx(Math.floor(ratio * ayahWords.length));
+        setRefCurrentSec(refEl.currentTime || 0);
+        if (Number.isFinite(refEl.duration) && refEl.duration > 0) {
+          if (refDurationSec <= 0) setRefDurationSec(refEl.duration);
+          setRefActiveWordIdx(findWordIndexAtTime(estimatedWordTimings, refEl.currentTime));
         }
       };
       refEl.onended = () => {
         refEl.ontimeupdate = null;
         setIsPlayingRef(false);
         setRefActiveWordIdx(null);
+        setRefCurrentSec(0);
         if (autoShadowRef.current) startTake();
       };
       refEl.onerror = () => {
         refEl.ontimeupdate = null;
         setIsPlayingRef(false);
         setRefActiveWordIdx(null);
+        setRefCurrentSec(0);
         setRefAutoplayBlocked(false);
         setRefAudioError('Reference audio unavailable for this ayah.');
       };
@@ -1167,6 +1193,7 @@ export function VoiceRecorder({
           refEl.ontimeupdate = null;
           setIsPlayingRef(false);
           setRefActiveWordIdx(null);
+          setRefCurrentSec(0);
           const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
           if (name === 'NotAllowedError') {
             setRefAutoplayBlocked(true);
@@ -1176,7 +1203,18 @@ export function VoiceRecorder({
           }
         });
     }
-  }, [ayahWords.length, isPlayingRef, startTake]);
+  }, [estimatedWordTimings, isPlayingRef, refDurationSec, startTake]);
+
+  // Track elapsed recording time smoothly for DualTimingTracker & Pace Ghost
+  useEffect(() => {
+    if (!isListening) return;
+    const startedAt = Date.now();
+    setTakeElapsedSec(0);
+    const id = setInterval(() => {
+      setTakeElapsedSec((Date.now() - startedAt) / 1000);
+    }, 100);
+    return () => clearInterval(id);
+  }, [isListening]);
 
   // Smoothly scroll the active word into center view on multi-line ayahs
   useEffect(() => {
@@ -1690,56 +1728,19 @@ export function VoiceRecorder({
 
           {ayahWords.length > 0 ? (
             <div className="space-y-4">
-              {/* Live RTL Ayah Word-Segment Progress Track */}
-              {(() => {
-                const activeCursor =
-                  isListening && liveWordCount > 0
-                    ? Math.min(ayahWords.length - 1, liveWordCount - 1)
-                    : refActiveWordIdx;
-                const completedCount =
-                  isListening
-                    ? Math.max(0, liveWordCount - 1)
-                    : refActiveWordIdx !== null
-                    ? refActiveWordIdx
-                    : isFinalTake
-                    ? compositeScores.filter((s) => s.status !== 'ungraded').length
-                    : 0;
-
-                return (
-                  <div className="max-w-xl mx-auto space-y-1.5" dir="ltr">
-                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#635E56] dark:text-[#968E82] tabular-nums">
-                      <span>
-                        {activeCursor !== null
-                          ? `Word ${activeCursor + 1} of ${ayahWords.length} · ${isPlayingRef ? 'Qari Active' : 'Active'}`
-                          : isFinalTake
-                          ? `${completedCount} of ${ayahWords.length} Words Graded`
-                          : `${ayahWords.length} Words Ready`}
-                      </span>
-                      <span>RTL Sweep</span>
-                    </div>
-                    <div dir="rtl" className="grid gap-1" style={{ gridTemplateColumns: `repeat(${ayahWords.length}, minmax(0, 1fr))` }}>
-                      {ayahWords.map((_, segIdx) => {
-                        const isSegActive = activeCursor === segIdx;
-                        const isSegDone =
-                          isSegActive ? false : segIdx < completedCount;
-                        return (
-                          <div
-                            key={segIdx}
-                            className={cn(
-                              'h-1.5 rounded-[1px] transition-colors',
-                              isSegActive
-                                ? 'bg-[#B57C24]'
-                                : isSegDone
-                                ? 'bg-[#236B4E]'
-                                : 'bg-[#DCD6C8] dark:bg-[#2B2824]'
-                            )}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
+              {/* Dual-Track Qari vs. Your Voice Pacing Bar & Pace Ghost */}
+              <DualTimingTracker
+                timings={estimatedWordTimings}
+                isPlayingQari={isPlayingRef}
+                qariCurrentSec={refCurrentSec}
+                isListeningUser={isListening}
+                userActiveWordIdx={Math.max(0, liveWordCount - 1)}
+                userElapsedSec={takeElapsedSec}
+                isFinalTake={isFinalTake}
+                gradedCount={compositeScores.filter((s) => s.status !== 'ungraded').length}
+                paceGhostEnabled={paceGhostEnabled}
+                onTogglePaceGhost={() => setPaceGhostEnabled((v) => !v)}
+              />
 
               <div
                 className="flex flex-wrap justify-center items-start gap-x-4 gap-y-5"
@@ -2423,6 +2424,65 @@ export function VoiceRecorder({
                       </div>
                     ))}
                   </div>
+                )}
+
+                {/* Post-Take Word Duration Comparison Bars (Qari vs. Your Duration) */}
+                {isFinalTake && wordTimings.length > 0 && (
+                  <details className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+                    <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
+                      Word Duration Comparison (Qari vs. You)
+                    </summary>
+                    <div className="pt-2 space-y-2">
+                      {buildWordDurationComparisons(
+                        estimatedWordTimings,
+                        wordTimings,
+                        compositeScores
+                      )
+                        .filter((row) => row.status !== 'ungraded')
+                        .map((row) => {
+                          const maxSec = Math.max(
+                            0.5,
+                            row.qariDurationSec,
+                            row.userDurationSec ?? 0
+                          );
+                          const qariPct = Math.round((row.qariDurationSec / maxSec) * 100);
+                          const userPct =
+                            row.userDurationSec !== null
+                              ? Math.round((row.userDurationSec / maxSec) * 100)
+                              : 0;
+                          return (
+                            <div key={row.wordIndex} className="space-y-1 text-[11px]">
+                              <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
+                                <span dir="rtl" className="font-quran text-base">
+                                  {row.word}
+                                </span>
+                                <span className="text-[#635E56] dark:text-[#968E82]">
+                                  Qari {row.qariDurationSec.toFixed(1)}s · You{' '}
+                                  {row.userDurationSec !== null
+                                    ? `${row.userDurationSec.toFixed(1)}s`
+                                    : '—'}
+                                  {row.score !== null ? ` · ${row.score}%` : ''}
+                                </span>
+                              </div>
+                              <div className="space-y-0.5">
+                                <div className="h-1 bg-[#DCD6C8] dark:bg-[#2B2824] rounded-[1px] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#B57C24]"
+                                    style={{ width: `${qariPct}%` }}
+                                  />
+                                </div>
+                                <div className="h-1 bg-[#DCD6C8] dark:bg-[#2B2824] rounded-[1px] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#236B4E]"
+                                    style={{ width: `${userPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </details>
                 )}
 
                 {takeMistakeSnippets.length > 0 && (
