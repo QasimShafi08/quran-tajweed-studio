@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Arabic / Uthmani fonts ─────────────────────────── */
+@font-face {
+  font-family: 'me_quran';
+  src: url('/fonts/me_quran.woff2') format('woff2');
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --quran-font: 'me_quran', var(--font-scheherazade), var(--font-amiri), 'Traditional Arabic', serif;
+    --bg-canvas: #F6F3EC;
+    --bg-surface: #EFECE3;
+    --border-rule: #DCD6C8;
+    --text-ink: #181715;
+    --text-muted: #635E56;
+    --accent-emerald: #236B4E;
+    --accent-brass: #B57C24;
+    --accent-vermilion: #A8382B;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-canvas: #121110;
+    --bg-surface: #1A1816;
+    --border-rule: #2B2824;
+    --text-ink: #EDE8DE;
+    --text-muted: #968E82;
+    --accent-emerald: #236B4E;
+    --accent-brass: #B57C24;
+    --accent-vermilion: #A8382B;
+  }
+
+  [lang="ar"], .font-quran, .font-arabic {
+    font-family: var(--quran-font);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #DCD6C8; }
+  .dark .scrollbar-thin::-webkit-scrollbar-thumb { background: #2B2824; }
+}

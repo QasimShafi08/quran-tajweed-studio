@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# next.js
+.next/
+out/
+.test-dist/
+
+# local env files
+.env*.local
+.env.local
+
+# quranlab skill check timestamp
+.agents/skills/quranlab-sdk/quranlab-sdk.checked
+.vercel
+node_modules/
+.next/
+.vercel/
+.env*
+!.env.example

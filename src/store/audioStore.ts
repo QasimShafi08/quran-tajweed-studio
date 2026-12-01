@@ -1,0 +1,113 @@
+// ============================================================================
+// store/audioStore.ts — Sacred Audio Player & Maqam Acoustics State
+// ============================================================================
+
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import type { Reciter, MaqamMetadata, QiraatType } from '@/types/quran';
+import { RECITERS, MAQAM_METADATA } from '@/types/quran';
+
+export type LoopMode = 'none' | 'ayah' | 'surah';
+
+export interface AudioState {
+  // Playback Status
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentSurah: number;
+  currentAyah: number;
+  currentTime: number;
+  duration: number;
+  volume: number; // 0.0 - 1.0
+  playbackSpeed: number; // 0.75, 1.0, 1.25, 1.5
+  loopMode: LoopMode;
+
+  // Reciter & Sacred Acoustics
+  activeReciter: Reciter;
+  activeMaqam: MaqamMetadata;
+  activeQiraat: QiraatType;
+
+  // Actions
+  play: () => void;
+  pause: () => void;
+  togglePlay: () => void;
+  seek: (seconds: number) => void;
+  setVolume: (volume: number) => void;
+  setPlaybackSpeed: (speed: number) => void;
+  setLoopMode: (mode: LoopMode) => void;
+  setReciter: (reciterId: string) => void;
+  setCurrentTrack: (surah: number, ayah: number) => void;
+  setTimeAndDuration: (time: number, duration: number) => void;
+  setBuffering: (buffering: boolean) => void;
+}
+
+const DEFAULT_RECITER = RECITERS[0]; // Mishary Rashid Alafasy
+const DEFAULT_MAQAM = MAQAM_METADATA[DEFAULT_RECITER.maqam];
+
+export const useAudioStore = create<AudioState>()(
+  persist(
+    (set, get) => ({
+      isPlaying: false,
+      isBuffering: false,
+      currentSurah: 1,
+      currentAyah: 1,
+      currentTime: 0,
+      duration: 0,
+      volume: 0.85,
+      playbackSpeed: 1.0,
+      loopMode: 'none',
+
+      activeReciter: DEFAULT_RECITER,
+      activeMaqam: DEFAULT_MAQAM,
+      activeQiraat: DEFAULT_RECITER.qiraat,
+
+      play: () => set({ isPlaying: true }),
+      pause: () => set({ isPlaying: false }),
+      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying })),
+
+      seek: (seconds) => set({ currentTime: seconds }),
+
+      setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
+
+      setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
+
+      setLoopMode: (mode) => set({ loopMode: mode }),
+
+      setReciter: (reciterId) => {
+        const found = RECITERS.find((r) => r.id === reciterId);
+        if (found) {
+          const maqam = MAQAM_METADATA[found.maqam] || DEFAULT_MAQAM;
+          set({
+            activeReciter: found,
+            activeMaqam: maqam,
+            activeQiraat: found.qiraat,
+          });
+        }
+      },
+
+      setCurrentTrack: (surah, ayah) =>
+        set({
+          currentSurah: surah,
+          currentAyah: ayah,
+          currentTime: 0,
+        }),
+
+      setTimeAndDuration: (time, duration) =>
+        set({
+          currentTime: time,
+          duration: duration || 0,
+        }),
+
+      setBuffering: (buffering) => set({ isBuffering: buffering }),
+    }),
+    {
+      name: 'antigravity-audio-storage',
+      storage: createJSONStorage(() => (typeof window !== 'undefined' ? localStorage : sessionStorage)),
+      partialize: (state) => ({
+        volume: state.volume,
+        playbackSpeed: state.playbackSpeed,
+        loopMode: state.loopMode,
+        activeReciter: state.activeReciter,
+      }),
+    }
+  )
+);
