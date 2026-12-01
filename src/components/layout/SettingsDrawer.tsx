@@ -8,6 +8,13 @@ import { useAudioStore } from '@/store/audioStore';
 import { diagnoseTajweedClient } from '@/lib/quranlab/client';
 import { getDetectedAudioSampleRate } from '@/lib/audio/iosUnlock';
 import {
+  AUDIO_INPUT_DEVICE_KEY,
+  enumerateAudioInputDevices,
+  loadMicPreferences,
+  saveMicPreferences,
+  type MicNoiseMode,
+} from '@/lib/audio/micStreamManager';
+import {
   exportFsrsDeckJson,
   importFsrsDeckJson,
   loadFsrsDeck,
@@ -15,7 +22,7 @@ import {
 } from '@/lib/arabic/fsrsEngine';
 import { cn } from '@/lib/utils';
 
-export const AUDIO_INPUT_DEVICE_KEY = 'quranlab_audio_input_device_id';
+export { AUDIO_INPUT_DEVICE_KEY };
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -27,6 +34,8 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
 
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [noiseMode, setNoiseMode] = useState<MicNoiseMode>('studio');
+  const [inputGain, setInputGain] = useState<number>(1.4);
   const [dspStatus, setDspStatus] = useState<string>('Checking TajweedFormer V4...');
   const [dspDetail, setDspDetail] = useState<string>('');
   const [sampleRateHz, setSampleRateHz] = useState<number | null>(null);
@@ -37,17 +46,13 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
-    setSelectedDeviceId(window.localStorage.getItem(AUDIO_INPUT_DEVICE_KEY) ?? '');
+    const prefs = loadMicPreferences();
+    setSelectedDeviceId(prefs.deviceId);
+    setNoiseMode(prefs.noiseMode);
+    setInputGain(prefs.inputGain);
     setSampleRateHz(getDetectedAudioSampleRate());
 
-    if (navigator.mediaDevices?.enumerateDevices) {
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((devices) => {
-          setAudioInputs(devices.filter((d) => d.kind === 'audioinput'));
-        })
-        .catch(() => {});
-    }
+    enumerateAudioInputDevices().then(setAudioInputs);
 
     diagnoseTajweedClient()
       .then((diag) => {
@@ -67,9 +72,17 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
 
   const handleDeviceChange = (id: string) => {
     setSelectedDeviceId(id);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(AUDIO_INPUT_DEVICE_KEY, id);
-    }
+    saveMicPreferences({ deviceId: id });
+  };
+
+  const handleNoiseModeChange = (mode: MicNoiseMode) => {
+    setNoiseMode(mode);
+    saveMicPreferences({ noiseMode: mode });
+  };
+
+  const handleGainChange = (gain: number) => {
+    const saved = saveMicPreferences({ inputGain: gain });
+    setInputGain(saved.inputGain);
   };
 
   const handleExportFsrs = () => {
@@ -157,11 +170,11 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
           </div>
         </section>
 
-        {/* 2. Microphone Input Device */}
-        <section className="space-y-2 border-t border-[var(--border-hairline)] pt-5">
+        {/* 2. Microphone Input Device & Vocal-Focus DSP */}
+        <section className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
           <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[var(--ink-secondary)]">
             <Mic className="w-3.5 h-3.5" />
-            <span>Audio Input Device</span>
+            <span>Audio Input &amp; Vocal Focus</span>
           </div>
           <select
             value={selectedDeviceId}
@@ -176,6 +189,50 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
               </option>
             ))}
           </select>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleNoiseModeChange('studio')}
+              className={cn(
+                'px-3 py-2 min-h-[38px] border rounded-[4px] font-mono text-[11px] transition-colors',
+                noiseMode === 'studio'
+                  ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E] font-semibold'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+              )}
+            >
+              Studio (Madd Safe)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNoiseModeChange('noisy-room')}
+              className={cn(
+                'px-3 py-2 min-h-[38px] border rounded-[4px] font-mono text-[11px] transition-colors',
+                noiseMode === 'noisy-room'
+                  ? 'border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] font-semibold'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+              )}
+            >
+              Noisy Room
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between font-mono text-[10px] text-[var(--ink-secondary)] tabular-nums">
+              <span>Mic Input Gain Boost</span>
+              <span>{inputGain.toFixed(1)}x</span>
+            </div>
+            <input
+              type="range"
+              min="1.0"
+              max="2.5"
+              step="0.1"
+              value={inputGain}
+              onChange={(e) => handleGainChange(parseFloat(e.target.value))}
+              aria-label="Microphone Input Gain Boost"
+              className="w-full accent-[#236B4E]"
+            />
+          </div>
         </section>
 
         {/* 3. Acoustic Engine & Praat DSP Diagnostics */}

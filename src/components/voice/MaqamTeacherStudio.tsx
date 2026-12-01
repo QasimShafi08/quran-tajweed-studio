@@ -11,6 +11,7 @@ import { Play, Square, Mic, CheckCircle2, RotateCcw, AlertCircle } from 'lucide-
 import { MAQAM_CURRICULUM, type MaqamLesson } from '@/data/maqamCurriculum';
 import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
 import { playAudioUrlSync, stopSharedAudio, unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
 import {
   extractPitchFromBlob,
   fetchAndExtractRefPitch,
@@ -128,9 +129,7 @@ export function MaqamTeacherStudio() {
 
     try {
       await unlockWebAudio();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      const stream = await getFocusedVocalStream();
       const mr = new MediaRecorder(stream);
       chunksRef.current = [];
       mr.ondataavailable = (e) => {

@@ -35,6 +35,13 @@ import {
 } from '@/lib/tajweedRules';
 import { findMutashabihatForAyah, computeMutashabihDiffMask } from '@/data/mutashabihat';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import {
+  getFocusedVocalStream,
+  createVocalFocusChain,
+  type VocalFocusChain,
+  type MicSignalStatus,
+} from '@/lib/audio/micStreamManager';
+import { MicSignalMeter } from './MicSignalMeter';
 import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@quran-lab/tajweedformer';
 import { cn } from '@/lib/utils';
 import { useAudioStore } from '@/store/audioStore';
@@ -276,6 +283,8 @@ export function VoiceRecorder({
   const [isPlayingRef, setIsPlayingRef] = useState(false);
   const [refAudioError, setRefAudioError] = useState<string | null>(null);
   const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
+  const [micLevelPct, setMicLevelPct] = useState(0);
+  const [micSignalStatus, setMicSignalStatus] = useState<MicSignalStatus>('Too Quiet');
 
   // A/B Loop ear training state
   const [abLoopActive, setAbLoopActive] = useState(false);
@@ -290,6 +299,7 @@ export function VoiceRecorder({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const pcmAudioCtxRef = useRef<AudioContext | null>(null);
   const pcmProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const vocalChainRef = useRef<VocalFocusChain | null>(null);
   const pcmRingBufferRef = useRef<RollingPCMRingBuffer>(new RollingPCMRingBuffer(4.0, 16000));
   const activePcmSessionRef = useRef<TajweedSession | null>(null);
   const continuousRunActiveRef = useRef(false);
@@ -558,13 +568,32 @@ export function VoiceRecorder({
     continuousRunActiveRef.current = false;
   }
 
+  function releasePersistentMicCapture() {
+    if (vocalChainRef.current) {
+      vocalChainRef.current.disconnect();
+      vocalChainRef.current = null;
+    }
+    if (pcmProcessorRef.current) {
+      pcmProcessorRef.current.disconnect();
+      pcmProcessorRef.current = null;
+    }
+    if (pcmAudioCtxRef.current && pcmAudioCtxRef.current.state !== 'closed') {
+      pcmAudioCtxRef.current.close().catch(() => {});
+      pcmAudioCtxRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    mediaStreamRef.current = null;
+    activePcmSessionRef.current = null;
+    continuousRunActiveRef.current = false;
+  }
+
   async function ensurePersistentMicCapture(): Promise<MediaStream | null> {
     if (mediaStreamRef.current && mediaStreamRef.current.active) {
       return mediaStreamRef.current;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getFocusedVocalStream();
       mediaStreamRef.current = stream;
       pcmRingBufferRef.current.clear();
 
@@ -573,12 +602,16 @@ export function VoiceRecorder({
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       pcmAudioCtxRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
+      const chain = createVocalFocusChain(ctx, stream);
+      vocalChainRef.current = chain;
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
         pcmRingBufferRef.current.push(pcm16k);
+        const level = chain.readSignalLevel();
+        setMicLevelPct(level.percent);
+        setMicSignalStatus(level.status);
         if (activePcmSessionRef.current) {
           try {
             activePcmSessionRef.current.push(pcm16k);
@@ -587,7 +620,7 @@ export function VoiceRecorder({
           }
         }
       };
-      source.connect(proc);
+      chain.outputNode.connect(proc);
       proc.connect(ctx.destination);
       pcmProcessorRef.current = proc;
       return stream;
@@ -1922,6 +1955,17 @@ export function VoiceRecorder({
               )}
               <span>{isPlayingRef ? 'Stop Ref' : 'Play Ref (P)'}</span>
             </button>
+
+            <div className="sm:col-span-2 flex items-center justify-between gap-2">
+              <MicSignalMeter
+                levelPct={micLevelPct}
+                status={micSignalStatus}
+                isListening={isListening}
+                onModeChange={() => {
+                  if (!isListening) releasePersistentMicCapture();
+                }}
+              />
+            </div>
 
             <button
               type="button"

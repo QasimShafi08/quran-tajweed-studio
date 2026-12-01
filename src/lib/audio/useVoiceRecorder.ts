@@ -5,6 +5,11 @@
 // ============================================================================
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import {
+  getFocusedVocalStream,
+  createVocalFocusChain,
+  type VocalFocusChain,
+} from '@/lib/audio/micStreamManager';
 
 export interface VoiceRecordingData {
   blob: Blob | null;
@@ -39,6 +44,7 @@ export function useVoiceRecorder(): UseVoiceRecorderReturn {
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const vocalChainRef = useRef<VocalFocusChain | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordedAmplitudesRef = useRef<number[]>([]);
@@ -53,6 +59,10 @@ export function useVoiceRecorder(): UseVoiceRecorderReturn {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
+    }
+    if (vocalChainRef.current) {
+      vocalChainRef.current.disconnect();
+      vocalChainRef.current = null;
     }
     if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
       audioContextRef.current.close().catch(() => {});
@@ -74,13 +84,7 @@ export function useVoiceRecorder(): UseVoiceRecorderReturn {
     recordedAmplitudesRef.current = [];
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const stream = await getFocusedVocalStream();
 
       streamRef.current = stream;
       setPermissionGranted(true);
@@ -89,19 +93,18 @@ export function useVoiceRecorder(): UseVoiceRecorderReturn {
       const audioCtx = new AudioCtxClass();
       audioContextRef.current = audioCtx;
 
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.8;
-      analyserRef.current = analyser;
+      const chain = createVocalFocusChain(audioCtx, stream);
+      vocalChainRef.current = chain;
+      analyserRef.current = chain.analyser;
 
-      const source = audioCtx.createMediaStreamSource(stream);
-      source.connect(analyser);
+      const dest = audioCtx.createMediaStreamDestination();
+      chain.outputNode.connect(dest);
 
       // Select supported audio mimeType
       const mimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
       const supportedType = mimeTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
 
-      const recorder = new MediaRecorder(stream, supportedType ? { mimeType: supportedType } : undefined);
+      const recorder = new MediaRecorder(dest.stream, supportedType ? { mimeType: supportedType } : undefined);
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (event) => {
@@ -116,7 +119,7 @@ export function useVoiceRecorder(): UseVoiceRecorderReturn {
       setIsPaused(false);
 
       // Real-time analysis frame loop
-      const bufferLength = analyser.frequencyBinCount;
+      const bufferLength = chain.analyser.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
 
       const trackVUMeter = () => {

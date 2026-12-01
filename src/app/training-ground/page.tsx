@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { getFocusedVocalStream, createVocalFocusChain } from '@/lib/audio/micStreamManager';
 import { fetchSurahList, fetchSurah } from '@/lib/api/quran';
 import { RECITERS, type Surah, type Ayah, type Reciter } from '@/types/quran';
 import { useQuranStore } from '@/store/quranStore';
@@ -757,7 +758,7 @@ export default function TrainingGroundPage() {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getFocusedVocalStream();
       mediaStreamRef.current = stream;
 
       const AudioCtx =
@@ -765,21 +766,10 @@ export default function TrainingGroundPage() {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       micAnalyserCtxRef.current = ctx;
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const dataArr = new Uint8Array(analyser.fftSize);
+      const chain = createVocalFocusChain(ctx, stream);
 
       const updateLevel = () => {
-        analyser.getByteTimeDomainData(dataArr);
-        let sum = 0;
-        for (let i = 0; i < dataArr.length; i++) {
-          const norm = (dataArr[i] - 128) / 128;
-          sum += norm * norm;
-        }
-        const rms = Math.sqrt(sum / dataArr.length);
-        setLiveMicLevelPct(Math.min(100, Math.round(rms * 340)));
+        setLiveMicLevelPct(chain.readSignalLevel().percent);
         levelRafRef.current = requestAnimationFrame(updateLevel);
       };
       levelRafRef.current = requestAnimationFrame(updateLevel);
@@ -997,7 +987,7 @@ export default function TrainingGroundPage() {
     await unlockWebAudio();
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getFocusedVocalStream();
       matcherStreamRef.current = stream;
       matcherChunksRef.current = [];
 
