@@ -13,7 +13,8 @@ import { Play, Square, X } from 'lucide-react';
 import { useQuranStore } from '@/store/quranStore';
 import {
   detectWordTajweedRules,
-  findHafsExceptionsForWord,
+  getExceptionsForAyah,
+  matchWordTajweedException,
   TAJWEED_FAMILY_COLORS,
   type DetectedTajweedRule,
 } from '@/lib/tajweedRules';
@@ -75,8 +76,13 @@ export function WordInspectorDrawer() {
 
   const hafsExceptions = useMemo(() => {
     if (!wordInspectorPayload) return [];
-    return findHafsExceptionsForWord(
-      wordInspectorPayload.arabicWord,
+    const wordMatch = matchWordTajweedException(
+      wordInspectorPayload.surahNumber,
+      wordInspectorPayload.ayahNumber,
+      wordInspectorPayload.arabicWord
+    );
+    if (wordMatch) return [wordMatch];
+    return getExceptionsForAyah(
       wordInspectorPayload.surahNumber,
       wordInspectorPayload.ayahNumber
     );
@@ -345,26 +351,33 @@ export function WordInspectorDrawer() {
               {hafsExceptions.length > 0 && (
                 <div className="space-y-2.5 pt-2">
                   <div className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
-                    Hafs ’an ’Asim (Shatibiyyah) Exception
+                    Hafs ’an ’Asim Exception
                   </div>
                   {hafsExceptions.map((exc) => (
                     <div
                       key={exc.id}
-                      className="p-3.5 border border-[#B57C24]/50 bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] space-y-1.5"
+                      className="p-3.5 border border-[#B57C24]/50 bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[#181715] dark:text-[#EDE8DE]">
                           {exc.title}
                         </span>
-                        <span dir="rtl" className="font-arabic text-sm text-[#B57C24]">
-                          {exc.arabicTitle}
+                        <span dir="rtl" className="font-quran text-base text-[#B57C24]">
+                          {exc.arabicTarget}
                         </span>
                       </div>
-                      <p className="text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed">
-                        {exc.riwayahRule}
-                      </p>
-                      <p className="font-mono text-[10px] text-[#236B4E]">
-                        Guardrail: {exc.falsePositiveGuard}
+                      <div className="space-y-1 text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed">
+                        <p>
+                          <strong className="text-[#181715] dark:text-[#EDE8DE]">Wasl (Joining):</strong>{' '}
+                          {exc.waslBehavior}
+                        </p>
+                        <p>
+                          <strong className="text-[#181715] dark:text-[#EDE8DE]">Waqf (Stopping):</strong>{' '}
+                          {exc.waqfBehavior}
+                        </p>
+                      </div>
+                      <p className="text-xs text-[#236B4E] leading-relaxed">
+                        {exc.scholarlyExplanation}
                       </p>
                     </div>
                   ))}

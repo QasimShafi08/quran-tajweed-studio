@@ -1,4 +1,10 @@
 import type { TajweedChunk, TajweedHead } from '@quran-lab/tajweedformer';
+import {
+  HAFS_TAJWEED_EXCEPTIONS,
+  getExceptionsForAyah,
+  matchWordTajweedException,
+  type TajweedExceptionEntry,
+} from '../data/tajweedExceptions';
 
 export type TajweedRuleKind =
   | 'istiadhah_basmalah'
@@ -58,6 +64,14 @@ export interface DetectedTajweedRule {
   triggerLetter?: string;
   colorHex?: string;
   cue: string;
+  exception?: {
+    id: string;
+    title: string;
+    waslBehavior: string;
+    waqfBehavior: string;
+    scholarlyExplanation: string;
+    suppressStandardRuleIds: string[];
+  };
   span: {
     wordIndex: number;
     charStart: number;
@@ -1155,6 +1169,66 @@ export function detectWordTajweedRules(
     );
   }
 
+  const matchedException = matchWordTajweedException(
+    context?.surahNumber ?? 0,
+    context?.ayahNumber ?? 0,
+    word
+  );
+  if (matchedException) {
+    const suppressed = new Set(matchedException.suppressStandardRuleIds);
+    const shouldSuppressRule = (kind: TajweedRuleKind): boolean => {
+      if (suppressed.has(kind)) return true;
+      if (kind === 'idgham_bi_ghunnah' && suppressed.has('idgham_ghunnah')) return true;
+      if (kind === 'raa_ahkam' && (suppressed.has('tafkheem_ra') || suppressed.has('tarqiq_ra_after_kasrah'))) return true;
+      if (kind === 'lam_jalalah' && suppressed.has('tafkheem_lam_allah')) return true;
+      if (kind === 'madd_tabii' && (suppressed.has('madd_tabii_wasl') || suppressed.has('madd_tabii_pure_alif') || suppressed.has('madd_badal'))) return true;
+      return false;
+    };
+
+    const filteredRules = rules
+      .filter((r) => !shouldSuppressRule(r.kind))
+      .map((r, idx) =>
+        idx === 0
+          ? {
+              ...r,
+              exception: {
+                id: matchedException.id,
+                title: matchedException.title,
+                waslBehavior: matchedException.waslBehavior,
+                waqfBehavior: matchedException.waqfBehavior,
+                scholarlyExplanation: matchedException.scholarlyExplanation,
+                suppressStandardRuleIds: matchedException.suppressStandardRuleIds,
+              },
+            }
+          : r
+      );
+
+    if (filteredRules.length === 0) {
+      filteredRules.push({
+        kind: 'naql_qasr_specials',
+        family: 'clear',
+        atlasId: 'lam-ra-wasl-waqf',
+        nameEn: matchedException.title,
+        nameAr: matchedException.arabicTarget,
+        targetBeats: null,
+        colorHex: TAJWEED_FAMILY_COLORS.clear,
+        triggerLetter: word,
+        cue: matchedException.waslBehavior,
+        exception: {
+          id: matchedException.id,
+          title: matchedException.title,
+          waslBehavior: matchedException.waslBehavior,
+          waqfBehavior: matchedException.waqfBehavior,
+          scholarlyExplanation: matchedException.scholarlyExplanation,
+          suppressStandardRuleIds: matchedException.suppressStandardRuleIds,
+        },
+        span: { wordIndex, charStart: 0, charEnd: word.length },
+      });
+    }
+
+    return filteredRules;
+  }
+
   return rules;
 }
 
@@ -1717,50 +1791,12 @@ export function computeIbtidaResumptionIndex(
 }
 
 // ============================================================================
-// Re-export Classical Hafs 'an 'Asim Exceptions & Basmalah Rules Engine
+// Re-export Classical Hafs 'an 'Asim Exceptions Lookup
 // ============================================================================
 
-import {
-  BASMALAH_RULES_AND_EXCEPTIONS,
-  HAFS_TAJWEED_EXCEPTIONS,
-  findHafsExceptionsForWord,
-  getBasmalahPolicyForSurah,
-  type HafsTajweedException,
-  type BasmalahRuleEntry,
-  type SurahBasmalahPolicy,
-} from '../data/tajweedExceptions';
-
 export {
-  BASMALAH_RULES_AND_EXCEPTIONS,
   HAFS_TAJWEED_EXCEPTIONS,
-  findHafsExceptionsForWord,
-  getBasmalahPolicyForSurah,
-  type HafsTajweedException,
-  type BasmalahRuleEntry,
-  type SurahBasmalahPolicy,
+  getExceptionsForAyah,
+  matchWordTajweedException,
+  type TajweedExceptionEntry,
 };
-
-export interface AyahHafsExceptionMatch {
-  wordIndex: number;
-  word: string;
-  exception: HafsTajweedException;
-}
-
-/**
- * Scans every word in an ayah for classical Hafs 'an 'Asim (Shatibiyyah) exceptions
- * so UI inspectors and scoring guardrails can explain them without false penalties.
- */
-export function analyzeAyahHafsExceptions(
-  words: string[],
-  surahNumber?: number,
-  ayahNumber?: number
-): AyahHafsExceptionMatch[] {
-  const matches: AyahHafsExceptionMatch[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const found = findHafsExceptionsForWord(words[i], surahNumber, ayahNumber);
-    for (const exc of found) {
-      matches.push({ wordIndex: i, word: words[i], exception: exc });
-    }
-  }
-  return matches;
-}
