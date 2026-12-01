@@ -44,6 +44,7 @@ import {
   getMistakeSnippets,
   type MistakeAudioSnippet,
 } from '@/lib/offline/storage';
+import { installGlobalAudioGestureUnlock } from '@/lib/audio/iosUnlock';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import { CommandPalette } from './CommandPalette';
 import { SettingsDrawer } from './SettingsDrawer';
@@ -82,6 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setMounted(true);
+    const uninstallAudioUnlock = installGlobalAudioGestureUnlock();
     try {
       setSidebarCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1');
     } catch {
@@ -168,6 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      uninstallAudioUnlock();
       window.removeEventListener(FSRS_UPDATED_EVENT, syncMetrics);
       window.removeEventListener(PLANNER_UPDATED_EVENT, syncMetrics);
       window.removeEventListener('storage', syncMetrics);
@@ -225,143 +228,96 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const isDark = mounted && resolvedTheme === 'dark';
 
-  const sidebarSections = useMemo(
+  const navItems = useMemo(
     () => [
-      {
-        title: 'PERSONAL',
-        items: [
-          { href: '/', label: 'Home', icon: Home },
-          { href: '/learn?tab=planner', label: "Today's Plan", icon: CalendarCheck },
-        ],
-      },
-      {
-        title: 'FIVE STUDIOS',
-        items: [
-          { href: activeSurahHref, label: 'Mushaf & Recitation', icon: BookOpen },
-          { href: '/tajweed-test', label: 'Tajweed Lab', icon: ClipboardCheck },
-          { href: '/training-ground', label: 'Vocal Studio', icon: AudioLines },
-          { href: '/conversation', label: 'Arabic Conversation', icon: MessageSquare },
-          { href: '/learn', label: 'Academy', icon: Layers },
-        ],
-      },
-      {
-        title: 'PERSONAL PROGRESS',
-        items: [
-          { href: '/learn?tab=analytics', label: 'Mastery & Analytics', icon: Activity },
-          {
-            href: '/learn?tab=vocab&mode=due',
-            label: 'Review Deck',
-            icon: Sparkles,
-            badge: dueFsrsCount > 0 ? dueFsrsCount : undefined,
-          },
-        ],
-      },
+      { href: '/', label: 'Home', icon: Home },
+      { href: activeSurahHref, label: 'Mushaf', icon: BookOpen },
+      { href: '/tajweed-test', label: 'Tajweed Lab', icon: ClipboardCheck },
+      { href: '/training-ground', label: 'Vocal Studio', icon: AudioLines },
+      { href: '/conversation', label: 'Speak', icon: MessageSquare },
+      { href: '/learn', label: 'Academy', icon: Layers },
     ],
-    [activeSurahHref, dueFsrsCount]
+    [activeSurahHref]
   );
-
-  const reviewCount = weakList.length + mistakeSnippets.length;
 
   return (
     <div dir="ltr" className="min-h-[100dvh] flex bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       {/* DESKTOP COLLAPSIBLE LEFT SIDEBAR (>= 1024px) */}
       <aside
-        aria-label="Primary Institute Sidebar"
+        aria-label="Primary Navigation Sidebar"
         className={cn(
           'hidden lg:flex flex-col shrink-0 sticky top-0 h-[100dvh] border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] transition-[width] duration-200 select-none z-30',
-          sidebarCollapsed ? 'w-[64px]' : 'w-[240px]'
+          sidebarCollapsed ? 'w-[64px]' : 'w-[224px]'
         )}
       >
-        {/* Wordmark / Rail Header */}
+        {/* Wordmark */}
         <div className="h-12 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
-          <Link href="/" className="flex items-center gap-2 min-w-0">
+          <Link href="/" className="flex items-center gap-2.5 min-w-0">
             <span className="w-7 h-7 shrink-0 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
               ق
             </span>
             {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <div className="font-serif text-sm font-semibold tracking-tight truncate">
-                  Tajweed Institute
-                </div>
-                <div className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--ink-muted)] truncate">
-                  Local-First Workstation
-                </div>
-              </div>
+              <span className="font-serif text-base font-semibold tracking-tight truncate">
+                Tajweed Studio
+              </span>
             )}
           </Link>
         </div>
 
-        {/* Navigation Groups */}
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-5 scrollbar-thin">
-          {sidebarSections.map((group) => (
-            <div key={group.title} className="space-y-1">
-              {!sidebarCollapsed && (
-                <div className="px-2.5 pb-1 font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)]">
-                  {group.title}
-                </div>
-              )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = isActive(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    title={sidebarCollapsed ? item.label : undefined}
+        {/* Clean 6-Item Primary Navigation */}
+        <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-1 scrollbar-thin">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = isActive(item.href);
+            return (
+              <Link
+                key={item.label}
+                href={item.href}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={cn(
+                  'flex items-center justify-between gap-2 px-2.5 py-2.5 min-h-[42px] rounded-[4px] text-xs font-medium transition-colors',
+                  active
+                    ? 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)]'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--ink-primary)] border border-transparent'
+                )}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon
                     className={cn(
-                      'flex items-center justify-between gap-2 px-2.5 py-2 min-h-[38px] rounded-[4px] text-xs font-medium transition-colors',
-                      active
-                        ? 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-hairline)]'
-                        : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--ink-primary)] border border-transparent'
+                      'w-4 h-4 shrink-0',
+                      active ? 'text-[var(--accent-brass)]' : 'text-[var(--ink-muted)]'
                     )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={cn(
-                          'w-4 h-4 shrink-0',
-                          active ? 'text-[var(--accent-brass)]' : 'text-[var(--ink-muted)]'
-                        )}
-                        strokeWidth={1.6}
-                      />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                    </div>
-                    {!sidebarCollapsed && item.badge !== undefined && (
-                      <span className="font-mono text-[10px] tabular-nums px-1.5 py-0.5 border border-[var(--accent-brass)]/50 text-[var(--accent-brass)] rounded-[4px]">
-                        {item.badge}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-
-          {/* Settings Item under Personal Progress */}
-          <div className="pt-1 border-t border-[var(--border-hairline)]">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              title={sidebarCollapsed ? 'Settings' : undefined}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 min-h-[38px] rounded-[4px] text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--ink-primary)] transition-colors"
-            >
-              <Settings className="w-4 h-4 shrink-0 text-[var(--ink-muted)]" strokeWidth={1.6} />
-              {!sidebarCollapsed && <span>Settings</span>}
-            </button>
-          </div>
+                    strokeWidth={1.6}
+                  />
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                </div>
+                {!sidebarCollapsed && item.label === 'Academy' && dueFsrsCount > 0 && (
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">
+                    {dueFsrsCount}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
         </nav>
 
-        {/* Bottom Shortcut Hint */}
-        <div className="px-3 py-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between">
-          {!sidebarCollapsed ? (
-            <span className="font-mono text-[10px] text-[var(--ink-muted)]">Hafs &lsquo;an &lsquo;Asim</span>
-          ) : (
-            <span className="font-mono text-[10px] text-[var(--ink-muted)] mx-auto">Hafs</span>
-          )}
+        {/* Bottom Subtle Settings & Collapse Strip */}
+        <div className="px-2.5 py-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings and Diagnostics"
+            title="Settings & Diagnostics"
+            className="flex-1 flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-[4px] text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]/60 transition-colors"
+          >
+            <Settings className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            {!sidebarCollapsed && <span>Settings</span>}
+          </button>
           <button
             type="button"
             onClick={toggleSidebar}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-[4px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+            className="p-2 min-h-[38px] rounded-[4px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -435,23 +391,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* Right: Compact Live Telemetry & Theme Status Strip */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span
-              className={cn(
-                'hidden xl:inline-flex items-center gap-1 px-2 py-1 border border-[var(--border-hairline)] rounded-[4px] font-mono text-[10px] tabular-nums',
-                micPermission === 'denied' ? 'text-[#A8382B]' : 'text-[#236B4E]'
-              )}
-            >
-              <span
-                className={cn(
-                  'w-1.5 h-1.5 rounded-full',
-                  micPermission === 'denied' ? 'bg-[#A8382B]' : 'bg-[#236B4E]'
-                )}
-              />
-              {micPermission === 'denied' ? 'Mic Blocked' : 'Mic Ready'}
-            </span>
-
+          {/* Right: Minimal Status Strip (Streak, Offline/Online Dot, Theme Toggle) */}
+          <div className="flex items-center gap-2 shrink-0">
             <span
               title="Active study days streak"
               className="hidden sm:inline-flex items-center px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] tabular-nums text-[var(--ink-secondary)]"
@@ -460,33 +401,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
 
             <span
-              className="hidden md:inline-flex items-center gap-1 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] text-[var(--ink-muted)]"
+              title={isOnline ? 'Online · Offline Ready' : 'Offline Mode'}
+              className="inline-flex items-center gap-1.5 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] text-[var(--ink-muted)]"
             >
-              {!isOnline && <WifiOff className="w-3 h-3 text-[#B57C24]" />}
-              <span>{isOnline ? 'Offline Ready' : 'Offline Mode'}</span>
+              <span
+                className={cn(
+                  'w-1.5 h-1.5 rounded-full',
+                  isOnline ? 'bg-[#236B4E]' : 'bg-[#B57C24]'
+                )}
+              />
+              <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline'}</span>
             </span>
-
-            <button
-              type="button"
-              onClick={() => setReviewDrawerOpen(true)}
-              aria-label="Open Flagged Mistakes and WAV Snippets"
-              className={cn(
-                'min-h-[34px] px-2 py-1 border rounded-[4px] inline-flex items-center gap-1 font-mono text-[10px] tabular-nums transition-colors',
-                reviewCount > 0
-                  ? 'border-[#B57C24]/50 text-[#B57C24] bg-[#B57C24]/10'
-                  : 'border-[var(--border-hairline)] text-[var(--ink-secondary)] bg-[var(--bg-canvas)]'
-              )}
-            >
-              <Bookmark className="w-3 h-3" strokeWidth={1.6} />
-              <span className="hidden sm:inline">Mistakes</span>
-              <span>({reviewCount})</span>
-            </button>
 
             <button
               type="button"
               onClick={() => setTheme(isDark ? 'light' : 'dark')}
               aria-label={isDark ? 'Switch to Paper Light mode' : 'Switch to Lampblack Dark mode'}
-              className="min-h-[34px] px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent-brass)] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-[10px] text-[var(--ink-secondary)]"
+              className="min-h-[34px] px-2.5 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--accent-brass)] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-[10px] text-[var(--ink-secondary)]"
             >
               {isDark ? (
                 <>

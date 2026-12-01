@@ -31,6 +31,7 @@ export const AudioPlayerBar: React.FC = () => {
   const {
     isPlaying,
     isBuffering,
+    autoplayBlocked,
     currentSurah,
     currentAyah,
     currentTime,
@@ -209,10 +210,20 @@ export const AudioPlayerBar: React.FC = () => {
             </button>
           </div>
 
-          {/* Time Clock */}
-          <div className="text-[10px] font-sans text-sand-400/80 tracking-wider">
-            {formatTime(currentTime)} / {formatTime(duration)}
-          </div>
+          {/* Time Clock / Tap to Play inline prompt */}
+          {autoplayBlocked && !isPlaying ? (
+            <button
+              type="button"
+              onClick={handlePlayToggle}
+              className="px-2 py-0.5 border border-[#C2A670] text-[#C2A670] font-mono text-[10px] uppercase tracking-wider rounded-[4px]"
+            >
+              Tap to Play
+            </button>
+          ) : (
+            <div className="text-[10px] font-sans text-sand-400/80 tracking-wider">
+              {formatTime(currentTime)} / {formatTime(duration)}
+            </div>
+          )}
         </div>
 
         {/* Right Tools: Reciter, Qira'at Picker, Speed, Loop, Volume */}

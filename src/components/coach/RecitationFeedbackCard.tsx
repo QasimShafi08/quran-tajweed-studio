@@ -8,6 +8,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { Volume2, Square, Trash2 } from 'lucide-react';
 import type { MistakeAudioSnippet } from '@/lib/offline/storage';
+import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 
 export interface MaddFlag {
   ruleName: string;
@@ -55,10 +56,8 @@ export const MistakeSnippetCompareList: React.FC<MistakeSnippetCompareListProps>
   const objectUrlRef = useRef<string | null>(null);
 
   const stopAudio = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
+    stopSharedAudio();
+    audioRef.current = null;
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
@@ -77,12 +76,12 @@ export const MistakeSnippetCompareList: React.FC<MistakeSnippetCompareListProps>
     stopAudio();
     const url = URL.createObjectURL(snippet.audioBlob);
     objectUrlRef.current = url;
-    const audio = new Audio(url);
-    audioRef.current = audio;
     setPlayingKey(key);
-    audio.onended = stopAudio;
-    audio.onerror = stopAudio;
-    audio.play().catch(stopAudio);
+    audioRef.current = playAudioUrlSync(url, {
+      onEnded: stopAudio,
+      onError: stopAudio,
+      onBlocked: stopAudio,
+    });
   };
 
   const handleHearQari = (snippet: MistakeAudioSnippet) => {
@@ -92,12 +91,15 @@ export const MistakeSnippetCompareList: React.FC<MistakeSnippetCompareListProps>
       return;
     }
     stopAudio();
-    const audio = new Audio(buildEveryAyahAudioUrl(snippet.surah, snippet.ayah, reciterSubfolder));
-    audioRef.current = audio;
     setPlayingKey(key);
-    audio.onended = stopAudio;
-    audio.onerror = stopAudio;
-    audio.play().catch(stopAudio);
+    audioRef.current = playAudioUrlSync(
+      buildEveryAyahAudioUrl(snippet.surah, snippet.ayah, reciterSubfolder),
+      {
+        onEnded: stopAudio,
+        onError: stopAudio,
+        onBlocked: stopAudio,
+      }
+    );
   };
 
   if (snippets.length === 0) return null;

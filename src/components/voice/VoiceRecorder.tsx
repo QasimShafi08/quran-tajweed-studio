@@ -33,7 +33,7 @@ import {
   type IbtidaRecommendation,
 } from '@/lib/tajweedRules';
 import { findMutashabihatForAyah, computeMutashabihDiffMask } from '@/data/mutashabihat';
-import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@quran-lab/tajweedformer';
 import { cn } from '@/lib/utils';
 import { useAudioStore } from '@/store/audioStore';
@@ -274,6 +274,7 @@ export function VoiceRecorder({
   const [pitchError, setPitchError] = useState<string | null>(null);
   const [isPlayingRef, setIsPlayingRef] = useState(false);
   const [refAudioError, setRefAudioError] = useState<string | null>(null);
+  const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
 
   // A/B Loop ear training state
   const [abLoopActive, setAbLoopActive] = useState(false);
@@ -302,6 +303,7 @@ export function VoiceRecorder({
   const sliceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ibtidaPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastWordChangeAtRef = useRef<number>(Date.now());
   const emaRef = useRef<TelemetryEmaState>({ ghunnah: null, tafkheem: null });
   const wordTelemetrySnapshotsRef = useRef<Map<number, FrameTelemetry>>(new Map());
 
@@ -737,13 +739,16 @@ export function VoiceRecorder({
 
             if (decodedWords.length !== lastObservedWordCount) {
               lastObservedWordCount = decodedWords.length;
+              lastWordChangeAtRef.current = Date.now();
               setIbtidaHint(null);
               if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
-              if (decodedWords.length > 0 && decodedWords.length < curWords.length) {
+              // Require >= 1200ms of continuous mid-phrase silence before surfacing non-punitive Ibtida Guidance,
+              // and avoid firing mid-phrase alerts on short Basmalah-length phrases (<= 4 words).
+              if (decodedWords.length > 0 && decodedWords.length < curWords.length && curWords.length > 4) {
                 const pausedIdx = Math.min(curWords.length - 1, decodedWords.length - 1);
                 ibtidaPauseTimerRef.current = setTimeout(() => {
                   setIbtidaHint(computeIbtidaResumptionIndex(curWords, pausedIdx));
-                }, 1450);
+                }, 1250);
               }
             }
 
@@ -810,7 +815,14 @@ export function VoiceRecorder({
           if (!fromClip) stopTakeRecorderOnly();
           sessionRef.current = null;
 
-          if (lastObservedWordCount > 0 && lastObservedWordCount < curWords.length && !triggeredContinuousRollover) {
+          const silenceDurationMs = Date.now() - lastWordChangeAtRef.current;
+          if (
+            lastObservedWordCount > 0 &&
+            lastObservedWordCount < curWords.length &&
+            !triggeredContinuousRollover &&
+            curWords.length > 4 &&
+            silenceDurationMs >= 1200
+          ) {
             setIbtidaHint(
               computeIbtidaResumptionIndex(
                 curWords,
@@ -1062,10 +1074,11 @@ export function VoiceRecorder({
     }
   }
 
-  const handlePlayReference = useCallback(async () => {
+  const handlePlayReference = useCallback(() => {
     stopAbLoop();
     setRefAudioError(null);
-    await unlockWebAudio();
+    setRefAutoplayBlocked(false);
+    unlockAudioSync();
     const refEl = refAudioElRef.current;
     if (!refEl) return;
     if (isPlayingRef) {
@@ -1079,14 +1092,24 @@ export function VoiceRecorder({
       };
       refEl.onerror = () => {
         setIsPlayingRef(false);
+        setRefAutoplayBlocked(false);
         setRefAudioError('Reference audio unavailable for this ayah.');
       };
       refEl
         .play()
-        .then(() => setIsPlayingRef(true))
-        .catch(() => {
+        .then(() => {
+          setIsPlayingRef(true);
+          setRefAutoplayBlocked(false);
+        })
+        .catch((err: unknown) => {
           setIsPlayingRef(false);
-          setRefAudioError('Could not start reference playback.');
+          const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
+          if (name === 'NotAllowedError') {
+            setRefAutoplayBlocked(true);
+            setRefAudioError('Playback blocked by browser autoplay policy—tap Play again.');
+          } else {
+            setRefAudioError('Could not start reference playback.');
+          }
         });
     }
   }, [isPlayingRef, startTake]);
@@ -1126,6 +1149,7 @@ export function VoiceRecorder({
     const startSec = Math.max(0, timing.firstMs / 1000);
     const durationMs = Math.max(180, timing.lastMs - timing.firstMs + 80);
 
+    unlockAudioSync();
     setActiveSliceIdx(wordIdx);
     audioEl.pause();
     audioEl.currentTime = startSec;
@@ -1186,8 +1210,10 @@ export function VoiceRecorder({
     if (abLoopActive) {
       stopAbLoop();
     } else if (userAudioUrl) {
+      unlockAudioSync();
       setIsPlayingRef(false);
       setRefAudioError(null);
+      setRefAutoplayBlocked(false);
       abLoopActiveRef.current = true;
       setAbLoopActive(true);
       playAbStep('reference');
@@ -1747,12 +1773,22 @@ export function VoiceRecorder({
           {ibtidaHint && (
             <div
               dir="ltr"
-              className="mx-auto max-w-xl px-3.5 py-2 border border-[#B57C24] bg-[#EFECE3] dark:bg-[#1A1816] text-xs text-[#181715] dark:text-[#EDE8DE] rounded-[2px]"
+              className="mx-auto max-w-xl px-3.5 py-2 border border-[#B57C24]/70 bg-[#B57C24]/5 text-xs text-[#181715] dark:text-[#EDE8DE] rounded-[2px] flex items-center justify-between gap-2"
             >
-              <strong className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] mr-2">
-                Ibtida Guidance:
-              </strong>
-              <span>{ibtidaHint.reason}</span>
+              <div>
+                <strong className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] mr-2">
+                  Ibtida Guidance (Tip · No Score Penalty):
+                </strong>
+                <span>{ibtidaHint.reason}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIbtidaHint(null)}
+                aria-label="Dismiss Ibtida guidance"
+                className="font-mono text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] shrink-0 px-1.5 py-0.5"
+              >
+                Clear
+              </button>
             </div>
           )}
 
@@ -1765,9 +1801,20 @@ export function VoiceRecorder({
         </div>
 
         {(sdkError || refAudioError) && (
-          <div className="px-5 py-3 bg-[#EFECE3] dark:bg-[#1A1816] flex items-center gap-2 text-xs text-[#A8382B]">
-            <AlertCircle className="w-4 h-4 shrink-0 pointer-events-none" strokeWidth={1.5} />
-            <span>{sdkError || refAudioError}</span>
+          <div className="px-5 py-3 bg-[#EFECE3] dark:bg-[#1A1816] flex items-center justify-between gap-2 text-xs text-[#A8382B]">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 pointer-events-none" strokeWidth={1.5} />
+              <span>{sdkError || refAudioError}</span>
+            </div>
+            {refAutoplayBlocked && (
+              <button
+                type="button"
+                onClick={handlePlayReference}
+                className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] px-2.5 py-1 border border-[#A8382B] bg-transparent hover:bg-[#A8382B]/10 rounded-[2px] cursor-pointer"
+              >
+                Tap to Play
+              </button>
+            )}
           </div>
         )}
       </section>

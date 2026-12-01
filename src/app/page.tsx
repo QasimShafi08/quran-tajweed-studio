@@ -327,195 +327,181 @@ export default function HomePage() {
     }
   };
 
+  const [todayPlanOpen, setTodayPlanOpen] = useState(false);
+
   return (
     <div
       dir="ltr"
-      className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-12"
+      className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-16"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* 1. Primary Focal Element: Institute Command & Resume Card */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 sm:py-10 space-y-8">
+        {/* BAND 1: Primary Action Hero */}
         <section
-          aria-label="Institute Command and Resume Card"
-          className="border border-[var(--accent-brass)]/55 bg-[var(--bg-elevated)] rounded-[6px] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+          aria-label="Primary Action Hero"
+          className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-6 sm:p-8 space-y-5"
         >
-          <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--accent-brass)] font-semibold">
-              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span>Institute Command · Resume Position</span>
-              {arabicDiagnostic && (
-                <span className="px-1.5 py-0.5 border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] rounded-[3px]">
-                  {arabicDiagnostic.placementLevel}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-brass)] font-semibold">
+                  Resume Practice
                 </span>
-              )}
-            </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-[-0.02em]">
-              {lastRead ? `Surah ${lastRead.surah} · Ayah ${lastRead.ayah}` : 'Surah Al-Fatihah · Ayah 1'}
-            </h1>
-            <p className="font-mono text-xs text-[var(--ink-secondary)] tabular-nums flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>
-                {fsrsSummary.dueCount > 0
-                  ? `${fsrsSummary.dueCount} FSRS root cards due`
-                  : 'All FSRS root reviews cleared'}
-              </span>
-              <span>·</span>
-              <span>{globalComp.overallComprehensionPct}% Quran text understood</span>
-              {weakestTop && (
-                <>
-                  <span>·</span>
-                  <span className="text-[#B57C24]">
-                    Flagged {weakestTop.surah}:{weakestTop.ayah} ({weakestTop.accuracy}%)
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Link
-              href={
-                lastRead
-                  ? `/surah/${lastRead.surah}?ayah=${lastRead.ayah}&studio=1`
-                  : '/surah/1?ayah=1&studio=1'
-              }
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#236B4E] text-[#FAF8F2] text-xs font-medium rounded-[4px] hover:opacity-90 transition-opacity whitespace-nowrap"
-            >
-              <Mic className="w-3.5 h-3.5 pointer-events-none" strokeWidth={1.6} />
-              <span>Continue Reciting →</span>
-            </Link>
-
-            <Link
-              href="/arabic-diagnostic"
-              className={cn(
-                'inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-xs font-mono font-medium rounded-[4px] transition-colors whitespace-nowrap',
-                arabicDiagnostic
-                  ? 'border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-primary)] hover:border-[var(--accent-brass)]'
-                  : 'border border-[var(--accent-brass)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:bg-[var(--bg-elevated)]'
-              )}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-brass)]" strokeWidth={1.6} />
-              <span>
-                {arabicDiagnostic
-                  ? `Diagnostic (${arabicDiagnostic.overallScorePercent}%)`
-                  : 'Take 5-Min Arabic Diagnostic'}
-              </span>
-            </Link>
-          </div>
-        </section>
-
-        {/* 2. Today's Adaptive Study Plan (15m | 30m | 45m | 60m) */}
-        {todayPlanSummary && (
-          <section
-            aria-label="Today's Adaptive Study Plan"
-            className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-4 sm:p-5 space-y-3.5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
-              <div>
-                <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[#236B4E] font-semibold">
-                  <span>Today&apos;s Adaptive Study Plan · {todayPlanSummary.effectiveLevel}</span>
-                </div>
-                <p className="font-mono text-xs tabular-nums text-[var(--ink-secondary)] mt-0.5">
-                  {todayPlanSummary.completedMinutes} / {todayPlanSummary.totalMinutes} mins completed today
-                </p>
+                <UstadhGuideBanner
+                  storageKey="mushaf_home"
+                  pillarLabel="Institute Home"
+                  accent="emerald"
+                  steps={[
+                    {
+                      title: 'Continue Reciting',
+                      detail: 'Jump straight into your active Surah & Ayah with live Tajweed feedback.',
+                    },
+                    {
+                      title: 'Follow Today’s Plan',
+                      detail: 'Select 15m–60m to tackle your highest-impact recitation and Arabic steps.',
+                    },
+                    {
+                      title: 'Recite to Find Any Ayah',
+                      detail: 'Tap the voice button in the Surah index below to jump directly to any verse you recite.',
+                    },
+                  ]}
+                />
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {([15, 30, 45, 60] as DailyTimeBudget[]).map((mins) => (
-                  <button
-                    key={mins}
-                    type="button"
-                    onClick={() => handleBudgetChange(mins)}
-                    className={cn(
-                      'px-2.5 py-1.5 min-h-[36px] font-mono text-[11px] tabular-nums border rounded-[4px] transition-colors',
-                      dailyBudget === mins
-                        ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-elevated)]'
-                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:border-[var(--accent-brass)]'
-                    )}
+              <h1 className="font-serif text-2xl sm:text-4xl font-semibold tracking-[-0.02em]">
+                Continue Reciting: {lastRead ? `Surah ${lastRead.surah} · Ayah ${lastRead.ayah}` : 'Al-Fatihah · Ayah 1'}
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-secondary)]">
+                {!arabicDiagnostic ? (
+                  <Link
+                    href="/arabic-diagnostic"
+                    className="font-medium text-[var(--accent-brass)] hover:underline inline-flex items-center gap-1"
                   >
-                    {mins}m
-                  </button>
-                ))}
-                <Link
-                  href="/learn?tab=planner"
-                  className="px-2.5 py-1.5 min-h-[36px] inline-flex items-center font-mono text-[11px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] hover:border-[var(--accent-brass)]"
-                >
-                  Full Plan →
-                </Link>
+                    <span>Take 5-Min Arabic Placement Test →</span>
+                  </Link>
+                ) : (
+                  <Link href="/arabic-diagnostic" className="font-mono text-[11px] hover:underline">
+                    Placement: {arabicDiagnostic.placementLevel} ({arabicDiagnostic.overallScorePercent}%)
+                  </Link>
+                )}
+                {weakestTop && (
+                  <Link
+                    href={`/surah/${weakestTop.surah}?ayah=${weakestTop.ayah}&studio=1`}
+                    className="font-mono text-[11px] text-[#B57C24] hover:underline"
+                  >
+                    Verses to Fix: {weakestTop.surah}:{weakestTop.ayah} ({weakestTop.accuracy}%)
+                  </Link>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {todayPlanSummary.blocks.map((block) => (
-                <div
-                  key={block.id}
-                  className={cn(
-                    'border rounded-[4px] p-3 flex items-start justify-between gap-2.5 transition-colors',
-                    block.completed
-                      ? 'border-[#236B4E]/40 bg-[#236B4E]/5 opacity-80'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
-                  )}
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <Link
+                href={
+                  lastRead
+                    ? `/surah/${lastRead.surah}?ayah=${lastRead.ayah}&mode=recite&autostart=1`
+                    : '/surah/1?ayah=1&mode=recite&autostart=1'
+                }
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[44px] bg-[#236B4E] text-[#FAF8F2] text-xs font-medium rounded-[4px] hover:opacity-90 transition-opacity whitespace-nowrap"
+              >
+                <Mic className="w-4 h-4 pointer-events-none" strokeWidth={1.6} />
+                <span>Continue Reciting →</span>
+              </Link>
+
+              {todayPlanSummary && (
+                <button
+                  type="button"
+                  onClick={() => setTodayPlanOpen((v) => !v)}
+                  className="inline-flex items-center gap-2 px-4 py-3 min-h-[44px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium rounded-[4px] hover:border-[var(--accent-brass)] transition-colors whitespace-nowrap"
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
+                  <span>Start Today&apos;s Plan ({todayPlanSummary.dailyMinutes}m)</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Expandable Today's Plan Strip (clean borderless rows — zero nested boxes) */}
+          {todayPlanSummary && todayPlanOpen && (
+            <div className="pt-5 border-t border-[var(--border-hairline)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="font-mono text-xs tabular-nums text-[var(--ink-secondary)]">
+                  {todayPlanSummary.completedMinutes} / {todayPlanSummary.totalMinutes} mins completed today ·{' '}
+                  {todayPlanSummary.effectiveLevel}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {([15, 30, 45, 60] as DailyTimeBudget[]).map((mins) => (
                     <button
+                      key={mins}
                       type="button"
-                      onClick={() => handleToggleHomeBlock(block.id, block.minutes)}
-                      aria-label={`Mark ${block.title} complete`}
+                      onClick={() => handleBudgetChange(mins)}
                       className={cn(
-                        'mt-0.5 w-5 h-5 shrink-0 border rounded-[4px] inline-flex items-center justify-center transition-colors',
-                        block.completed
-                          ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
-                          : 'border-[var(--ink-muted)] bg-transparent hover:border-[var(--ink-primary)]'
+                        'px-2.5 py-1 min-h-[32px] font-mono text-[11px] tabular-nums border rounded-[4px]',
+                        dailyBudget === mins
+                          ? 'border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-elevated)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
                       )}
                     >
-                      {block.completed && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                      {mins}m
                     </button>
-                    <div className="min-w-0">
-                      <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] tabular-nums">
-                        {block.category} · {block.minutes}m
-                      </div>
-                      <div
-                        className={cn(
-                          'text-xs font-semibold leading-snug mt-0.5',
-                          block.completed && 'line-through'
-                        )}
-                      >
-                        {block.title}
-                      </div>
-                    </div>
-                  </div>
-
+                  ))}
                   <Link
-                    href={block.href}
-                    className="shrink-0 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] hover:border-[var(--accent-brass)]"
+                    href="/learn?tab=planner"
+                    className="px-2.5 py-1 font-mono text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   >
-                    Start →
+                    Details →
                   </Link>
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 3. Four-Pillar Mastery Snapshot (Apple Health Style) */}
-        <section aria-label="Four-Pillar Mastery Snapshot" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Pillar 1: Tajweed Integrity */}
-          <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-                Tajweed Integrity
-              </span>
-              <ClipboardCheck className="w-3.5 h-3.5 text-[#236B4E]" strokeWidth={1.5} />
-            </div>
-            <div>
-              <div className="font-mono text-2xl font-bold tabular-nums">
-                {latestTajweedTest ? `${latestTajweedTest.overallScore}%` : '—'}
               </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] mt-0.5 truncate">
-                {telemetrySnapshot?.weakestRule
-                  ? `Focus: ${telemetrySnapshot.weakestRule.label}${telemetrySnapshot.weakestRule.scorePct !== null ? ` (${telemetrySnapshot.weakestRule.scorePct}%)` : ''}`
-                  : `${weakAyahs.length} ayahs flagged for drill`}
-              </p>
+
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {todayPlanSummary.blocks.map((block) => (
+                  <div key={block.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleHomeBlock(block.id, block.minutes)}
+                        aria-label={`Mark ${block.title} complete`}
+                        className={cn(
+                          'w-5 h-5 shrink-0 border rounded-[4px] inline-flex items-center justify-center',
+                          block.completed
+                            ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                            : 'border-[var(--ink-muted)]'
+                        )}
+                      >
+                        {block.completed && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                      </button>
+                      <span className={cn('text-sm truncate', block.completed && 'line-through opacity-60')}>
+                        {block.title}
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums shrink-0">
+                        {block.minutes}m
+                      </span>
+                    </div>
+                    <Link
+                      href={block.href}
+                      className="font-mono text-xs text-[#236B4E] hover:underline shrink-0"
+                    >
+                      Start →
+                    </Link>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="h-1 w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
+          )}
+        </section>
+
+        {/* BAND 2: Compact 4-Metric Strip (Zero Technical Jargon) */}
+        <section
+          aria-label="Progress Overview"
+          className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]"
+        >
+          {/* Metric 1: Tajweed Accuracy */}
+          <div className="p-5 space-y-2.5">
+            <div className="text-xs text-[var(--ink-secondary)]">Tajweed Accuracy</div>
+            <div className="font-mono text-xl font-semibold tabular-nums">
+              {latestTajweedTest ? `${latestTajweedTest.overallScore}%` : '—'}
+            </div>
+            <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
               <div
                 className="h-full bg-[#236B4E]"
                 style={{ width: `${latestTajweedTest ? latestTajweedTest.overallScore : 0}%` }}
@@ -523,23 +509,18 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Pillar 2: Quranic Comprehension */}
-          <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-                Quran Comprehension
-              </span>
-              <Layers className="w-3.5 h-3.5 text-[#236B4E]" strokeWidth={1.5} />
-            </div>
-            <div>
-              <div className="font-mono text-2xl font-bold tabular-nums text-[#236B4E]">
+          {/* Metric 2: Quran Understood */}
+          <div className="p-5 space-y-2.5">
+            <div className="text-xs text-[var(--ink-secondary)]">Quran Understood</div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-mono text-xl font-semibold tabular-nums text-[#236B4E]">
                 {globalComp.overallComprehensionPct}%
-              </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] mt-0.5 tabular-nums">
-                {fsrsSummary.masteredCount} / 320 core roots mastered ({fsrsSummary.knownCount} known)
-              </p>
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                {fsrsSummary.masteredCount}/320 words
+              </span>
             </div>
-            <div className="h-1 w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
+            <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
               <div
                 className="h-full bg-[#236B4E]"
                 style={{ width: `${Math.min(100, globalComp.overallComprehensionPct)}%` }}
@@ -547,28 +528,21 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Pillar 3: Vocal & Maqam Profile */}
-          <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-                Vocal &amp; Maqam Profile
-              </span>
-              <AudioLines className="w-3.5 h-3.5 text-[#B57C24]" strokeWidth={1.5} />
-            </div>
-            <div>
-              <div className="font-mono text-2xl font-bold tabular-nums">
+          {/* Metric 3: Vocal Match */}
+          <div className="p-5 space-y-2.5">
+            <div className="text-xs text-[var(--ink-secondary)]">Vocal Match</div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-mono text-xl font-semibold tabular-nums">
                 {telemetrySnapshot?.bestQariContourMatchPct !== null &&
                 telemetrySnapshot?.bestQariContourMatchPct !== undefined
                   ? `${telemetrySnapshot.bestQariContourMatchPct}%`
                   : 'Ready'}
-              </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] mt-0.5 tabular-nums truncate">
-                {telemetrySnapshot?.harakatTempoMsPerBeat
-                  ? `${telemetrySnapshot.harakatTempoMsPerBeat} ms/beat · 8 Maqamat`
-                  : 'YIN F0 Contour · 8 Canonical Maqamat'}
-              </p>
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-muted)] truncate">
+                Qari Melody &amp; Tone
+              </span>
             </div>
-            <div className="h-1 w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
+            <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
               <div
                 className="h-full bg-[#B57C24]"
                 style={{ width: `${telemetrySnapshot?.bestQariContourMatchPct ?? 12}%` }}
@@ -576,107 +550,23 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Pillar 4: Conversational Fluency */}
-          <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-                Conversational Fluency
-              </span>
-              <MessageSquare className="w-3.5 h-3.5 text-[#236B4E]" strokeWidth={1.5} />
-            </div>
-            <div>
-              <div className="font-mono text-2xl font-bold tabular-nums">
+          {/* Metric 4: Spoken Scenarios */}
+          <div className="p-5 space-y-2.5">
+            <div className="text-xs text-[var(--ink-secondary)]">Spoken Scenarios</div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-mono text-xl font-semibold tabular-nums">
                 {convSummary.fluencyPercent}%
-              </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] mt-0.5 tabular-nums">
-                {convSummary.completedScenarios}/{convSummary.totalScenarios} scenarios ·{' '}
-                {convSummary.savedPhrasesCount} saved
-              </p>
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                {convSummary.completedScenarios}/{convSummary.totalScenarios} completed
+              </span>
             </div>
-            <div className="h-1 w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
+            <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
               <div
                 className="h-full bg-[#236B4E]"
                 style={{ width: `${convSummary.fluencyPercent}%` }}
               />
             </div>
-          </div>
-        </section>
-
-        {/* Five-Studio Quick Launcher */}
-        <section aria-label="Five Studios Directory" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <Link
-            href={lastRead ? `/surah/${lastRead.surah}?ayah=${lastRead.ayah}` : '/surah/1'}
-            className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[#236B4E] rounded-[4px] p-3.5 space-y-1 transition-colors"
-          >
-            <div className="flex items-center justify-between text-[#236B4E]">
-              <span className="font-mono text-[10px] uppercase tracking-wider">Studio 01</span>
-              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </div>
-            <div className="font-serif font-semibold text-base">Mushaf Reader</div>
-            <p className="text-[11px] text-[var(--ink-secondary)]">
-              Reading, Learning &amp; Recitation modes
-            </p>
-          </Link>
-
-          <Link
-            href="/tajweed-test"
-            className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[#236B4E] rounded-[4px] p-3.5 space-y-1 transition-colors"
-          >
-            <div className="flex items-center justify-between text-[#236B4E]">
-              <span className="font-mono text-[10px] uppercase tracking-wider">Studio 02</span>
-              <ClipboardCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </div>
-            <div className="font-serif font-semibold text-base">Tajweed Lab</div>
-            <p className="text-[11px] text-[var(--ink-secondary)]">
-              6/12-stage exam &amp; 2s WAV error ledger
-            </p>
-          </Link>
-
-          <Link
-            href="/training-ground"
-            className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--accent-brass)] rounded-[4px] p-3.5 space-y-1 transition-colors"
-          >
-            <div className="flex items-center justify-between text-[#B57C24]">
-              <span className="font-mono text-[10px] uppercase tracking-wider">Studio 03</span>
-              <AudioLines className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </div>
-            <div className="font-serif font-semibold text-base">Vocal Studio</div>
-            <p className="text-[11px] text-[var(--ink-secondary)]">
-              Pitch ribbon, 8 Maqamat &amp; Qari match
-            </p>
-          </Link>
-
-          <Link
-            href="/conversation"
-            className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[#236B4E] rounded-[4px] p-3.5 space-y-1 transition-colors"
-          >
-            <div className="flex items-center justify-between text-[#236B4E]">
-              <span className="font-mono text-[10px] uppercase tracking-wider">Studio 04</span>
-              <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </div>
-            <div className="font-serif font-semibold text-base">Conversation</div>
-            <p className="text-[11px] text-[var(--ink-secondary)]">
-              6 Fusha roleplays &amp; mic speaking drills
-            </p>
-          </Link>
-
-          <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-3.5 flex flex-col justify-between gap-1.5">
-            <Link href="/learn" className="space-y-1 hover:opacity-85">
-              <div className="flex items-center justify-between text-[#236B4E]">
-                <span className="font-mono text-[10px] uppercase tracking-wider">Studio 05</span>
-                <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </div>
-              <div className="font-serif font-semibold text-base">Academy &amp; FSRS</div>
-              <p className="text-[11px] text-[var(--ink-secondary)]">
-                3-Stage grammar &amp; 320 Vocab Vault
-              </p>
-            </Link>
-            <Link
-              href="/arabic-diagnostic"
-              className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)] hover:underline"
-            >
-              Placement Diagnostic →
-            </Link>
           </div>
         </section>
 
@@ -894,22 +784,20 @@ export default function HomePage() {
                           {surahComp.comprehensionPct}% understood
                         </span>
                       </div>
-                      <div className="h-[2px] w-full bg-[#DCD6C8] dark:bg-[#2B2824] overflow-hidden flex">
+                      <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden flex">
                         <div
                           className="h-full bg-[#236B4E]"
                           style={{ width: `${surahComp.comprehensionPct}%` }}
-                          title={`${surahComp.comprehensionPct}% lexical comprehension`}
+                          title={`${surahComp.comprehensionPct}% understood`}
                         />
                       </div>
-                      {pct > 0 && (
-                        <div className="h-[1px] w-full bg-[#DCD6C8] dark:bg-[#2B2824] overflow-hidden">
-                          <div
-                            className="h-full bg-[#B57C24]"
-                            style={{ width: `${pct}%` }}
-                            title={`${pct}% recitation mastery`}
-                          />
-                        </div>
-                      )}
+                      <div className="h-[3px] w-full bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
+                        <div
+                          className="h-full bg-[#B57C24]"
+                          style={{ width: `${pct}%` }}
+                          title={`${pct}% recitation mastery`}
+                        />
+                      </div>
                     </div>
 
                     <div

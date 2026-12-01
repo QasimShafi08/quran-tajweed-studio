@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Play,
   Square,
@@ -15,7 +16,7 @@ import {
   AlertTriangle,
   X,
 } from 'lucide-react';
-import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { fetchSurahList, fetchSurah } from '@/lib/api/quran';
 import { RECITERS, type Surah, type Ayah, type Reciter } from '@/types/quran';
 import { useQuranStore } from '@/store/quranStore';
@@ -53,7 +54,33 @@ import {
   type TelemetryEmaState,
 } from '@/lib/tajweedRules';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
+import { MaqamTeacherStudio } from '@/components/voice/MaqamTeacherStudio';
 import { logVocalImitationTelemetry } from '@/lib/planner/studyPlannerEngine';
+
+type TrainingStudioMode = 'imitate' | 'matcher' | 'maqam-teacher';
+
+function TrainingGroundQuerySync({
+  onSync,
+}: {
+  onSync: (mode: TrainingStudioMode) => void;
+}) {
+  const sp = useSearchParams();
+  const tab = sp.get('tab');
+  const onSyncRef = React.useRef(onSync);
+  onSyncRef.current = onSync;
+
+  useEffect(() => {
+    if (tab === 'maqam-teacher' || tab === 'maqam') {
+      onSyncRef.current('maqam-teacher');
+    } else if (tab === 'matcher') {
+      onSyncRef.current('matcher');
+    } else if (tab === 'imitate' || tab === 'imitation') {
+      onSyncRef.current('imitate');
+    }
+  }, [tab]);
+
+  return null;
+}
 
 const STARTER_SURAHS: Surah[] = [
   { number: 1, name: 'سُورَةُ ٱلْفَاتِحَةِ', englishName: 'Al-Fatihah', englishNameTranslation: 'The Opening', numberOfAyahs: 7, revelationType: 'Meccan' },
@@ -144,6 +171,7 @@ export default function TrainingGroundPage() {
   const [isPlayingRef, setIsPlayingRef] = useState(false);
   const [playbackProgressNorm, setPlaybackProgressNorm] = useState<number | null>(null);
   const [refError, setRefError] = useState<string | null>(null);
+  const [refAutoplayBlocked, setRefAutoplayBlocked] = useState(false);
 
   // Curve analysis state
   const [isAnalyzingRef, setIsAnalyzingRef] = useState(false);
@@ -165,7 +193,7 @@ export default function TrainingGroundPage() {
   const [recError, setRecError] = useState<string | null>(null);
 
   // "Who Do You Sound Like?" Qari Vocal Matcher mode state
-  const [studioMode, setStudioMode] = useState<'imitate' | 'matcher'>('imitate');
+  const [studioMode, setStudioMode] = useState<TrainingStudioMode>('imitate');
   const [isMatcherRecording, setIsMatcherRecording] = useState(false);
   const [isAnalyzingMatch, setIsAnalyzingMatch] = useState(false);
   const [matcherMatches, setMatcherMatches] = useState<QariVocalMatchResult[]>([]);
@@ -396,9 +424,11 @@ export default function TrainingGroundPage() {
     progressRafRef.current = requestAnimationFrame(trackPlaybackScrubber);
   }, [ayahWords.length, loopPhrase, selectedWordRange]);
 
-  const handlePlayAndStudyQari = useCallback(async () => {
+  const handlePlayAndStudyQari = useCallback(() => {
     setRefError(null);
-    await unlockWebAudio();
+    setRefAutoplayBlocked(false);
+    // Unlock HTMLAudioElement + AudioContext synchronously inside user click stack
+    unlockAudioSync();
     const audio = refAudioElRef.current;
     if (!audio) return;
 
@@ -410,7 +440,8 @@ export default function TrainingGroundPage() {
       return;
     }
 
-    ensureRefCurveLoaded();
+    // Fire curve decoding in the background; never await before audio.play()
+    void ensureRefCurveLoaded();
 
     try {
       audio.src = referenceUrl;
@@ -454,14 +485,35 @@ export default function TrainingGroundPage() {
       audio.onerror = () => {
         setIsPlayingRef(false);
         setPlaybackProgressNorm(null);
+        setRefAutoplayBlocked(false);
         setRefError('Qari audio stream unavailable for this ayah.');
       };
 
-      await audio.play();
-      setIsPlayingRef(true);
-      progressRafRef.current = requestAnimationFrame(trackPlaybackScrubber);
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setIsPlayingRef(true);
+            setRefAutoplayBlocked(false);
+            progressRafRef.current = requestAnimationFrame(trackPlaybackScrubber);
+          })
+          .catch((err: unknown) => {
+            setIsPlayingRef(false);
+            const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
+            if (name === 'NotAllowedError') {
+              setRefAutoplayBlocked(true);
+              setRefError('Playback blocked by browser autoplay policy—tap Play again.');
+            } else {
+              setRefError('Qari audio stream unavailable for this ayah.');
+            }
+          });
+      } else {
+        setIsPlayingRef(true);
+        progressRafRef.current = requestAnimationFrame(trackPlaybackScrubber);
+      }
     } catch {
       setIsPlayingRef(false);
+      setRefAutoplayBlocked(true);
       setRefError('Playback blocked by browser autoplay policy—tap Play again.');
     }
   }, [
@@ -865,6 +917,7 @@ export default function TrainingGroundPage() {
 
   const togglePlayUserTake = useCallback(() => {
     if (!userAudioUrl || !userAudioElRef.current) return;
+    unlockAudioSync();
     const el = userAudioElRef.current;
     if (isPlayingUser) {
       el.pause();
@@ -1019,8 +1072,8 @@ export default function TrainingGroundPage() {
 
   return (
     <div className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-24">
-      <audio ref={refAudioElRef} preload="none" />
-      <audio ref={userAudioElRef} preload="none" />
+      <audio ref={refAudioElRef} preload="none" playsInline />
+      <audio ref={userAudioElRef} preload="none" playsInline />
 
       <ReciterSelector isOpen={isReciterModalOpen} onClose={() => setIsReciterModalOpen(false)} />
 
@@ -1029,18 +1082,36 @@ export default function TrainingGroundPage() {
         <header className="border-b border-[var(--border-hairline)] pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--accent-brass)]">
-              Vocal Studio · Pure Human A Cappella Qari Imitation &amp; Maqam
+              Vocal Studio · Human A Cappella Qari Melody &amp; Tone
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-[-0.02em]">
-              Qari Vocal Imitation &amp; Maqam Workstation
+              Vocal Studio
             </h1>
             <p className="text-sm text-[var(--ink-secondary)] max-w-2xl leading-relaxed">
-              Word-aligned ±1.5 semitone target pitch ribbon, simultaneous Tajweed rule guardrails,
-              8 canonical Maqamat, and 10-Qari biometric vocal matching. Zero instruments or synth tones.
+              Follow your Qari&apos;s melodic phrasing along the Arabic words while preserving Tajweed hold counts and calm breathing. Zero instruments or synth tones.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0" dir="ltr">
+          <div className="flex flex-wrap items-center gap-2 shrink-0" dir="ltr">
+            <UstadhGuideBanner
+              storageKey="vocal_studio"
+              pillarLabel="Vocal Studio"
+              accent="ochre"
+              steps={[
+                {
+                  title: 'Listen & Study Ribbon',
+                  detail: 'Hear the Qari’s pure human melody and see highlighted hold zones.',
+                },
+                {
+                  title: 'Drag Words to Loop',
+                  detail: 'Tap or swipe across 2–4 Arabic words to repeat a specific phrase.',
+                },
+                {
+                  title: 'Recite & Match Calmly',
+                  detail: 'Trace the melody without stretching short vowels or clipping holds.',
+                },
+              ]}
+            />
             <div className="inline-flex border border-[var(--border-hairline)] rounded-[4px] overflow-hidden bg-[var(--bg-elevated)]">
               <button
                 type="button"
@@ -1051,7 +1122,7 @@ export default function TrainingGroundPage() {
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                Pitch Workstation
+                Qari Melody
               </button>
               <button
                 type="button"
@@ -1064,16 +1135,22 @@ export default function TrainingGroundPage() {
               >
                 Qari Matcher
               </button>
-            </div>
-
-            <div className="border border-[#236B4E]/40 bg-[var(--bg-elevated)] px-3 py-2 min-h-[38px] flex items-center gap-2 text-xs rounded-[4px]">
-              <ShieldCheck className="w-4 h-4 text-[#236B4E] shrink-0" strokeWidth={1.5} />
-              <span>
-                A Cappella · {modelReady ? 'Tajweed Guardrails Active' : 'Voice Pitch Active'}
-              </span>
+              <button
+                type="button"
+                onClick={() => setStudioMode('maqam-teacher')}
+                className={`px-3 py-2 min-h-[38px] font-mono text-[11px] uppercase tracking-wider border-l border-[var(--border-hairline)] transition-colors ${
+                  studioMode === 'maqam-teacher'
+                    ? 'bg-[#B57C24] text-[#FAF8F2]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                Maqam Teacher
+              </button>
             </div>
           </div>
         </header>
+
+        {studioMode === 'maqam-teacher' && <MaqamTeacherStudio />}
 
         {/* ── MODE B: "Who Do You Sound Like?" 10-Qari Vocal Matcher ───────── */}
         {studioMode === 'matcher' && (
@@ -1218,7 +1295,9 @@ export default function TrainingGroundPage() {
           </section>
         )}
 
-        {/* Controls Ledger Bar */}
+        {studioMode !== 'maqam-teacher' && (
+          <>
+            {/* Controls Ledger Bar */}
         <section
           className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-end"
           dir="ltr"
@@ -1497,11 +1576,22 @@ export default function TrainingGroundPage() {
 
           {(refError || recError) && (
             <div
-              className="p-3 border border-[#A8382B] bg-[#A8382B]/5 text-xs text-[#A8382B] flex items-start gap-2 rounded-[2px]"
+              className="p-3 border border-[#A8382B] bg-[#A8382B]/5 text-xs text-[#A8382B] flex items-center justify-between gap-2 rounded-[2px]"
               dir="ltr"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-              <span>{refError || recError}</span>
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                <span>{refError || recError}</span>
+              </div>
+              {refAutoplayBlocked && (
+                <button
+                  type="button"
+                  onClick={handlePlayAndStudyQari}
+                  className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] px-2.5 py-1 border border-[#A8382B] bg-transparent hover:bg-[#A8382B]/10 rounded-[2px] cursor-pointer"
+                >
+                  Tap to Play
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -1546,79 +1636,72 @@ export default function TrainingGroundPage() {
             )}
           </div>
 
-          {/* 4 Separated Telemetry Cards (Never Conflating Melody with Tajweed) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* 4 Separated Telemetry Cards (Plain English on Surface; Acoustic Details tucked cleanly below) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Card 1: Tajweed Integrity */}
-            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#236B4E]">
-                01 · Tajweed Integrity
+            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-2">
+              <div className="text-xs font-medium text-[#236B4E]">
+                Tajweed Integrity
               </div>
-              <div className="font-mono text-2xl font-bold tabular-nums">
+              <div className="font-mono text-2xl font-semibold tabular-nums">
                 {plainTelemetry.tajweedIntegrityPct !== null
                   ? `${plainTelemetry.tajweedIntegrityPct}%`
                   : '—'}
               </div>
-              <p className="text-[11px] text-[var(--ink-secondary)] leading-snug">
+              <p className="text-xs text-[var(--ink-secondary)] leading-snug">
                 {tajweedGuardrail && tajweedGuardrail.flaggedWords.length > 0
-                  ? `${tajweedGuardrail.flaggedWords.length} rule guardrail alerts flagged`
-                  : 'Rule durations (Madd / Ghunnah / Harakat) measured independently of melody.'}
+                  ? `${tajweedGuardrail.flaggedWords.length} hold/vowel adjustments needed`
+                  : 'Rule holds measured independently of melody.'}
               </p>
             </div>
 
-            {/* Card 2: Pitch Contour Match */}
-            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
-                02 · Pitch Contour Match
+            {/* Card 2: Qari Melody & Tone */}
+            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-2">
+              <div className="text-xs font-medium text-[#B57C24]">
+                Qari Melody &amp; Tone
               </div>
-              <div className="font-mono text-2xl font-bold tabular-nums">
+              <div className="font-mono text-2xl font-semibold tabular-nums">
                 {comparison ? `${comparison.contourMatchPct}%` : '—'}
               </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] tabular-nums">
+              <p className="text-xs text-[var(--ink-secondary)] tabular-nums">
                 {comparison
-                  ? `Mean err ${comparison.mean_semitone_error.toFixed(1)}st · Pace ${comparison.pacing_ratio.toFixed(2)}x`
-                  : 'Normalized DTW melody curve alignment'}
+                  ? `Pace ${comparison.pacing_ratio.toFixed(2)}x relative to Qari`
+                  : 'Record a take to align melody curve'}
               </p>
             </div>
 
             {/* Card 3: Maqam Identification */}
-            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[var(--accent-brass)]">
-                03 · Maqam Identification
+            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-2">
+              <div className="text-xs font-medium text-[var(--accent-brass)]">
+                Maqam &amp; Mood
               </div>
-              <div className="font-serif text-xl font-bold">
+              <div className="font-serif text-xl font-semibold">
                 {comparison?.refMaqam?.primaryMaqam ??
                   refOnlyMaqam?.primaryMaqam ??
-                  'Analyze Curve'}
+                  'Ready to Identify'}
               </div>
-              <p className="text-[11px] font-mono text-[var(--ink-secondary)] tabular-nums truncate">
+              <p className="text-xs text-[var(--ink-secondary)] truncate">
                 {(comparison?.refMaqam ?? refOnlyMaqam)
-                  ? `Alt: ${(comparison?.refMaqam ?? refOnlyMaqam)!.runnerUp.maqam} · ${(comparison?.refMaqam ?? refOnlyMaqam)!.jinsDegreesCents.map((c) => `${c === 0 ? '0' : `+${c}`}¢`).join(' ')}`
-                  : '24-bin quarter-tone classifier across 8 Maqamat'}
+                  ? `Also near ${(comparison?.refMaqam ?? refOnlyMaqam)!.runnerUp.maqam}`
+                  : 'Identifies tonal family across 8 Maqamat'}
               </p>
             </div>
 
-            {/* Card 4: Vocal Profile & Qari Match */}
-            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-4 space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#236B4E]">
-                04 · Vocal &amp; Qari Profile
+            {/* Card 4: Closest Qari Style */}
+            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-2">
+              <div className="text-xs font-medium text-[#236B4E]">
+                Closest Qari Match
               </div>
-              <div className="font-serif text-xl font-bold truncate">
+              <div className="font-serif text-xl font-semibold truncate">
                 {matcherMatches[0]?.name ?? selectedReciter.name}
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                  {plainTelemetry.harakatTempoMsPerBeat
-                    ? `${plainTelemetry.harakatTempoMsPerBeat} ms/beat`
-                    : 'Run Qari Matcher'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setStudioMode('matcher')}
-                  className="font-mono text-[10px] uppercase tracking-wider text-[#236B4E] hover:underline"
-                >
-                  Open Matcher →
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setStudioMode('matcher')}
+                className="font-mono text-[11px] text-[#236B4E] hover:underline"
+              >
+                Compare Across 10 Qaris →
+              </button>
             </div>
           </div>
         </section>
@@ -1798,7 +1881,13 @@ export default function TrainingGroundPage() {
             )}
           </div>
         </section>
+          </>
+        )}
       </div>
+
+      <Suspense fallback={null}>
+        <TrainingGroundQuerySync onSync={(m) => setStudioMode(m)} />
+      </Suspense>
     </div>
   );
 }

@@ -39,6 +39,13 @@
     "src/lib/__tests__/fsrsEngine.test.ts",
     "src/lib/__tests__/highYieldVocab.test.ts",
     "src/lib/__tests__/studyPlannerEngine.test.ts",
-    "src/lib/__tests__/arabicDiagnostic.test.ts"
+    "src/lib/__tests__/arabicDiagnostic.test.ts",
+    "src/data/tajweedExceptions.ts",
+    "src/data/recitationMechanicsCurriculum.ts",
+    "src/data/maqamCurriculum.ts",
+    "src/lib/audio/qariAudioResolver.ts",
+    "src/lib/__tests__/tajweedExceptions.test.ts",
+    "src/lib/__tests__/recitationMechanics.test.ts",
+    "src/lib/__tests__/qariAudioResolver.test.ts"
   ]
 }

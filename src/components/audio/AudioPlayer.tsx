@@ -16,6 +16,7 @@ import {
   Music,
 } from 'lucide-react';
 import { useAudioPlayer } from '@/lib/hooks/useAudio';
+import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { RECITERS, MAQAM_INFO } from '@/types/quran';
 import { Badge } from '@/components/ui/Badge';
@@ -55,6 +56,7 @@ export function AudioPlayer() {
   const { playback, updatePlayback, currentSurah, currentAyahs } = useQuranStore();
   const { isLoading, togglePlay, seek, setVolume, setRate, playAyah, playNextAyah, reciter } =
     useAudioPlayer();
+  const autoplayBlocked = useAudioStore((s) => s.autoplayBlocked);
 
   const [showReciterDropdown, setShowReciterDropdown] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
@@ -334,10 +336,20 @@ export function AudioPlayer() {
               </button>
             </div>
 
-            {/* Time display */}
-            <p className="text-[11px] text-gray-500 tabular-nums">
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </p>
+            {/* Time display / autoplay blocked prompt */}
+            {autoplayBlocked && !isPlaying ? (
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#B54708] underline underline-offset-2 hover:text-[#111315]"
+              >
+                Tap to Play
+              </button>
+            ) : (
+              <p className="text-[11px] text-gray-500 tabular-nums">
+                {formatTime(currentTime)} / {formatTime(duration)}
+              </p>
+            )}
           </div>
 
           {/* ── RIGHT: Volume, speed, loop, reciter ── */}

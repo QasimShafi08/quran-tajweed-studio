@@ -5,7 +5,8 @@
 import { Howl, Howler } from 'howler';
 import { useAudioStore, type LoopMode } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
-import { getAyahAudioUrl } from '@/lib/api/quran';
+import { getAyahAudioCandidateUrls } from '@/lib/api/quran';
+import { unlockAudioSync } from '@/lib/audio/iosUnlock';
 
 export class SacredAudioEngine {
   private static instance: SacredAudioEngine | null = null;
@@ -32,29 +33,28 @@ export class SacredAudioEngine {
   ): Promise<void> {
     if (typeof window === 'undefined') return;
 
+    unlockAudioSync();
     this.stopAndUnload();
 
-    const audioUrl = getAyahAudioUrl(surahNumber, ayahNumber, reciterSubfolder);
+    const audioUrls = getAyahAudioCandidateUrls(reciterSubfolder, surahNumber, ayahNumber);
     const audioStore = useAudioStore.getState();
+    audioStore.setAutoplayBlocked(false);
     audioStore.setBuffering(true);
     audioStore.setCurrentTrack(surahNumber, ayahNumber);
 
     // Sync selected Ayah in Quran reader
     useQuranStore.getState().setSelectedAyah(ayahNumber);
 
-    this.sound = new Howl({
-      src: [audioUrl],
+    const sound = new Howl({
+      src: audioUrls,
       html5: true, // Use HTML5 Audio for streaming long reciting tracks without CORS blockage
       format: ['mp3'],
       volume: audioStore.volume,
       rate: audioStore.playbackSpeed,
       onload: () => {
         audioStore.setBuffering(false);
-        const duration = this.sound?.duration() || 0;
+        const duration = sound.duration() || 0;
         audioStore.setTimeAndDuration(0, duration);
-        if (autoPlay) {
-          this.sound?.play();
-        }
       },
       onplay: () => {
         audioStore.play();
@@ -68,7 +68,7 @@ export class SacredAudioEngine {
       onstop: () => {
         audioStore.pause();
         this.stopProgressTracking();
-        audioStore.setTimeAndDuration(0, this.sound?.duration() || 0);
+        audioStore.setTimeAndDuration(0, sound.duration() || 0);
       },
       onend: () => {
         this.handleTrackEnded();
@@ -82,16 +82,25 @@ export class SacredAudioEngine {
       onplayerror: (_id, err) => {
         audioStore.setBuffering(false);
         audioStore.pause();
+        audioStore.setAutoplayBlocked(true);
         this.stopProgressTracking();
-        this.sound?.once('unlock', () => {
-          this.sound?.play();
+        sound.once('unlock', () => {
+          audioStore.setAutoplayBlocked(false);
+          sound.play();
         });
-        console.warn('Audio playback locked by browser policy. Awaiting user interaction:', err);
+        console.warn('Audio playback blocked by browser policy:', err);
       },
     });
+    this.sound = sound;
+    // Trigger play() synchronously inside the tap gesture stack instead of async onload
+    if (autoPlay) {
+      sound.play();
+    }
   }
 
   public play(): void {
+    unlockAudioSync();
+    useAudioStore.getState().setAutoplayBlocked(false);
     if (!this.sound) {
       const audioStore = useAudioStore.getState();
       this.loadAndPlay(

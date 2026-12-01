@@ -511,8 +511,8 @@ export function generateDailyStudyPlan({
     id: 'block-arabic-fsrs',
     title:
       telemetry.fsrsDueCount > 0
-        ? `Clear FSRS Queue (${Math.min(25, telemetry.fsrsDueCount)} Due Words)`
-        : 'Master Next High-Yield Quranic Roots',
+        ? `Review ${Math.min(25, telemetry.fsrsDueCount)} Due Words`
+        : 'Learn Next High-Yield Quranic Words',
     category: 'arabic',
     minutes: mArabic,
     rationale: `${telemetry.fsrsMastered320} / 320 high-yield words mastered (${telemetry.overallQuranCoveragePct}% Quran text comprehension). Focus on ${
@@ -530,7 +530,7 @@ export function generateDailyStudyPlan({
   const vocalSurah = telemetry.weakestAyah?.surah ?? (effectiveLevel === 'Beginner' ? 112 : 93);
   const vocalBlock: StudyPlanBlock = {
     id: 'block-vocal-imitation',
-    title: 'A Cappella Qari Melody & Tempo Imitation',
+    title: 'Practice Qari Melody & Tone',
     category: 'vocal',
     minutes: mVocal,
     rationale:

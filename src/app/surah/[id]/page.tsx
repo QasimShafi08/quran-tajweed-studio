@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { notFound } from 'next/navigation';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import { notFound, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { getEveryAyahAyahUrl } from '@/lib/audio/qariAudioResolver';
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,6 +31,35 @@ import { calculateSurahComprehension } from '@/lib/arabic/comprehensionEngine';
 import { findMutashabihatForAyah } from '@/data/mutashabihat';
 
 type MushafMode = 'reading' | 'learning' | 'recitation';
+
+function SurahQuerySync({
+  onSync,
+}: {
+  onSync: (params: { ayah: number | null; mode: MushafMode | null }) => void;
+}) {
+  const searchParams = useSearchParams();
+  const ayahStr = searchParams.get('ayah');
+  const modeStr = searchParams.get('mode');
+  const studioStr = searchParams.get('studio');
+  const onSyncRef = React.useRef(onSync);
+  onSyncRef.current = onSync;
+
+  useEffect(() => {
+    const ayahNum = parseInt(ayahStr ?? '', 10);
+    const ayah = !Number.isNaN(ayahNum) && ayahNum >= 1 ? ayahNum : null;
+    let mode: MushafMode | null = null;
+    if (studioStr === '1' || modeStr === 'recitation' || modeStr === 'recite') {
+      mode = 'recitation';
+    } else if (modeStr === 'learning') {
+      mode = 'learning';
+    } else if (modeStr === 'reading') {
+      mode = 'reading';
+    }
+    onSyncRef.current({ ayah, mode });
+  }, [ayahStr, modeStr, studioStr]);
+
+  return null;
+}
 
 interface PageProps {
   params: { id: string };
@@ -82,7 +112,6 @@ export default function SurahPage({ params }: PageProps) {
       setMode('recitation');
     } else if (search.get('mode') === 'learning') {
       setMode('learning');
-      setNavRailOpen(true);
     }
     return () => window.removeEventListener(FSRS_UPDATED_EVENT, onFsrsUpdate);
   }, []);
@@ -313,7 +342,7 @@ export default function SurahPage({ params }: PageProps) {
               totalAyahs={currentSurah?.numberOfAyahs ?? currentAyahs.length}
               ayahText={studioAyahText}
               surahAyahs={currentAyahs}
-              masterAudioUrl={`https://everyayah.com/data/Alafasy_128kbps/${String(surahNumber).padStart(3, '0')}${String(studioAyah).padStart(3, '0')}.mp3`}
+              masterAudioUrl={getEveryAyahAyahUrl(playback.reciterId || 'Alafasy_128kbps', surahNumber, studioAyah)}
               onNavigateAyah={(nextAyah) => setStudioAyahOverride(nextAyah)}
             />
             {currentAyahs.length === 0 && (
@@ -424,16 +453,16 @@ export default function SurahPage({ params }: PageProps) {
         )}
       </div>
 
-      {/* Centered Floating Primary Mic Dock in Reading/Learning Modes (above AudioPlayer) */}
+      {/* Centered Floating Primary Recite Dock in Reading/Learning Modes */}
       {mode !== 'recitation' && (
         <div className="fixed bottom-[calc(7.6rem+env(safe-area-inset-bottom))] lg:bottom-[4.8rem] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
           <button
             type="button"
             onClick={() => handleModeSwitch('recitation')}
-            className="pointer-events-auto inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] bg-[#236B4E] text-[#FAF8F2] border border-[#FAF8F2]/20 rounded-[6px] font-mono text-xs uppercase tracking-wider hover:opacity-95 transition-opacity"
+            className="pointer-events-auto inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#236B4E] text-[#FAF8F2] border border-[#FAF8F2]/20 rounded-[6px] font-mono text-xs uppercase tracking-wider hover:opacity-95 transition-opacity"
           >
             <Mic className="w-4 h-4" strokeWidth={1.75} />
-            <span>Start Reciting · Ayah {studioAyah}</span>
+            <span>Recite · Ayah {studioAyah}</span>
           </button>
         </div>
       )}
@@ -520,6 +549,15 @@ export default function SurahPage({ params }: PageProps) {
           </div>
         </div>
       </Drawer>
+
+      <Suspense fallback={null}>
+        <SurahQuerySync
+          onSync={({ ayah, mode: nextMode }) => {
+            if (ayah !== null) setStudioAyahOverride(ayah);
+            if (nextMode !== null) setMode(nextMode);
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

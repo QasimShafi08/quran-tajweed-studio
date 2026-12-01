@@ -26,6 +26,7 @@ import {
   type HighYieldTier,
   type HighYieldVocabEntry,
 } from '@/data/highYieldVocab';
+import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import {
   applyFsrsReviewToDeck,
   buildInitialFsrsDeck,
@@ -289,7 +290,7 @@ export function HighYieldVocabStudio() {
 
   const handleToggleAyahAudio = (surah: number, ayah: number, key: string) => {
     if (playingAudioKey === key) {
-      audioRef.current?.pause();
+      stopSharedAudio();
       setPlayingAudioKey(null);
       return;
     }
@@ -297,12 +298,12 @@ export function HighYieldVocabStudio() {
       3,
       '0'
     )}${String(ayah).padStart(3, '0')}.mp3`;
-    if (!audioRef.current) audioRef.current = new Audio();
-    audioRef.current.src = url;
-    audioRef.current.onended = () => setPlayingAudioKey(null);
-    audioRef.current.onerror = () => setPlayingAudioKey(null);
-    audioRef.current.play().catch(() => setPlayingAudioKey(null));
     setPlayingAudioKey(key);
+    audioRef.current = playAudioUrlSync(url, {
+      onEnded: () => setPlayingAudioKey(null),
+      onError: () => setPlayingAudioKey(null),
+      onBlocked: () => setPlayingAudioKey(null),
+    });
   };
 
   // Mode 2 handler

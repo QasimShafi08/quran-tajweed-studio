@@ -14,6 +14,7 @@ export interface AudioState {
   // Playback Status
   isPlaying: boolean;
   isBuffering: boolean;
+  autoplayBlocked: boolean;
   currentSurah: number;
   currentAyah: number;
   currentTime: number;
@@ -42,6 +43,7 @@ export interface AudioState {
   setCurrentTrack: (surah: number, ayah: number) => void;
   setTimeAndDuration: (time: number, duration: number) => void;
   setBuffering: (buffering: boolean) => void;
+  setAutoplayBlocked: (blocked: boolean) => void;
   setLiveMaqamTelemetry: (payload: {
     refMaqam?: MaqamIdentificationResult | null;
     userMaqam?: MaqamIdentificationResult | null;
@@ -57,6 +59,7 @@ export const useAudioStore = create<AudioState>()(
     (set, get) => ({
       isPlaying: false,
       isBuffering: false,
+      autoplayBlocked: false,
       currentSurah: 1,
       currentAyah: 1,
       currentTime: 0,
@@ -72,9 +75,9 @@ export const useAudioStore = create<AudioState>()(
       detectedUserMaqam: null,
       maqamMatchPct: null,
 
-      play: () => set({ isPlaying: true }),
+      play: () => set({ isPlaying: true, autoplayBlocked: false }),
       pause: () => set({ isPlaying: false }),
-      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying })),
+      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying, autoplayBlocked: false })),
 
       seek: (seconds) => set({ currentTime: seconds }),
 
@@ -110,6 +113,7 @@ export const useAudioStore = create<AudioState>()(
         }),
 
       setBuffering: (buffering) => set({ isBuffering: buffering }),
+      setAutoplayBlocked: (blocked) => set({ autoplayBlocked: blocked }),
 
       setLiveMaqamTelemetry: (payload) =>
         set((state) => ({

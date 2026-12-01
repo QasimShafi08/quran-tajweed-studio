@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Howl } from 'howler';
 import { useQuranStore } from '@/store/quranStore';
+import { useAudioStore } from '@/store/audioStore';
 import { buildAyahAudioUrl } from '@/lib/api/quran';
+import { unlockAudioSync } from '@/lib/audio/iosUnlock';
 import { RECITERS } from '@/types/quran';
 
 export function useAudioPlayer() {
@@ -27,6 +29,8 @@ export function useAudioPlayer() {
 
   const playAyah = useCallback(
     (surahNumber: number, ayahNumber: number) => {
+      unlockAudioSync();
+      useAudioStore.getState().setAutoplayBlocked(false);
       destroyHowl();
       setIsLoading(true);
       const url = buildUrl(surahNumber, ayahNumber);
@@ -41,9 +45,23 @@ export function useAudioPlayer() {
         },
         onloaderror: (_, err) => {
           setIsLoading(false);
+          updatePlayback({ isPlaying: false });
           console.error('Audio load error:', err);
         },
-        onplay: () => updatePlayback({ isPlaying: true }),
+        onplayerror: () => {
+          setIsLoading(false);
+          updatePlayback({ isPlaying: false });
+          useAudioStore.getState().setAutoplayBlocked(true);
+          howl.once('unlock', () => {
+            useAudioStore.getState().setAutoplayBlocked(false);
+            howl.play();
+          });
+        },
+        onplay: () => {
+          setIsLoading(false);
+          useAudioStore.getState().setAutoplayBlocked(false);
+          updatePlayback({ isPlaying: true });
+        },
         onpause: () => updatePlayback({ isPlaying: false }),
         onstop: () => updatePlayback({ isPlaying: false }),
         onend: () => {
@@ -83,6 +101,8 @@ export function useAudioPlayer() {
   }, []);
 
   const resume = useCallback(() => {
+    unlockAudioSync();
+    useAudioStore.getState().setAutoplayBlocked(false);
     howlRef.current?.play();
   }, []);
 

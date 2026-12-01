@@ -1,6 +1,7 @@
 'use client';
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import VocabCard from '@/components/learn/VocabCard';
 import QuizEngine from '@/components/learn/QuizEngine';
 import { useLearningStore } from '@/store/learningStore';
@@ -17,7 +18,48 @@ import { loadTajweedTestStorage, type TajweedTestReport } from '@/lib/tajweedTes
 import { QuranicArabicStudio } from '@/components/learn/QuranicArabicStudio';
 import { HighYieldVocabStudio } from '@/components/learn/HighYieldVocabStudio';
 import { StudyPlanDashboard } from '@/components/planner/StudyPlanDashboard';
+import { RecitationMechanicsStudio } from '@/components/learn/RecitationMechanicsStudio';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
+
+type LearnSectionTab = 'curriculum' | 'foundations' | 'arabic' | 'vocab' | 'planner';
+
+function LearnQuerySync({
+  onSync,
+}: {
+  onSync: (params: { tab: LearnSectionTab | null; stage: 1 | 2 | 3 | null; roots: string[] | null }) => void;
+}) {
+  const sp = useSearchParams();
+  const tabParam = sp.get('tab');
+  const stageParam = sp.get('stage');
+  const rootsParam = sp.get('roots');
+  const onSyncRef = React.useRef(onSync);
+  onSyncRef.current = onSync;
+
+  useEffect(() => {
+    let tab: LearnSectionTab | null = null;
+    if (tabParam === 'arabic') tab = 'arabic';
+    else if (tabParam === 'foundations' || tabParam === 'mechanics') tab = 'foundations';
+    else if (tabParam === 'vocab' || tabParam === 'high-yield') tab = 'vocab';
+    else if (tabParam === 'planner' || tabParam === 'plan' || tabParam === 'analytics') tab = 'planner';
+    else if (tabParam === 'curriculum') tab = 'curriculum';
+
+    const st = Number(stageParam);
+    const stage: 1 | 2 | 3 | null = st === 1 || st === 2 || st === 3 ? st : null;
+    const roots = rootsParam
+      ? rootsParam
+          .split(',')
+          .map((r) => r.trim())
+          .filter(Boolean)
+      : null;
+
+    if (roots && roots.length > 0) {
+      tab = 'arabic';
+    }
+    onSyncRef.current({ tab, stage: roots && roots.length > 0 ? 3 : stage, roots });
+  }, [tabParam, stageParam, rootsParam]);
+
+  return null;
+}
 
 const MODULE_TO_AXIS: Record<string, DiagnosticAxisId> = {
   'makharij-tafkheem': 'tafkheem',
@@ -51,7 +93,7 @@ const SAMPLE_QUIZ_QUESTIONS: QuizQuestion[] = [
 ];
 
 export default function LearnPage() {
-  const [sectionTab, setSectionTab] = useState<'curriculum' | 'arabic' | 'vocab' | 'planner'>('curriculum');
+  const [sectionTab, setSectionTab] = useState<LearnSectionTab>('curriculum');
   const [activeTab, setActiveTab] = useState<'syllabus' | 'flashcards' | 'quiz'>('syllabus');
   const [showAnswer, setShowAnswer] = useState(false);
   const [quizMode, setQuizMode] = useState(false);
@@ -241,6 +283,18 @@ export default function LearnPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSectionTab('foundations')}
+                  className={cn(
+                    'px-3.5 py-2 sm:py-1.5 min-h-[38px] text-xs font-medium transition-colors text-center',
+                    sectionTab === 'foundations'
+                      ? 'bg-[#236B4E] text-[#FAF8F2]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  )}
+                >
+                  Core Mechanics
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSectionTab('curriculum')}
                   className={cn(
                     'px-3.5 py-2 sm:py-1.5 min-h-[38px] text-xs font-medium transition-colors text-center',
@@ -286,6 +340,8 @@ export default function LearnPage() {
             <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-[-0.02em]">
               {sectionTab === 'arabic'
                 ? 'Academy · 3-Stage Quranic Arabic'
+                : sectionTab === 'foundations'
+                ? 'Academy · Core Recitation Mechanics'
                 : sectionTab === 'vocab'
                 ? 'Academy · High-Yield Vocab Vault (320 Core Roots)'
                 : sectionTab === 'planner'
@@ -294,6 +350,25 @@ export default function LearnPage() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums text-[var(--ink-secondary)]">
+            <UstadhGuideBanner
+              storageKey="academy"
+              pillarLabel="Academy"
+              accent="emerald"
+              steps={[
+                {
+                  title: '3-Stage Quranic Arabic',
+                  detail: 'Start with functional particles, learn R/N/J word endings, and read unvocalized text.',
+                },
+                {
+                  title: 'Vocabulary Review',
+                  detail: 'Train 320 high-yield words using flashcards, quizzes, ayah fill-ins, and typed recall.',
+                },
+                {
+                  title: 'Progress & Practice Plan',
+                  detail: 'Review your 30-day practice heatmap and daily time-boxed study plan.',
+                },
+              ]}
+            />
             <span>Level {stats.level}</span>
             <span>{stats.xpPoints} XP</span>
             <span>{dueCards.length} due</span>
@@ -305,26 +380,6 @@ export default function LearnPage() {
             </Link>
           </div>
         </header>
-
-        <UstadhGuideBanner
-          storageKey="academy"
-          pillarLabel="Academy"
-          accent="emerald"
-          steps={[
-            {
-              title: 'Follow Your Daily Plan',
-              detail: 'Pick 15m–60m in Study Plan & Progress; blocks automatically adapt to your weakest rules and due words.',
-            },
-            {
-              title: 'Master Concepts & Teach-Back',
-              detail: 'Study why Tajweed rules happen and Muslim R/N/J Arabic endings using minimal pairs and teach-back checks.',
-            },
-            {
-              title: 'Train 320 High-Yield Words',
-              detail: 'Switch across Flashcards, Multiple Choice, Ayah Cloze & Typed Recall to raise Surah Comprehension %.',
-            },
-          ]}
-        />
 
         {/* Sub-track A: Tajweed Curriculum / SRS / Root Quiz */}
         {sectionTab === 'curriculum' && (
@@ -835,6 +890,9 @@ export default function LearnPage() {
           </>
         )}
 
+        {/* Sub-track A2: 5-Pillar Core Recitation Mechanics */}
+        {sectionTab === 'foundations' && <RecitationMechanicsStudio />}
+
         {/* Sub-track B: 3-Stage Quranic Arabic Engine & FSRS Trainer */}
         {sectionTab === 'arabic' && (
           <QuranicArabicStudio
@@ -849,6 +907,16 @@ export default function LearnPage() {
         {/* Sub-track D: Unified Progress Ledger & Adaptive Study Planner */}
         {sectionTab === 'planner' && <StudyPlanDashboard />}
       </div>
+
+      <Suspense fallback={null}>
+        <LearnQuerySync
+          onSync={({ tab, stage, roots }) => {
+            if (tab) setSectionTab(tab);
+            if (stage) setArabicStageParam(stage);
+            if (roots && roots.length > 0) setArabicFocusRoots(roots);
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { Play, Square, X } from 'lucide-react';
 import { useQuranStore } from '@/store/quranStore';
 import {
   detectWordTajweedRules,
+  findHafsExceptionsForWord,
   TAJWEED_FAMILY_COLORS,
   type DetectedTajweedRule,
 } from '@/lib/tajweedRules';
@@ -23,6 +24,7 @@ import {
 } from '@/lib/arabic/morphologyService';
 import { classifyMuslimRnjEnding } from '@/data/quranicArabicCurriculum';
 import { TAJWEED_SYLLABUS } from '@/data/tajweedSyllabus';
+import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import { cn } from '@/lib/utils';
 
 function findWhyItHappensForRule(ruleKind?: string | null): string | null {
@@ -71,6 +73,15 @@ export function WordInspectorDrawer() {
     );
   }, [currentAyahs, wordInspectorPayload]);
 
+  const hafsExceptions = useMemo(() => {
+    if (!wordInspectorPayload) return [];
+    return findHafsExceptionsForWord(
+      wordInspectorPayload.arabicWord,
+      wordInspectorPayload.surahNumber,
+      wordInspectorPayload.ayahNumber
+    );
+  }, [wordInspectorPayload]);
+
   useEffect(() => {
     if (!wordInspectorPayload) return;
     const matchRule =
@@ -113,19 +124,19 @@ export function WordInspectorDrawer() {
 
   const handleToggleQariAudio = () => {
     if (isPlayingQari) {
-      audioRef.current?.pause();
+      stopSharedAudio();
       setIsPlayingQari(false);
       return;
     }
     const url = `https://everyayah.com/data/Husary_128kbps/${String(
       wordInspectorPayload.surahNumber
     ).padStart(3, '0')}${String(wordInspectorPayload.ayahNumber).padStart(3, '0')}.mp3`;
-    if (!audioRef.current) audioRef.current = new Audio();
-    audioRef.current.src = url;
-    audioRef.current.onended = () => setIsPlayingQari(false);
-    audioRef.current.onerror = () => setIsPlayingQari(false);
-    audioRef.current.play().catch(() => setIsPlayingQari(false));
     setIsPlayingQari(true);
+    audioRef.current = playAudioUrlSync(url, {
+      onEnded: () => setIsPlayingQari(false),
+      onError: () => setIsPlayingQari(false),
+      onBlocked: () => setIsPlayingQari(false),
+    });
   };
 
   return (
@@ -328,6 +339,35 @@ export function WordInspectorDrawer() {
               ) : (
                 <div className="p-4 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] text-xs text-[#635E56] dark:text-[#968E82]">
                   No specialized Tajweed prolongation or nasal rule triggers on this word; maintain balanced light/heavy Makharij and exact short vowel timing.
+                </div>
+              )}
+
+              {hafsExceptions.length > 0 && (
+                <div className="space-y-2.5 pt-2">
+                  <div className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
+                    Hafs ’an ’Asim (Shatibiyyah) Exception
+                  </div>
+                  {hafsExceptions.map((exc) => (
+                    <div
+                      key={exc.id}
+                      className="p-3.5 border border-[#B57C24]/50 bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#181715] dark:text-[#EDE8DE]">
+                          {exc.title}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-sm text-[#B57C24]">
+                          {exc.arabicTitle}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#635E56] dark:text-[#968E82] leading-relaxed">
+                        {exc.riwayahRule}
+                      </p>
+                      <p className="font-mono text-[10px] text-[#236B4E]">
+                        Guardrail: {exc.falsePositiveGuard}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </>

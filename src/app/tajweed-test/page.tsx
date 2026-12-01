@@ -18,7 +18,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { unlockAudioSync, unlockWebAudio, formatMicErrorMessage, playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import { getTajweedClient, getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
 import { runFeedbackEngine, type EngineResult } from '@/lib/feedback/engine';
 import {
@@ -40,6 +40,7 @@ import {
   type TajweedTestStorageData,
 } from '@/lib/tajweedTest';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
+import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -615,29 +616,28 @@ export default function ComprehensiveTajweedTestPage() {
     [isListening]
   );
 
-  const toggleReferenceAudio = useCallback(async () => {
+  const toggleReferenceAudio = useCallback(() => {
     setRefAudioError(null);
-    await unlockWebAudio();
-    if (isPlayingRef && refAudioRef.current) {
-      refAudioRef.current.pause();
+    unlockAudioSync();
+    if (isPlayingRef) {
+      refAudioRef.current?.pause();
+      stopSharedAudio();
       setIsPlayingRef(false);
       return;
     }
-    try {
-      const url = getEveryAyahHusaryUrl(currentStage.surah, currentStage.ayah);
-      const audio = new Audio(url);
-      refAudioRef.current = audio;
-      audio.onended = () => setIsPlayingRef(false);
-      audio.onerror = () => {
+    const url = getEveryAyahHusaryUrl(currentStage.surah, currentStage.ayah);
+    setIsPlayingRef(true);
+    refAudioRef.current = playAudioUrlSync(url, {
+      onEnded: () => setIsPlayingRef(false),
+      onError: () => {
         setIsPlayingRef(false);
         setRefAudioError('Al-Husary audio stream unavailable right now.');
-      };
-      await audio.play();
-      setIsPlayingRef(true);
-    } catch {
-      setIsPlayingRef(false);
-      setRefAudioError('Unable to play Al-Husary audio.');
-    }
+      },
+      onBlocked: () => {
+        setIsPlayingRef(false);
+        setRefAudioError('Playback blocked by browser autoplay policy—tap Play again.');
+      },
+    });
   }, [currentStage.ayah, currentStage.surah, isPlayingRef]);
 
   const firstAttempt = storage.history.length > 0 ? storage.history[0] : null;
@@ -650,17 +650,36 @@ export default function ComprehensiveTajweedTestPage() {
         <header className="border-b border-[var(--border-hairline)] pb-5 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#236B4E]">
-              Tajweed Lab · Understand → Hear → Practice → Demonstrate
+              Tajweed Lab · Rule Assessment &amp; Practice
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-[-0.02em]">
-              Tajweed Diagnostic &amp; Remediation Lab
+              Tajweed Lab
             </h1>
             <p className="text-sm text-[var(--ink-secondary)] max-w-2xl leading-relaxed">
-              Pinpoint rule-level deviations across canonical Hafs &lsquo;an &lsquo;Asim + Mufradat Hafs (Saktat, Imalah, Tashil), compare 2s mistake WAV clips side-by-side with a Qari, and complete 4-step targeted remediation.
+              Check recitation rule accuracy, compare your saved takes alongside a Qari, and practice three targeted verses per rule.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0" dir="ltr">
+            <UstadhGuideBanner
+              storageKey="tajweed_lab"
+              pillarLabel="Tajweed Lab"
+              accent="emerald"
+              steps={[
+                {
+                  title: 'Run 6 or 12 Stages',
+                  detail: 'Pick the Quick 6-Stage check or Full 12-Stage Hafs exam and recite each verse cold.',
+                },
+                {
+                  title: 'Compare Mistakes',
+                  detail: 'Listen to saved 2-second takes side-by-side with Al-Husary in the replay ledger.',
+                },
+                {
+                  title: 'Practice Targeted Verses',
+                  detail: 'Tap any flagged rule to inspect its mouth mechanics, minimal pairs, and 3 targeted verses.',
+                },
+              ]}
+            />
             {storage.latest && (
               <button
                 type="button"
@@ -668,13 +687,13 @@ export default function ComprehensiveTajweedTestPage() {
                   setActiveReport(storage.latest);
                   setViewMode(viewMode === 'report' ? 'exam' : 'report');
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-xs font-medium rounded-[4px] hover:border-[var(--accent-brass)] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-xs font-medium rounded-[4px] hover:border-[var(--accent-brass)] transition-colors"
               >
                 <History className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span>
                   {viewMode === 'report'
                     ? 'Back to Diagnostic Exam'
-                    : `Mistake Audio Ledger (#${storage.latest.attemptNumber} · ${storage.latest.overallScore}%)`}
+                    : `Verses to Fix (#${storage.latest.attemptNumber} · ${storage.latest.overallScore}%)`}
                 </span>
               </button>
             )}
@@ -1276,8 +1295,17 @@ export default function ComprehensiveTajweedTestPage() {
               )}
 
               {refAudioError && (
-                <div className="text-xs text-[#B57C24]" dir="ltr">
-                  {refAudioError}
+                <div className="text-xs text-[#B57C24] flex items-center gap-2 flex-wrap" dir="ltr">
+                  <span>{refAudioError}</span>
+                  {refAudioError.toLowerCase().includes('blocked') && (
+                    <button
+                      type="button"
+                      onClick={toggleReferenceAudio}
+                      className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] px-2 py-0.5 border border-[#B57C24] hover:bg-[#B57C24]/10 rounded-[2px] cursor-pointer"
+                    >
+                      Tap to Play
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1530,6 +1558,8 @@ export default function ComprehensiveTajweedTestPage() {
             </div>
           );
         })()}
+
+        <HafsExceptionsPanel />
       </div>
     </div>
   );

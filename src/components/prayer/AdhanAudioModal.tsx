@@ -97,18 +97,13 @@ export const AdhanAudioModal: React.FC<AdhanAudioModalProps> = ({
       return;
     }
 
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-
-    const audio = new Audio(adhan.audioUrl);
-    audioRef.current = audio;
-    audio.play().catch((err) => console.warn('Adhan preview audio policy restriction:', err));
+    const { playAudioUrlSync } = require('@/lib/audio/iosUnlock') as typeof import('@/lib/audio/iosUnlock');
     setPlayingAdhanId(adhan.id);
-
-    audio.onended = () => {
-      setPlayingAdhanId(null);
-    };
+    audioRef.current = playAudioUrlSync(adhan.audioUrl, {
+      onEnded: () => setPlayingAdhanId(null),
+      onError: () => setPlayingAdhanId(null),
+      onBlocked: () => setPlayingAdhanId(null),
+    });
   };
 
   const handleSelect = (id: string) => {

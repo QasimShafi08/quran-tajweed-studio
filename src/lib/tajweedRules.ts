@@ -1715,3 +1715,52 @@ export function computeIbtidaResumptionIndex(
         : `Breath pause mid-phrase — step back for connected Ibtida from “${words[resumeIdx]}”.`,
   };
 }
+
+// ============================================================================
+// Re-export Classical Hafs 'an 'Asim Exceptions & Basmalah Rules Engine
+// ============================================================================
+
+import {
+  BASMALAH_RULES_AND_EXCEPTIONS,
+  HAFS_TAJWEED_EXCEPTIONS,
+  findHafsExceptionsForWord,
+  getBasmalahPolicyForSurah,
+  type HafsTajweedException,
+  type BasmalahRuleEntry,
+  type SurahBasmalahPolicy,
+} from '../data/tajweedExceptions';
+
+export {
+  BASMALAH_RULES_AND_EXCEPTIONS,
+  HAFS_TAJWEED_EXCEPTIONS,
+  findHafsExceptionsForWord,
+  getBasmalahPolicyForSurah,
+  type HafsTajweedException,
+  type BasmalahRuleEntry,
+  type SurahBasmalahPolicy,
+};
+
+export interface AyahHafsExceptionMatch {
+  wordIndex: number;
+  word: string;
+  exception: HafsTajweedException;
+}
+
+/**
+ * Scans every word in an ayah for classical Hafs 'an 'Asim (Shatibiyyah) exceptions
+ * so UI inspectors and scoring guardrails can explain them without false penalties.
+ */
+export function analyzeAyahHafsExceptions(
+  words: string[],
+  surahNumber?: number,
+  ayahNumber?: number
+): AyahHafsExceptionMatch[] {
+  const matches: AyahHafsExceptionMatch[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const found = findHafsExceptionsForWord(words[i], surahNumber, ayahNumber);
+    for (const exc of found) {
+      matches.push({ wordIndex: i, word: words[i], exception: exc });
+    }
+  }
+  return matches;
+}

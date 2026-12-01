@@ -27,6 +27,7 @@ import {
   type RnjStatus,
 } from '@/data/quranicArabicCurriculum';
 import { QURANIC_ROOTS_BY_COMPACT } from '@/data/quranicRoots';
+import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import {
   applyFsrsReviewToDeck,
   buildInitialFsrsDeck,
@@ -216,7 +217,7 @@ export function QuranicArabicStudio({
 
   const handleToggleCardAudio = (card: FsrsCard) => {
     if (playingCardId === card.id) {
-      audioRef.current?.pause();
+      stopSharedAudio();
       setPlayingCardId(null);
       return;
     }
@@ -224,14 +225,12 @@ export function QuranicArabicStudio({
       3,
       '0'
     )}${String(card.ayah).padStart(3, '0')}.mp3`;
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-    }
-    audioRef.current.src = url;
-    audioRef.current.onended = () => setPlayingCardId(null);
-    audioRef.current.onerror = () => setPlayingCardId(null);
-    audioRef.current.play().catch(() => setPlayingCardId(null));
     setPlayingCardId(card.id);
+    audioRef.current = playAudioUrlSync(url, {
+      onEnded: () => setPlayingCardId(null),
+      onError: () => setPlayingCardId(null),
+      onBlocked: () => setPlayingCardId(null),
+    });
   };
 
   const handleExportDeck = () => {

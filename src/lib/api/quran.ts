@@ -405,16 +405,20 @@ export async function fetchChapterWords(
   return wordsByVerseMap;
 }
 
-// ─── EveryAyah Direct Audio Stream URL Builder ──────────────────────────────
+// ─── EveryAyah & Multi-CDN Direct Audio Stream URL Builder ──────────────────
+import {
+  getEveryAyahAyahUrl,
+  getAyahAudioCandidateUrls,
+} from '@/lib/audio/qariAudioResolver';
 
 export function getAyahAudioUrl(
   surahNumber: number,
   ayahNumber: number,
   subfolder: string
 ): string {
-  const surahPadded = String(surahNumber).padStart(3, '0');
-  const ayahPadded = String(ayahNumber).padStart(3, '0');
-  return `https://everyayah.com/data/${subfolder}/${surahPadded}${ayahPadded}.mp3`;
+  return getEveryAyahAyahUrl(subfolder, surahNumber, ayahNumber);
 }
+
+export { getAyahAudioCandidateUrls };
 
 export const buildAyahAudioUrl = getAyahAudioUrl;

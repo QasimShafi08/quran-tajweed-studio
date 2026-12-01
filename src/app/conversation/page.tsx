@@ -38,7 +38,7 @@ import {
 } from '../../lib/arabic/conversationStore';
 import { loadFsrsDeck, saveFsrsDeck } from '../../lib/arabic/fsrsEngine';
 import { segmentCliticsOffline } from '../../lib/arabic/morphologyService';
-import { formatMicErrorMessage, unlockWebAudio } from '../../lib/audio/iosUnlock';
+import { formatMicErrorMessage, playAudioUrlSync, unlockWebAudio } from '../../lib/audio/iosUnlock';
 import { useVoiceRecorder } from '../../lib/audio/useVoiceRecorder';
 
 interface DialogueLogEntry {
@@ -192,15 +192,12 @@ export default function ConversationStudioPage() {
     const url = recorder.recordingData?.url;
     if (!url) return;
 
-    if (audioPlaybackRef.current) {
-      audioPlaybackRef.current.pause();
-    }
-    const audio = new Audio(url);
-    audioPlaybackRef.current = audio;
     setIsPlayingTake(true);
-    audio.onended = () => setIsPlayingTake(false);
-    audio.onerror = () => setIsPlayingTake(false);
-    audio.play().catch(() => setIsPlayingTake(false));
+    audioPlaybackRef.current = playAudioUrlSync(url, {
+      onEnded: () => setIsPlayingTake(false),
+      onError: () => setIsPlayingTake(false),
+      onBlocked: () => setIsPlayingTake(false),
+    });
   };
 
   const handleSaveToFsrs = (params: {
@@ -321,7 +318,7 @@ export default function ConversationStudioPage() {
             </div>
             <div className="px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px]">
               <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                FSRS Saved
+                Saved Phrases
               </div>
               <div className="text-base font-mono font-bold tabular-nums">
                 {fluencySummary.savedPhrasesCount}
@@ -764,7 +761,7 @@ export default function ConversationStudioPage() {
                         className="px-3 py-2.5 min-h-[44px] inline-flex items-center gap-1.5 text-xs font-mono border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px]"
                       >
                         <BookmarkPlus className="w-3.5 h-3.5" />
-                        <span>Save Full Reply to FSRS</span>
+                        <span>Save Phrase to Review</span>
                       </button>
 
                       <button
