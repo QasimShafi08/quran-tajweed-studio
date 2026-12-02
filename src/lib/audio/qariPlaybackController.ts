@@ -1,0 +1,209 @@
+'use client';
+
+// ============================================================================
+// lib/audio/qariPlaybackController.ts — Centralized Singleton Qari Playback
+// Handles synchronous click-stack unlock, 2.5s timeout + onerror failover,
+// loadedmetadata phrase seeking, and continuous Mushaf auto-advance.
+// ============================================================================
+
+import toast from 'react-hot-toast';
+import { getSharedAudioElement, unlockAudioSync, stopSharedAudio } from './iosUnlock';
+import { getAyahAudioCandidateUrls } from './qariAudioResolver';
+
+const FAILOVER_TIMEOUT_MS = 2500;
+
+export interface PlayQariAyahOptions {
+  reciterIdOrSlug?: string;
+  surah: number;
+  ayah: number;
+  playbackRate?: number;
+  volume?: number;
+  sliceRatio?: { startRatio: number; endRatio: number };
+  showOfflineToast?: boolean;
+  onLoading?: (loading: boolean) => void;
+  onPlaying?: () => void;
+  onEnded?: () => void;
+  onBlocked?: () => void;
+  onError?: (message: string) => void;
+  onMetadata?: (duration: number) => void;
+  onTimeUpdate?: (currentTime: number, duration: number) => void;
+}
+
+let activeControllerSessionId = 0;
+let activeFailoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearFailoverTimer() {
+  if (activeFailoverTimer) {
+    clearTimeout(activeFailoverTimer);
+    activeFailoverTimer = null;
+  }
+}
+
+export function stopQariPlayback(): void {
+  activeControllerSessionId += 1;
+  clearFailoverTimer();
+  stopSharedAudio();
+}
+
+/**
+ * Synchronously starts Qari ayah playback on the singleton HTMLAudioElement
+ * inside the user's click handler, with 2.5s timeout + onerror failover across
+ * verified EveryAyah, Islamic Network, and QuranCDN sources.
+ */
+export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement | null {
+  unlockAudioSync();
+  const el = getSharedAudioElement();
+  if (!el) {
+    const msg = 'Audio playback is unavailable in this environment.';
+    options.onError?.(msg);
+    return null;
+  }
+
+  const sessionId = ++activeControllerSessionId;
+  clearFailoverTimer();
+
+  const candidates = getAyahAudioCandidateUrls(
+    options.reciterIdOrSlug ?? 'Husary_128kbps',
+    options.surah,
+    options.ayah
+  );
+  let candidateIdx = 0;
+  let hasStartedPlaying = false;
+
+  try {
+    el.pause();
+  } catch {
+    // ignore
+  }
+
+  el.muted = false;
+  el.playbackRate = options.playbackRate ?? 1.0;
+  el.volume = options.volume ?? 1.0;
+  options.onLoading?.(true);
+
+  const offlineMsg =
+    typeof navigator !== 'undefined' && !navigator.onLine
+      ? 'Offline & ayah audio not cached yet. Connect briefly or cache Surahs for offline playback.'
+      : 'Qari audio stream timed out across all CDNs. Tap to retry.';
+
+  const advanceFailover = () => {
+    if (activeControllerSessionId !== sessionId) return;
+    clearFailoverTimer();
+    candidateIdx += 1;
+    if (candidateIdx < candidates.length) {
+      startCandidate(candidates[candidateIdx]);
+      return;
+    }
+    options.onLoading?.(false);
+    if (options.showOfflineToast) {
+      toast.error(offlineMsg, { id: 'qari-audio-offline' });
+    }
+    options.onError?.(offlineMsg);
+  };
+
+  const startCandidate = (url: string) => {
+    if (activeControllerSessionId !== sessionId) return;
+    hasStartedPlaying = false;
+    clearFailoverTimer();
+
+    // 2.5s automatic failover if a CDN stalls before audio starts playing
+    activeFailoverTimer = setTimeout(() => {
+      if (activeControllerSessionId === sessionId && !hasStartedPlaying) {
+        advanceFailover();
+      }
+    }, FAILOVER_TIMEOUT_MS);
+
+    el.src = url;
+    try {
+      el.currentTime = 0;
+    } catch {
+      // ignore if not seekable yet
+    }
+
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (activeControllerSessionId !== sessionId) return;
+            hasStartedPlaying = true;
+            clearFailoverTimer();
+            options.onLoading?.(false);
+            options.onPlaying?.();
+          })
+          .catch((err: unknown) => {
+            if (activeControllerSessionId !== sessionId) return;
+            const name = (err as { name?: string })?.name ?? '';
+            if (name === 'NotAllowedError') {
+              clearFailoverTimer();
+              options.onLoading?.(false);
+              options.onBlocked?.();
+            } else {
+              advanceFailover();
+            }
+          });
+      } else {
+        hasStartedPlaying = true;
+        clearFailoverTimer();
+        options.onLoading?.(false);
+        options.onPlaying?.();
+      }
+    } catch (err: unknown) {
+      const name = (err as { name?: string })?.name ?? '';
+      if (name === 'NotAllowedError') {
+        clearFailoverTimer();
+        options.onLoading?.(false);
+        options.onBlocked?.();
+      } else {
+        advanceFailover();
+      }
+    }
+  };
+
+  el.onloadedmetadata = () => {
+    if (activeControllerSessionId !== sessionId) return;
+    const dur = Number.isFinite(el.duration) ? el.duration : 0;
+    options.onMetadata?.(dur);
+    if (options.sliceRatio && dur > 0) {
+      try {
+        el.currentTime = Math.max(0, options.sliceRatio.startRatio * dur);
+      } catch {
+        // Fall back cleanly to playing from 0:00 if seeking is unavailable
+      }
+    }
+  };
+
+  el.onplaying = () => {
+    if (activeControllerSessionId !== sessionId) return;
+    hasStartedPlaying = true;
+    clearFailoverTimer();
+    options.onLoading?.(false);
+    options.onPlaying?.();
+  };
+
+  el.ontimeupdate = () => {
+    if (activeControllerSessionId !== sessionId) return;
+    const dur = Number.isFinite(el.duration) ? el.duration : 0;
+    options.onTimeUpdate?.(el.currentTime || 0, dur);
+    if (options.sliceRatio && dur > 0 && el.currentTime >= options.sliceRatio.endRatio * dur) {
+      el.pause();
+      el.ontimeupdate = null;
+      clearFailoverTimer();
+      options.onEnded?.();
+    }
+  };
+
+  el.onended = () => {
+    if (activeControllerSessionId !== sessionId) return;
+    el.ontimeupdate = null;
+    clearFailoverTimer();
+    options.onEnded?.();
+  };
+
+  el.onerror = () => {
+    advanceFailover();
+  };
+
+  startCandidate(candidates[0]);
+  return el;
+}

@@ -42,7 +42,7 @@ import {
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
-import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -628,9 +628,8 @@ export default function ComprehensiveTajweedTestPage() {
   const handlePlayRuleAudio = useCallback(
     (which: 'example' | 'contrast') => {
       setRefAudioError(null);
-      unlockAudioSync();
       if (playingRuleMode === which) {
-        stopSharedAudio();
+        stopQariPlayback();
         setPlayingRuleMode(null);
         return;
       }
@@ -639,11 +638,13 @@ export default function ComprehensiveTajweedTestPage() {
         which === 'contrast' && currentRuleAudio.contrastAyah
           ? currentRuleAudio.contrastAyah
           : currentRuleAudio;
-      const urls = getAyahAudioCandidateUrls('Husary_128kbps', target.surah, target.ayah);
       const total = Math.max(1, target.totalWordsInAyah);
       setPlayingRuleMode(which);
-      refAudioRef.current = playAudioUrlSync(urls[0], {
-        fallbackUrls: urls.slice(1),
+      refAudioRef.current = playQariAyahSync({
+        reciterIdOrSlug: 'Husary_128kbps',
+        surah: target.surah,
+        ayah: target.ayah,
+        showOfflineToast: true,
         sliceRatio:
           exampleSliceMode === 'phrase'
             ? {
@@ -657,9 +658,9 @@ export default function ComprehensiveTajweedTestPage() {
           setPlayingRuleMode(null);
           setRefAudioError('Playback blocked by browser autoplay policy—tap Hear Rule Example again.');
         },
-        onError: () => {
+        onError: (msg) => {
           setPlayingRuleMode(null);
-          setRefAudioError('Al-Husary audio stream unavailable right now.');
+          setRefAudioError(msg);
         },
       });
     },
@@ -668,20 +669,22 @@ export default function ComprehensiveTajweedTestPage() {
 
   const toggleReferenceAudio = useCallback(() => {
     setRefAudioError(null);
-    unlockAudioSync();
     if (isPlayingRef) {
       refAudioRef.current?.pause();
-      stopSharedAudio();
+      stopQariPlayback();
       setIsPlayingRef(false);
       return;
     }
-    const url = getEveryAyahHusaryUrl(currentStage.surah, currentStage.ayah);
     setIsPlayingRef(true);
-    refAudioRef.current = playAudioUrlSync(url, {
+    refAudioRef.current = playQariAyahSync({
+      reciterIdOrSlug: 'Husary_128kbps',
+      surah: currentStage.surah,
+      ayah: currentStage.ayah,
+      showOfflineToast: true,
       onEnded: () => setIsPlayingRef(false),
-      onError: () => {
+      onError: (msg) => {
         setIsPlayingRef(false);
-        setRefAudioError('Al-Husary audio stream unavailable right now.');
+        setRefAudioError(msg);
       },
       onBlocked: () => {
         setIsPlayingRef(false);

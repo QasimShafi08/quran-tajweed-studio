@@ -20,6 +20,10 @@ export function getSharedAudioElement(): HTMLAudioElement | null {
     audio.setAttribute('webkit-playsinline', 'true');
     audio.preload = 'auto';
     audio.crossOrigin = 'anonymous';
+    audio.style.display = 'none';
+    if (document.body) {
+      document.body.appendChild(audio);
+    }
     sharedAudioElement = audio;
   }
   return sharedAudioElement;

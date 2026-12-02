@@ -27,6 +27,7 @@ import {
   computeIbtidaResumptionIndex,
   shouldShowIbtidaGuidance,
   stripOpeningBasmalahFromAyah,
+  resolvePhraseAnchoredWordIndex,
   type DetectedTajweedRule,
   type TajweedRuleFamily,
   type FrameTelemetry,
@@ -36,9 +37,11 @@ import {
 } from '@/lib/tajweedRules';
 import { findMutashabihatForAyah, computeMutashabihDiffMask } from '@/data/mutashabihat';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import {
   getFocusedVocalStream,
   createVocalFocusChain,
+  AdaptiveRmsNormalizer,
   type VocalFocusChain,
   type MicSignalStatus,
 } from '@/lib/audio/micStreamManager';
@@ -627,10 +630,11 @@ export function VoiceRecorder({
       pcmAudioCtxRef.current = ctx;
       const chain = createVocalFocusChain(ctx, stream);
       vocalChainRef.current = chain;
+      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
-        const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+        const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
         pcmRingBufferRef.current.push(pcm16k);
         const level = chain.readSignalLevel();
         setMicLevelPct(level.percent);
@@ -809,7 +813,13 @@ export function VoiceRecorder({
               }
             }
 
-            const activeWordIdx = Math.max(0, Math.min(curWords.length - 1, decodedWords.length - 1));
+            const breathPause = Date.now() - lastWordChangeAtRef.current > 450;
+            const activeWordIdx = resolvePhraseAnchoredWordIndex(
+              curWords,
+              decodedWords.length,
+              breathPause,
+              lastObservedWordCount - 1
+            );
             const activeRules = curAnalysis.words[activeWordIdx]?.rules ?? [];
             const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
             emaRef.current = snap.ema;
@@ -1144,67 +1154,65 @@ export function VoiceRecorder({
     stopAbLoop();
     setRefAudioError(null);
     setRefAutoplayBlocked(false);
-    unlockAudioSync();
-    const refEl = refAudioElRef.current;
-    if (!refEl) return;
     if (isPlayingRef) {
-      refEl.pause();
-      refEl.ontimeupdate = null;
+      stopQariPlayback();
+      refAudioElRef.current?.pause();
       setIsPlayingRef(false);
       setRefActiveWordIdx(null);
       setRefCurrentSec(0);
-    } else {
-      refEl.currentTime = 0;
-      setRefCurrentSec(0);
-      refEl.onloadedmetadata = () => {
-        if (Number.isFinite(refEl.duration) && refEl.duration > 0) {
-          setRefDurationSec(refEl.duration);
+      return;
+    }
+
+    setRefCurrentSec(0);
+    setIsPlayingRef(true);
+    setRefActiveWordIdx(0);
+
+    const reciterSlug =
+      selectedReciter.baseUrl.replace(/\/$/, '').split('/').pop() ||
+      useAudioStore.getState().activeReciter.subfolder ||
+      'Husary_128kbps';
+
+    playQariAyahSync({
+      reciterIdOrSlug: reciterSlug,
+      surah: surahNumber,
+      ayah: ayahNumber,
+      showOfflineToast: true,
+      onMetadata: (dur) => {
+        if (dur > 0) setRefDurationSec(dur);
+      },
+      onTimeUpdate: (time, dur) => {
+        setRefCurrentSec(time);
+        if (dur > 0) {
+          if (refDurationSec <= 0) setRefDurationSec(dur);
+          setRefActiveWordIdx(findWordIndexAtTime(estimatedWordTimings, time));
         }
-      };
-      refEl.ontimeupdate = () => {
-        setRefCurrentSec(refEl.currentTime || 0);
-        if (Number.isFinite(refEl.duration) && refEl.duration > 0) {
-          if (refDurationSec <= 0) setRefDurationSec(refEl.duration);
-          setRefActiveWordIdx(findWordIndexAtTime(estimatedWordTimings, refEl.currentTime));
-        }
-      };
-      refEl.onended = () => {
-        refEl.ontimeupdate = null;
+      },
+      onPlaying: () => {
+        setIsPlayingRef(true);
+        setRefAutoplayBlocked(false);
+      },
+      onEnded: () => {
         setIsPlayingRef(false);
         setRefActiveWordIdx(null);
         setRefCurrentSec(0);
         if (autoShadowRef.current) startTake();
-      };
-      refEl.onerror = () => {
-        refEl.ontimeupdate = null;
+      },
+      onBlocked: () => {
+        setIsPlayingRef(false);
+        setRefActiveWordIdx(null);
+        setRefCurrentSec(0);
+        setRefAutoplayBlocked(true);
+        setRefAudioError('Playback blocked by browser autoplay policy—tap Play again.');
+      },
+      onError: (msg) => {
         setIsPlayingRef(false);
         setRefActiveWordIdx(null);
         setRefCurrentSec(0);
         setRefAutoplayBlocked(false);
-        setRefAudioError('Reference audio unavailable for this ayah.');
-      };
-      refEl
-        .play()
-        .then(() => {
-          setIsPlayingRef(true);
-          setRefActiveWordIdx(0);
-          setRefAutoplayBlocked(false);
-        })
-        .catch((err: unknown) => {
-          refEl.ontimeupdate = null;
-          setIsPlayingRef(false);
-          setRefActiveWordIdx(null);
-          setRefCurrentSec(0);
-          const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: string }).name) : '';
-          if (name === 'NotAllowedError') {
-            setRefAutoplayBlocked(true);
-            setRefAudioError('Playback blocked by browser autoplay policy—tap Play again.');
-          } else {
-            setRefAudioError('Could not start reference playback.');
-          }
-        });
-    }
-  }, [estimatedWordTimings, isPlayingRef, refDurationSec, startTake]);
+        setRefAudioError(msg);
+      },
+    });
+  }, [ayahNumber, estimatedWordTimings, isPlayingRef, refDurationSec, selectedReciter.baseUrl, startTake, surahNumber]);
 
   // Track elapsed recording time smoothly for DualTimingTracker & Pace Ghost
   useEffect(() => {

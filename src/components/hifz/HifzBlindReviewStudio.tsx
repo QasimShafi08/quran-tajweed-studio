@@ -26,9 +26,14 @@ import {
 } from '@/lib/hifz/hifzReviewEngine';
 import { fetchSurah, fetchSurahList } from '@/lib/api/quran';
 import { useQuranStore } from '@/store/quranStore';
-import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
-import { playAudioUrlSync, stopSharedAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
-import { getFocusedVocalStream, createVocalFocusChain, type VocalFocusChain } from '@/lib/audio/micStreamManager';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
+import { formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import {
+  getFocusedVocalStream,
+  createVocalFocusChain,
+  AdaptiveRmsNormalizer,
+  type VocalFocusChain,
+} from '@/lib/audio/micStreamManager';
 import { getTajweedModel } from '@/lib/quranlab/client';
 import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState } from '@/lib/tajweedRules';
 import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
@@ -145,7 +150,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
 
     return () => {
       window.removeEventListener(HIFZ_UPDATED_EVENT, onUpdate);
-      stopSharedAudio();
+      stopQariPlayback();
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     };
   }, []);
@@ -243,7 +248,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     setOnnxTranscript('');
     pcmChunksRef.current = [];
     onnxInFlightRef.current = false;
-    stopSharedAudio();
+    stopQariPlayback();
     setIsPlayingQari(false);
 
     const useOnnx = isOnnxAsrEnabled();
@@ -294,17 +299,23 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             );
             setMutashabihatAlert(jump);
           }
-        } catch {
-          // Graceful fallback to TajweedFormer aligner
+        } catch (onnxErr) {
+          // Graceful fallback to TajweedFormer syllable/VAD aligner
+          const msg =
+            onnxErr instanceof Error
+              ? onnxErr.message
+              : 'ONNX ASR unavailable — continuing with local syllable/VAD aligner.';
+          setErrorMsg(msg);
         } finally {
           onnxInFlightRef.current = false;
         }
       };
 
+      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
-        const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+        const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
         if (useOnnx) {
           pcmChunksRef.current.push(new Float32Array(pcm16k));
           sampleCountSinceAsr += pcm16k.length;
@@ -409,23 +420,25 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
   const handleHearQari = () => {
     setErrorMsg(null);
     if (isPlayingQari) {
-      stopSharedAudio();
+      stopQariPlayback();
       setIsPlayingQari(false);
       return;
     }
-    const urls = getAyahAudioCandidateUrls('Husary_128kbps', selectedSurah, ayahStart);
     setIsPlayingQari(true);
-    playAudioUrlSync(urls[0], {
-      fallbackUrls: urls.slice(1),
+    playQariAyahSync({
+      reciterIdOrSlug: 'Husary_128kbps',
+      surah: selectedSurah,
+      ayah: ayahStart,
+      showOfflineToast: true,
       onPlaying: () => setIsPlayingQari(true),
       onEnded: () => setIsPlayingQari(false),
       onBlocked: () => {
         setIsPlayingQari(false);
         setErrorMsg('Playback blocked by browser autoplay policy—tap Hear Qari again.');
       },
-      onError: () => {
+      onError: (msg) => {
         setIsPlayingQari(false);
-        setErrorMsg('Qari reference stream unavailable right now.');
+        setErrorMsg(msg);
       },
     });
   };

@@ -1875,3 +1875,71 @@ export function stripOpeningBasmalahFromAyah(
   }
   return text;
 }
+
+export interface WaqfClauseSpan {
+  clauseIndex: number;
+  startWordIndex: number;
+  endWordIndex: number; // inclusive
+  words: string[];
+}
+
+/**
+ * Splits a multi-clause ayah (such as Surah Al-Mulk 67:1-30) at Mushaf Waqf
+ * stop signs (قلى, ج, صلى, مـ, ۛ) so syllable-envelope alignment can anchor
+ * and reset cleanly after every natural breath pause.
+ */
+export function splitAyahIntoWaqfClauses(words: string[]): WaqfClauseSpan[] {
+  if (words.length === 0) return [];
+  const waqfMap = detectWaqfMarksInAyah(words);
+  const clauses: WaqfClauseSpan[] = [];
+  let start = 0;
+
+  for (let i = 0; i < words.length; i++) {
+    const ann = waqfMap.get(i);
+    const isBreak = ann && ann.recommendation !== 'forbid_stop' && i < words.length - 1;
+    if (isBreak) {
+      clauses.push({
+        clauseIndex: clauses.length,
+        startWordIndex: start,
+        endWordIndex: i,
+        words: words.slice(start, i + 1),
+      });
+      start = i + 1;
+    }
+  }
+
+  if (start < words.length) {
+    clauses.push({
+      clauseIndex: clauses.length,
+      startWordIndex: start,
+      endWordIndex: words.length - 1,
+      words: words.slice(start),
+    });
+  }
+
+  return clauses;
+}
+
+/**
+ * Resolves the active word index using clause-anchored alignment: when a breath
+ * pause is detected near a Waqf boundary, snaps to the start of the next clause
+ * so cascading word-index drift does not propagate through the rest of the ayah.
+ */
+export function resolvePhraseAnchoredWordIndex(
+  words: string[],
+  decodedWordCount: number,
+  breathPauseDetected: boolean,
+  lastAnchoredIndex: number
+): number {
+  if (words.length === 0) return 0;
+  const rawIdx = Math.max(0, Math.min(words.length - 1, decodedWordCount - 1));
+  if (!breathPauseDetected) return rawIdx;
+
+  const clauses = splitAyahIntoWaqfClauses(words);
+  for (const c of clauses) {
+    if (c.startWordIndex > lastAnchoredIndex && Math.abs(c.startWordIndex - rawIdx) <= 2) {
+      return c.startWordIndex;
+    }
+  }
+  return rawIdx;
+}

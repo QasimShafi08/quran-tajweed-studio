@@ -219,3 +219,68 @@ export function createVocalFocusChain(
     },
   };
 }
+
+export interface AdaptiveRmsNormalizerOptions {
+  targetRms?: number;
+  maxGain?: number;
+  noiseFloorRms?: number;
+}
+
+/**
+ * Real-time adaptive RMS input normalizer for 16 kHz PCM frames.
+ * Boosts quiet laptop/desk microphones up to `maxGain` (default 3.0x) toward
+ * `targetRms` (default 0.18) while ignoring room noise below `noiseFloorRms`.
+ */
+export class AdaptiveRmsNormalizer {
+  private readonly targetRms: number;
+  private readonly maxGain: number;
+  private readonly noiseFloorRms: number;
+  private smoothedRms = 0;
+  private currentGain = 1.0;
+
+  constructor(options: AdaptiveRmsNormalizerOptions = {}) {
+    this.targetRms = options.targetRms ?? 0.18;
+    this.maxGain = options.maxGain ?? 3.0;
+    this.noiseFloorRms = options.noiseFloorRms ?? 0.004;
+  }
+
+  process(frame: Float32Array): Float32Array {
+    if (frame.length === 0) return frame;
+
+    let sumSq = 0;
+    for (let i = 0; i < frame.length; i++) {
+      const s = frame[i];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / frame.length);
+
+    // Fast attack, slow release envelope
+    const alpha = rms > this.smoothedRms ? 0.35 : 0.08;
+    this.smoothedRms = this.smoothedRms === 0 ? rms : this.smoothedRms * (1 - alpha) + rms * alpha;
+
+    const desiredGain =
+      this.smoothedRms > this.noiseFloorRms
+        ? Math.min(this.maxGain, Math.max(1.0, this.targetRms / this.smoothedRms))
+        : 1.0;
+
+    this.currentGain = this.currentGain * 0.8 + desiredGain * 0.2;
+
+    if (this.currentGain <= 1.02) return frame;
+
+    const out = new Float32Array(frame.length);
+    for (let i = 0; i < frame.length; i++) {
+      const amplified = frame[i] * this.currentGain;
+      // Soft-knee limiting above 0.85 to preserve consonant transients without clipping
+      out[i] =
+        Math.abs(amplified) > 0.85
+          ? Math.sign(amplified) * (0.85 + 0.13 * Math.tanh((Math.abs(amplified) - 0.85) / 0.15))
+          : amplified;
+    }
+    return out;
+  }
+
+  reset(): void {
+    this.smoothedRms = 0;
+    this.currentGain = 1.0;
+  }
+}

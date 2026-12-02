@@ -161,7 +161,8 @@ export function getAyahAudioCandidateUrls(
   candidates.push(
     getEveryAyahAyahUrl('Husary_128kbps', surahNumber, ayahNumber),
     getEveryAyahAyahUrl('Alafasy_128kbps', surahNumber, ayahNumber),
-    getIslamicNetworkAyahUrl('ar.alafasy', surahNumber, ayahNumber)
+    getIslamicNetworkAyahUrl('ar.alafasy', surahNumber, ayahNumber),
+    `https://audio.qurancdn.com/Alafasy/mp3/${String(Math.max(1, Math.min(114, surahNumber))).padStart(3, '0')}${String(Math.max(1, ayahNumber)).padStart(3, '0')}.mp3`
   );
 
   return Array.from(new Set(candidates));

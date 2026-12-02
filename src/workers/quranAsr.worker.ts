@@ -1,9 +1,9 @@
 // ============================================================================
 // workers/quranAsr.worker.ts — 100% Browser-Local Quran ONNX ASR Web Worker
-// Model: mahmoudelwany7/whisper-base-ar-quran (Quantized ONNX, cached in CacheStorage)
+// Model: onnx-community/whisper-base (Transformers.js v3 compatible, no ConvInteger)
 // ============================================================================
 
-const MODEL_ID = 'mahmoudelwany7/whisper-base-ar-quran';
+const MODEL_ID = 'onnx-community/whisper-base';
 const TRANSFORMERS_CDN =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js';
 
@@ -25,7 +25,10 @@ async function getOrCreatePipeline(postProgress: boolean): Promise<AsrPipeline> 
       mod.env.useBrowserCache = true;
 
       const pipe = await mod.pipeline('automatic-speech-recognition', MODEL_ID, {
-        dtype: 'q8',
+        dtype: {
+          encoder_model: 'fp32',
+          decoder_model_merged: 'q4',
+        },
         device: 'wasm',
         progress_callback: (info: {
           status?: string;
@@ -58,6 +61,14 @@ async function getOrCreatePipeline(postProgress: boolean): Promise<AsrPipeline> 
   }
 }
 
+function formatAsrError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'ONNX ASR error');
+  if (raw.includes('ConvInteger') || raw.includes('ERROR_CODE: 9')) {
+    return 'ONNX WebAssembly operator error — falling back to local syllable/VAD aligner.';
+  }
+  return raw;
+}
+
 self.addEventListener('message', async (event: MessageEvent) => {
   const data = event.data as
     | { type: 'preload' }
@@ -72,7 +83,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
     } catch (err) {
       self.postMessage({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to load Quran ONNX ASR model.',
+        message: formatAsrError(err),
       });
     }
     return;
@@ -80,9 +91,13 @@ self.addEventListener('message', async (event: MessageEvent) => {
 
   if (data.type === 'transcribe') {
     try {
+      if (!(data.audio instanceof Float32Array) || data.audio.length < 800) {
+        self.postMessage({ type: 'result', id: data.id, text: '' });
+        return;
+      }
       const asr = await getOrCreatePipeline(true);
       const output = await asr(data.audio, {
-        language: 'ar',
+        language: 'arabic',
         task: 'transcribe',
         chunk_length_s: 30,
         stride_length_s: 5,
@@ -93,7 +108,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
       self.postMessage({
         type: 'error',
         id: data.id,
-        message: err instanceof Error ? err.message : 'ONNX transcription failed.',
+        message: formatAsrError(err),
       });
     }
   }
