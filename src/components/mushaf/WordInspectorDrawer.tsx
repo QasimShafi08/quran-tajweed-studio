@@ -224,6 +224,31 @@ export function WordInspectorDrawer() {
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {wordInspectorPayload.postTakeFinding && (
+            <div className="p-3.5 bg-[#B57C24]/10 dark:bg-[#B57C24]/15 border border-[#B57C24]/60 rounded-[2px] space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
+                Post-Take Harakah &amp; Makhraj Reading
+              </div>
+              <div className="text-xs font-medium text-[#A8382B] dark:text-[#F5B084]">
+                {wordInspectorPayload.postTakeFinding.summaryLabel}
+              </div>
+              <div className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82] tabular-nums">
+                Expected: {wordInspectorPayload.postTakeFinding.expectedFeature} · Detected:{' '}
+                {wordInspectorPayload.postTakeFinding.detectedFeature}
+                {wordInspectorPayload.postTakeFinding.f1Hz !== null &&
+                wordInspectorPayload.postTakeFinding.f2Hz !== null
+                  ? ` · F1/F2 ${wordInspectorPayload.postTakeFinding.f1Hz}/${wordInspectorPayload.postTakeFinding.f2Hz} Hz`
+                  : ''}
+                {wordInspectorPayload.postTakeFinding.shaddahDurationMs !== null
+                  ? ` · Shaddah ${wordInspectorPayload.postTakeFinding.shaddahDurationMs}ms`
+                  : ''}
+              </div>
+              <p className="text-xs text-[#181715] dark:text-[#EDE8DE] leading-relaxed">
+                {wordInspectorPayload.postTakeFinding.tip}
+              </p>
+            </div>
+          )}
+
           {activeTab === 'tajweed' && (
             <>
               <div className="flex items-center justify-between gap-2">

@@ -25,6 +25,8 @@ export function OnnxAsrOptInCard({
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<TilawaLoadProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const deepCheckEnabled = useAudioStore((s) => s.deepPronunciationCheckEnabled);
+  const setDeepCheckEnabled = useAudioStore((s) => s.setDeepPronunciationCheckEnabled);
 
   useEffect(() => {
     const sync = () => {
@@ -180,6 +182,31 @@ export function OnnxAsrOptInCard({
           <span>{errorMsg}</span>
         </div>
       )}
+
+      <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[11px] font-medium text-[var(--ink-primary)]">
+            Post-Take Harakah &amp; Makhraj Check
+          </div>
+          <p className="font-mono text-[10px] text-[var(--ink-secondary)]">
+            Runs After Stop — 0ms Live Lag
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={deepCheckEnabled}
+          onClick={() => setDeepCheckEnabled(!deepCheckEnabled)}
+          className={cn(
+            'shrink-0 px-2.5 py-1 border rounded-[3px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer',
+            deepCheckEnabled
+              ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E] font-semibold'
+              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
+          )}
+        >
+          {deepCheckEnabled ? 'Active' : 'Off'}
+        </button>
+      </div>
     </div>
   );
 }

@@ -22,6 +22,11 @@ import {
   type MutashabihatJumpAlert,
   type MutashabihatEntryLike,
 } from './quranWordAligner';
+import {
+  analyzePostTakePronunciation,
+  type PostTakePronunciationReport,
+  type WordFormantProfile,
+} from './postTakePronunciationAnalyzer';
 
 export const TAJWEED_WEAKNESS_STORAGE_KEY = 'quranlab_tajweed_weakness_log_v1';
 
@@ -75,6 +80,7 @@ export interface UnifiedRecitationEvaluation {
   crossReferencedFindings: CrossReferencedWordFinding[];
   lahnJaliFindings: CrossReferencedWordFinding[];
   lahnKhafiNotes: CrossReferencedWordFinding[];
+  postTakePronunciationReport: PostTakePronunciationReport | null;
   mutashabihatAlert: MutashabihatJumpAlert | null;
   ibtidaGuidance: IbtidaRecommendation | null;
   flaggedWeakness: TajweedWeaknessAction | null;
@@ -120,6 +126,10 @@ export interface EvaluateRecitationTakeParams {
   tilawaTrackingState?: TilawaSessionTrackingState;
   timedTelemetrySamples?: TimedFrameTelemetrySample[];
   tajweedFormerFlagsByWord?: Record<number, TajweedFormerWordFlags>;
+  deepPronunciationCheckEnabled?: boolean;
+  isLiveRecordingTick?: boolean;
+  postTakePcm16k?: Float32Array;
+  syntheticWordFormants?: Record<number, WordFormantProfile>;
 }
 
 export function extractFirstLahnJaliLetterDiff(
@@ -208,6 +218,21 @@ export function evaluateRecitationTake(
   const lahnJaliFindings = crossReferencedFindings.filter((f) => f.severity === 'lahn_jali');
   const lahnKhafiNotes = crossReferencedFindings.filter((f) => f.severity === 'lahn_khafi');
 
+  const postTakePronunciationReport =
+    !params.isLiveRecordingTick &&
+    params.deepPronunciationCheckEnabled !== false &&
+    (params.postTakePcm16k || params.syntheticWordFormants)
+      ? analyzePostTakePronunciation({
+          pcm16k: params.postTakePcm16k,
+          expectedWords: params.expectedWords,
+          surahNumber: params.surahNumber,
+          ayahNumber: params.ayahNumber,
+          wordTimeSpansMs: params.tilawaTrackingState?.wordTimeSpansMs,
+          syntheticWordFormants: params.syntheticWordFormants,
+          tajweedFormerFlagsByWord: params.tajweedFormerFlagsByWord,
+        })
+      : null;
+
   let flaggedWeakness: TajweedWeaknessAction | null = null;
   if (letterDiffs.length > 0) {
     const firstDiff = letterDiffs[0];
@@ -278,6 +303,7 @@ export function evaluateRecitationTake(
     crossReferencedFindings,
     lahnJaliFindings,
     lahnKhafiNotes,
+    postTakePronunciationReport,
     mutashabihatAlert,
     ibtidaGuidance,
     flaggedWeakness,

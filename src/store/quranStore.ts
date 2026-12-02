@@ -14,6 +14,7 @@ import type {
   BookmarkEntry,
   ReadingProgress,
 } from '@/types/quran';
+import type { PostTakeWordPronunciationFinding } from '@/lib/audio/postTakePronunciationAnalyzer';
 
 export type DisplayMode = 'continuous' | 'ayah' | 'page';
 export type QuranFontSize = 'sm' | 'md' | 'lg' | 'xl';
@@ -52,6 +53,7 @@ export interface QuranState {
     translation?: string;
     initialRuleKind?: string | null;
     wordObj?: QuranWord;
+    postTakeFinding?: PostTakeWordPronunciationFinding | null;
   } | null;
 
   // User History & Bookmarks
@@ -106,6 +108,7 @@ export interface QuranState {
     translation?: string;
     initialRuleKind?: string | null;
     wordObj?: QuranWord;
+    postTakeFinding?: PostTakeWordPronunciationFinding | null;
   }) => void;
   closeWordInspector: () => void;
 

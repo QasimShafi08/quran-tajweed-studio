@@ -9,6 +9,8 @@ import Link from 'next/link';
 import { Volume2, Square, Trash2 } from 'lucide-react';
 import type { MistakeAudioSnippet } from '@/lib/offline/storage';
 import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
+import type { PostTakePronunciationReport } from '@/lib/audio/postTakePronunciationAnalyzer';
+import { useQuranStore } from '@/store/quranStore';
 
 export interface MaddFlag {
   ruleName: string;
@@ -199,16 +201,73 @@ export interface RecitationFeedbackCardProps {
   masterDuration: number;
   userDuration: number;
   mistakeSnippets?: MistakeAudioSnippet[];
+  postTakeReport?: PostTakePronunciationReport | null;
   reciterSubfolder?: string;
   onRetry?: () => void;
   onSaveProgress?: () => void;
 }
+
+export const PostTakePronunciationBreakdown: React.FC<{
+  report: PostTakePronunciationReport | null;
+}> = ({ report }) => {
+  const openWordInspector = useQuranStore((s) => s.openWordInspector);
+  if (!report || report.analyzedWordsCount === 0) return null;
+
+  return (
+    <div className="space-y-2.5 pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10px] uppercase font-mono tracking-widest text-[#B57C24]">
+          Deep Pronunciation &amp; Harakah Breakdown
+        </span>
+        <span className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82] tabular-nums">
+          {report.cleanWordsCount}/{report.analyzedWordsCount} clean · F1/F2 {report.speakerBaseline.f1MeanHz}/{report.speakerBaseline.f2MeanHz} Hz
+        </span>
+      </div>
+
+      {report.flaggedWords.length === 0 ? (
+        <div className="p-2.5 bg-[#236B4E]/10 border border-[#236B4E]/30 rounded-[2px] font-mono text-[11px] text-[#236B4E]">
+          All {report.analyzedWordsCount} words passed post-take Harakah vowel &amp; Shaddah posture checks.
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {report.flaggedWords.map((finding) => (
+            <button
+              key={finding.wordIndex}
+              type="button"
+              onClick={() =>
+                openWordInspector({
+                  arabicWord: finding.arabicWord,
+                  surahNumber: report.surahNumber,
+                  ayahNumber: report.ayahNumber,
+                  wordIndex: finding.wordIndex,
+                  postTakeFinding: finding,
+                })
+              }
+              className="w-full text-left p-2.5 bg-[#B57C24]/10 dark:bg-[#B57C24]/15 border border-[#B57C24]/50 hover:border-[#A8382B] rounded-[2px] transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-medium text-[#A8382B] dark:text-[#F5B084]">
+                  {finding.summaryLabel}
+                </span>
+                <span className="font-mono text-[9px] uppercase tracking-wider text-[#B57C24] shrink-0">
+                  Inspect →
+                </span>
+              </div>
+              <p className="text-[11px] text-[#635E56] dark:text-[#968E82]">{finding.tip}</p>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const RecitationFeedbackCard: React.FC<RecitationFeedbackCardProps> = ({
   analysis,
   masterDuration,
   userDuration,
   mistakeSnippets = [],
+  postTakeReport = null,
   reciterSubfolder,
   onRetry,
   onSaveProgress,
@@ -354,6 +413,8 @@ export const RecitationFeedbackCard: React.FC<RecitationFeedbackCardProps> = ({
           </div>
         </div>
       )}
+
+      <PostTakePronunciationBreakdown report={postTakeReport} />
 
       {/* Pedagogical Guidance */}
       <div className="p-3.5 bg-[#F6F3EC] dark:bg-[#121110] border-l-2 border-[#B57C24] space-y-1">

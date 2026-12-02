@@ -71,7 +71,11 @@ import { cn } from '@/lib/utils';
 import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { PitchContourChart, type PitchComparisonData } from './PitchContourChart';
-import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
+import {
+  MistakeSnippetCompareList,
+  PostTakePronunciationBreakdown,
+} from '@/components/coach/RecitationFeedbackCard';
+import type { PostTakePronunciationReport } from '@/lib/audio/postTakePronunciationAnalyzer';
 import { saveMistakeSnippet, type MistakeAudioSnippet } from '@/lib/offline/storage';
 import {
   extractPitchFromBlob,
@@ -293,6 +297,7 @@ export function VoiceRecorder({
   // Calibrated feedback engine output
   const [engineResult, setEngineResult] = useState<EngineResult | null>(null);
   const [noCalibrationNote, setNoCalibrationNote] = useState(false);
+  const [postTakeReport, setPostTakeReport] = useState<PostTakePronunciationReport | null>(null);
   const [sampleClips, setSampleClips] = useState<readonly TajweedClip[]>([]);
 
   // Master reciter imitation & pitch contour overlay
@@ -1024,13 +1029,25 @@ export function VoiceRecorder({
                   reasons,
                 };
               }
-              evaluateRecitationTake({
+              const takeEndMs = pcmRingBufferRef.current.currentElapsedMs;
+              const takePcm =
+                !fromClip && pcmRingBufferRef.current.totalSamplesPushed > 1600
+                  ? pcmRingBufferRef.current.sliceAroundMs(
+                      (takeStartElapsedMs + takeEndMs) / 2,
+                      Math.max(400, takeEndMs - takeStartElapsedMs)
+                    )
+                  : undefined;
+              const postEval = evaluateRecitationTake({
                 expectedWords: curWords,
                 surahNumber,
                 ayahNumber: curAyah,
                 tilawaTrackingState: tilawaTrackRef.current,
                 tajweedFormerFlagsByWord,
+                deepPronunciationCheckEnabled: useAudioStore.getState().deepPronunciationCheckEnabled,
+                isLiveRecordingTick: false,
+                postTakePcm16k: takePcm,
               });
+              setPostTakeReport(postEval.postTakePronunciationReport);
 
               const wordCount = Math.max(curWords.length, result.words.length);
               const spokenCutoff =
@@ -2604,6 +2621,10 @@ export function VoiceRecorder({
                         })}
                     </div>
                   </details>
+                )}
+
+                {isFinalTake && postTakeReport && (
+                  <PostTakePronunciationBreakdown report={postTakeReport} />
                 )}
 
                 {takeMistakeSnippets.length > 0 && (

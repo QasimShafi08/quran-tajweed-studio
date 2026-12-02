@@ -48,6 +48,7 @@ export interface AudioState {
   autoplayBlocked: boolean;
   autoAdvance: boolean;
   neuralAsrEnabled: boolean;
+  deepPronunciationCheckEnabled: boolean;
   repeatMode: RepeatMode;
   ayahRepeatTarget: AyahRepeatTarget;
   ayahRepeatRemaining: number;
@@ -79,6 +80,7 @@ export interface AudioState {
   setLoopMode: (mode: LoopMode) => void;
   setAutoAdvance: (autoAdvance: boolean) => void;
   setNeuralAsrEnabled: (enabled: boolean) => void;
+  setDeepPronunciationCheckEnabled: (enabled: boolean) => void;
   setRepeatMode: (mode: RepeatMode) => void;
   setAyahRepeatTarget: (target: AyahRepeatTarget) => void;
   consumeAyahRepeat: () => boolean;
@@ -108,6 +110,7 @@ export const useAudioStore = create<AudioState>()(
       autoplayBlocked: false,
       autoAdvance: true,
       neuralAsrEnabled: typeof window !== 'undefined' ? isOnnxAsrEnabled() : false,
+      deepPronunciationCheckEnabled: true,
       repeatMode: 'off',
       ayahRepeatTarget: 1,
       ayahRepeatRemaining: 0,
@@ -153,6 +156,8 @@ export const useAudioStore = create<AudioState>()(
         setOnnxAsrEnabled(enabled);
         set({ neuralAsrEnabled: enabled });
       },
+      setDeepPronunciationCheckEnabled: (enabled) =>
+        set({ deepPronunciationCheckEnabled: enabled }),
       setRepeatMode: (repeatMode) =>
         set({
           repeatMode,
