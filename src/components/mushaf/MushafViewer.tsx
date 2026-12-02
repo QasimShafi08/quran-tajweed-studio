@@ -76,6 +76,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
   const {
     currentAyah: audioCurrentAyah,
     currentSurah: audioCurrentSurah,
+    liveRecitedWord,
     isPlaying,
     play,
     setCurrentTrack,
@@ -125,10 +126,12 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     }
   }, [wordsMap, setWordByWordForAyah]);
 
-  // Synchronize active reciting Ayah scroll (from AudioPlayer or live multi-ayah rollover)
+  // Synchronize active reciting Ayah scroll (from AudioPlayer, live multi-ayah rollover, or liveRecitedWord)
   useEffect(() => {
     const activeTarget =
-      externalActiveAyah ?? (audioCurrentSurah === surahNumber ? audioCurrentAyah : null);
+      (liveRecitedWord?.surah === surahNumber ? liveRecitedWord.ayah : null) ??
+      externalActiveAyah ??
+      (audioCurrentSurah === surahNumber ? audioCurrentAyah : null);
     if (activeTarget) {
       setActiveAyahFocusIndex(activeTarget);
       setSelectedAyah(activeTarget);
@@ -137,7 +140,15 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
         targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
-  }, [audioCurrentSurah, audioCurrentAyah, externalActiveAyah, surahNumber, setSelectedAyah]);
+  }, [
+    audioCurrentSurah,
+    audioCurrentAyah,
+    externalActiveAyah,
+    liveRecitedWord?.surah,
+    liveRecitedWord?.ayah,
+    surahNumber,
+    setSelectedAyah,
+  ]);
 
   const translationsLookup = useMemo(() => {
     if (!data?.translations) return new Map<number, string>();

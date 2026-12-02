@@ -12,6 +12,7 @@ import {
   type DetectedTajweedRule,
 } from '@/lib/tajweedRules';
 import { useQuranStore } from '@/store/quranStore';
+import { useAudioStore, getMushafWordHighlightState } from '@/store/audioStore';
 
 export interface TajweedWordProps {
   word: QuranWord;
@@ -41,6 +42,13 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
   const [selectedRule, setSelectedRule] = useState<DetectedTajweedRule | null>(null);
 
   const { showTajweed, openWordInspector } = useQuranStore();
+  const liveRecitedWord = useAudioStore((s) => s.liveRecitedWord);
+  const highlightState = getMushafWordHighlightState(
+    liveRecitedWord,
+    surahNumber,
+    ayahNumber,
+    wordIndex
+  );
 
   const detectedRules = useMemo(
     () =>
@@ -81,6 +89,14 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
         onClick={handleWordClick}
         className={`font-quran inline-block min-h-[44px] px-1 py-1.5 rounded-[2px] transition-colors duration-150 cursor-pointer select-text hover:bg-[#EFECE3] dark:hover:bg-[#1A1816] ${
           isAyahActive ? 'font-medium' : ''
+        } ${
+          highlightState === 'error'
+            ? 'border-b-2 border-[#A8382B] bg-[#A8382B]/15 text-[#A8382B]'
+            : highlightState === 'active'
+            ? 'border-b-2 border-[#236B4E] bg-[#B57C24]/20 text-[#181715] dark:text-[#FAF8F2]'
+            : highlightState === 'recited'
+            ? 'text-[#236B4E]/85 dark:text-[#6EE7B7]/85'
+            : ''
         } ${
           showComprehension
             ? comprehensionStatus === 'mastered'

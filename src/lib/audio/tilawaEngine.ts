@@ -7,6 +7,7 @@
 // ============================================================================
 
 import type { Tilawa, LoadProgress } from '@tilawa/core/web';
+import { useAudioStore } from '@/store/audioStore';
 
 export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
 export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
@@ -114,4 +115,24 @@ export async function closeTilawaSession(session: TilawaSessionHandle | null): P
       // ignore dispose errors
     }
   }
+}
+
+/**
+ * Forwards Tilawa `position` and `checker` events directly into `audioStore.setLiveRecitedWord`
+ * with zero 400ms batching delay so Mushaf word highlights and ayah auto-scroll update immediately.
+ */
+export function forwardTilawaPositionToStore(
+  ev: TilawaEngineEvent,
+  flaggedErrorIndices: number[] = []
+): void {
+  if (ev.type !== 'position') return;
+  const top = ev.observed?.[0];
+  if (!top?.word) return;
+  useAudioStore.getState().setLiveRecitedWord({
+    surah: top.word.surah,
+    ayah: top.word.ayah,
+    wordIndex: Math.max(0, top.word.word - 1),
+    confidence: top.confidence,
+    flaggedErrorIndices,
+  });
 }

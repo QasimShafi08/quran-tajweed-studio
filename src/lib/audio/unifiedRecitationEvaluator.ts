@@ -269,6 +269,33 @@ export interface TilawaTrackedMistake {
   confidence: number;
 }
 
+export interface LiveRecitedWordLike {
+  surah: number;
+  ayah: number;
+  wordIndex: number;
+  confidence: number;
+  flaggedErrorIndices?: number[];
+}
+
+export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
+
+export function getMushafWordHighlightState(
+  liveRecitedWord: LiveRecitedWordLike | null,
+  surahNumber: number,
+  ayahNumber: number,
+  wordIndex: number
+): MushafWordHighlightState {
+  if (!liveRecitedWord || liveRecitedWord.surah !== surahNumber) return 'idle';
+  if (liveRecitedWord.ayah === ayahNumber) {
+    if (liveRecitedWord.flaggedErrorIndices?.includes(wordIndex)) return 'error';
+    if (wordIndex === liveRecitedWord.wordIndex) return 'active';
+    if (wordIndex < liveRecitedWord.wordIndex) return 'recited';
+    return 'idle';
+  }
+  if (ayahNumber < liveRecitedWord.ayah) return 'recited';
+  return 'idle';
+}
+
 export interface TilawaSessionTrackingState {
   trackerState: TilawaTrackerMode;
   activeWordRef: TilawaWordRefLike | null;

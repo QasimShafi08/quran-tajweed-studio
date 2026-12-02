@@ -13,6 +13,33 @@ export type LoopMode = 'none' | 'ayah' | 'surah';
 export type RepeatMode = 'off' | 'ayah' | 'surah';
 export type AyahRepeatTarget = 1 | 3 | 'infinite';
 
+export interface LiveRecitedWord {
+  surah: number;
+  ayah: number;
+  wordIndex: number; // 0-based within ayah
+  confidence: number;
+  flaggedErrorIndices?: number[];
+}
+
+export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
+
+export function getMushafWordHighlightState(
+  liveRecitedWord: LiveRecitedWord | null,
+  surahNumber: number,
+  ayahNumber: number,
+  wordIndex: number
+): MushafWordHighlightState {
+  if (!liveRecitedWord || liveRecitedWord.surah !== surahNumber) return 'idle';
+  if (liveRecitedWord.ayah === ayahNumber) {
+    if (liveRecitedWord.flaggedErrorIndices?.includes(wordIndex)) return 'error';
+    if (wordIndex === liveRecitedWord.wordIndex) return 'active';
+    if (wordIndex < liveRecitedWord.wordIndex) return 'recited';
+    return 'idle';
+  }
+  if (ayahNumber < liveRecitedWord.ayah) return 'recited';
+  return 'idle';
+}
+
 export interface AudioState {
   // Playback Status
   isPlaying: boolean;
@@ -40,6 +67,7 @@ export interface AudioState {
   detectedRefMaqam: MaqamIdentificationResult | null;
   detectedUserMaqam: MaqamIdentificationResult | null;
   maqamMatchPct: number | null;
+  liveRecitedWord: LiveRecitedWord | null;
 
   // Actions
   play: () => void;
@@ -60,6 +88,7 @@ export interface AudioState {
   setTimeAndDuration: (time: number, duration: number) => void;
   setBuffering: (buffering: boolean) => void;
   setAutoplayBlocked: (blocked: boolean) => void;
+  setLiveRecitedWord: (word: LiveRecitedWord | null) => void;
   setLiveMaqamTelemetry: (payload: {
     refMaqam?: MaqamIdentificationResult | null;
     userMaqam?: MaqamIdentificationResult | null;
@@ -97,6 +126,7 @@ export const useAudioStore = create<AudioState>()(
       detectedRefMaqam: null,
       detectedUserMaqam: null,
       maqamMatchPct: null,
+      liveRecitedWord: null,
 
       play: () => set({ isPlaying: true, userPaused: false, autoplayBlocked: false }),
       pause: () => set({ isPlaying: false, userPaused: true }),
@@ -178,6 +208,7 @@ export const useAudioStore = create<AudioState>()(
 
       setBuffering: (buffering) => set({ isBuffering: buffering }),
       setAutoplayBlocked: (blocked) => set({ autoplayBlocked: blocked }),
+      setLiveRecitedWord: (liveRecitedWord) => set({ liveRecitedWord }),
 
       setLiveMaqamTelemetry: (payload) =>
         set((state) => ({

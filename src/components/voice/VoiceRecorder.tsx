@@ -51,6 +51,7 @@ import {
   isTilawaEnabled,
   startTilawaMemorization,
   closeTilawaSession,
+  forwardTilawaPositionToStore,
 } from '@/lib/audio/tilawaEngine';
 import {
   evaluateRecitationTake,
@@ -816,6 +817,17 @@ export function VoiceRecorder({
                       curWords
                     );
                     tilawaTrackRef.current = next;
+                    const errIndices = next.confirmedMistakes.map((m) => m.wordIndex0);
+                    forwardTilawaPositionToStore(ev, errIndices);
+                    if (ev.type === 'checker' && next.activeWordIndex0 !== null) {
+                      useAudioStore.getState().setLiveRecitedWord({
+                        surah: surahNumber,
+                        ayah: curAyah,
+                        wordIndex: next.activeWordIndex0,
+                        confidence: 0.9,
+                        flaggedErrorIndices: errIndices,
+                      });
+                    }
                     if (next.activeWordIndex0 !== null) {
                       const nextCount = next.activeWordIndex0 + 1;
                       liveWordCountRef.current = nextCount;
@@ -866,6 +878,15 @@ export function VoiceRecorder({
               breathPause,
               lastObservedWordCount - 1
             );
+            // Acoustic syllable-onset fallback when Tilawa Neural ASR is disabled
+            if (!tilawaSessionRef.current && decodedWords.length > 0) {
+              useAudioStore.getState().setLiveRecitedWord({
+                surah: surahNumber,
+                ayah: curAyah,
+                wordIndex: activeWordIdx,
+                confidence: 0.78,
+              });
+            }
             const activeRules = curAnalysis.words[activeWordIdx]?.rules ?? [];
             const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
             emaRef.current = snap.ema;
@@ -1134,6 +1155,11 @@ export function VoiceRecorder({
   const stopTake = useCallback(async () => {
     continuousRunActiveRef.current = false;
     activePcmSessionRef.current = null;
+    useAudioStore.getState().setLiveRecitedWord(null);
+    if (tilawaSessionRef.current) {
+      void closeTilawaSession(tilawaSessionRef.current);
+      tilawaSessionRef.current = null;
+    }
     stopMediaRecorder();
     if (!sessionRef.current) {
       setIsListening(false);
