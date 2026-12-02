@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useQuranStore } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
 import { getSharedAudioElement, unlockAudioSync } from '@/lib/audio/iosUnlock';
-import { playQariAyahSync } from '@/lib/audio/qariPlaybackController';
+import { playQariAyahSync, preloadQariAyah, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { RECITERS } from '@/types/quran';
 
 export function useAudioPlayer() {
@@ -26,6 +26,10 @@ export function useAudioPlayer() {
 
       const handleAyahEnded = () => {
         const st = useAudioStore.getState();
+        if (st.userPaused) {
+          updatePlayback({ isPlaying: false });
+          return;
+        }
         const qStore = useQuranStore.getState();
         const maxAyahs = qStore.currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
         const activeSubfolder =
@@ -78,6 +82,11 @@ export function useAudioPlayer() {
           useAudioStore.getState().setAutoplayBlocked(false);
           useAudioStore.getState().play();
           updatePlayback({ isPlaying: true });
+          const st = useAudioStore.getState();
+          const maxA = currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
+          if (st.autoAdvance && ayahNumber < maxA) {
+            preloadQariAyah(subfolder, surahNumber, ayahNumber + 1);
+          }
         },
         onMetadata: (dur) => {
           useAudioStore.getState().setTimeAndDuration(0, dur);
@@ -124,9 +133,8 @@ export function useAudioPlayer() {
   );
 
   const pause = useCallback(() => {
-    const audio = getSharedAudioElement();
-    audio?.pause();
     useAudioStore.getState().pause();
+    stopQariPlayback();
     updatePlayback({ isPlaying: false });
   }, [updatePlayback]);
 

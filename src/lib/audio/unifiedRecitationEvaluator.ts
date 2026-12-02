@@ -1,0 +1,166 @@
+// ============================================================================
+// lib/audio/unifiedRecitationEvaluator.ts — Shared Recitation Take Evaluator
+// Unifies Tajweed 12-bucket + Hafs exception analysis, Needleman-Wunsch
+// consonantal skeleton Lahn Jali alignment, Waqf/Ibtida check, and
+// Tajweed Lab / Study Planner remediation deep-linking.
+// ============================================================================
+
+import {
+  analyzeAyahTajweed,
+  shouldShowIbtidaGuidance,
+  type AyahTajweedAnalysis,
+  type IbtidaRecommendation,
+} from '../tajweedRules';
+import {
+  alignSpokenWordsToTarget,
+  detectMutashabihatJump,
+  type QuranWordAlignmentResult,
+  type MutashabihatJumpAlert,
+  type MutashabihatEntryLike,
+} from './quranWordAligner';
+
+export const TAJWEED_WEAKNESS_STORAGE_KEY = 'quranlab_tajweed_weakness_log_v1';
+
+export interface TajweedWeaknessAction {
+  ruleId: string;
+  label: string;
+  reason: string;
+  drillHref: string;
+}
+
+export interface UnifiedRecitationEvaluation {
+  analysis: AyahTajweedAnalysis;
+  alignment: QuranWordAlignmentResult | null;
+  mutashabihatAlert: MutashabihatJumpAlert | null;
+  ibtidaGuidance: IbtidaRecommendation | null;
+  flaggedWeakness: TajweedWeaknessAction | null;
+  overallIntegrityPct: number;
+}
+
+const RULE_FAMILY_TO_LAB_ID: Record<string, { ruleId: string; label: string }> = {
+  ghunnah: { ruleId: 'hafs-01-ghunnah', label: 'Ghunnah & Noon/Meem Mushaddadah' },
+  noon_sakinah: { ruleId: 'hafs-02-izhar', label: 'Noon Sakinah & Tanween' },
+  meem_sakinah: { ruleId: 'hafs-05-ikhfa-shafawi', label: 'Meem Sakinah' },
+  qalqalah: { ruleId: 'hafs-06-qalqalah', label: 'Qalqalah Echo' },
+  tafkheem: { ruleId: 'hafs-07-tafkheem', label: 'Tafkheem & Tarqeeq' },
+  madd: { ruleId: 'hafs-08-madd-muttasil', label: 'Madd Elongation' },
+  makhraj: { ruleId: 'hafs-07-tafkheem', label: 'Makhraj Letter Articulation' },
+};
+
+export function recordTajweedWeaknessForPlanner(action: TajweedWeaknessAction): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(TAJWEED_WEAKNESS_STORAGE_KEY);
+    const existing: Array<TajweedWeaknessAction & { recordedAt: number }> = raw ? JSON.parse(raw) : [];
+    const next = [
+      { ...action, recordedAt: Date.now() },
+      ...existing.filter((x) => x.ruleId !== action.ruleId),
+    ].slice(0, 12);
+    window.localStorage.setItem(TAJWEED_WEAKNESS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface EvaluateRecitationTakeParams {
+  expectedWords: string[];
+  surahNumber: number;
+  ayahNumber: number;
+  spokenText?: string;
+  avgGhunnahPct?: number | null;
+  avgTafkheemPct?: number | null;
+  pausedWordIndex?: number;
+  resumedWordIndex?: number;
+  mutashabihatEntries?: MutashabihatEntryLike[];
+}
+
+/**
+ * Shared evaluator across Mushaf, Tajweed Lab, Hifz Blind Review, and Training Ground.
+ * Combines 12-bucket + Hafs exception analysis, Lahn Jali consonantal alignment,
+ * Waqf/Ibtida validation, and Study Planner / Tajweed Lab deep-link remediation.
+ */
+export function evaluateRecitationTake(
+  params: EvaluateRecitationTakeParams
+): UnifiedRecitationEvaluation {
+  const analysis = analyzeAyahTajweed(params.expectedWords, {
+    surahNumber: params.surahNumber,
+    ayahNumber: params.ayahNumber,
+  });
+
+  const alignment =
+    params.spokenText && params.spokenText.trim().length > 0
+      ? alignSpokenWordsToTarget(params.spokenText, params.expectedWords)
+      : null;
+
+  const mutashabihatAlert =
+    params.spokenText && params.mutashabihatEntries
+      ? detectMutashabihatJump(
+          params.spokenText,
+          params.surahNumber,
+          params.ayahNumber,
+          params.mutashabihatEntries
+        )
+      : null;
+
+  const ibtidaGuidance =
+    params.pausedWordIndex !== undefined
+      ? shouldShowIbtidaGuidance(
+          params.expectedWords,
+          params.pausedWordIndex,
+          params.resumedWordIndex
+        )
+      : null;
+
+  let flaggedWeakness: TajweedWeaknessAction | null = null;
+  if (alignment && alignment.substitutions.length > 0) {
+    const firstSub = alignment.substitutions[0];
+    const mapped = RULE_FAMILY_TO_LAB_ID.makhraj;
+    flaggedWeakness = {
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      reason: `Expected ${firstSub.expectedWord} · Heard ${firstSub.spokenWord}`,
+      drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
+    };
+  } else if (typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
+    const mapped = RULE_FAMILY_TO_LAB_ID.ghunnah;
+    flaggedWeakness = {
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      reason: `Nasal Ghunnah hold averaged ${Math.round(params.avgGhunnahPct)}%`,
+      drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
+    };
+  } else if (typeof params.avgTafkheemPct === 'number' && params.avgTafkheemPct < 75) {
+    const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
+    flaggedWeakness = {
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      reason: `Heavy-letter Tafkheem averaged ${Math.round(params.avgTafkheemPct)}%`,
+      drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
+    };
+  }
+
+  if (flaggedWeakness) {
+    recordTajweedWeaknessForPlanner(flaggedWeakness);
+  }
+
+  const wordAcc = alignment ? alignment.accuracyPct : 92;
+  const acousticAvg =
+    typeof params.avgGhunnahPct === 'number' && typeof params.avgTafkheemPct === 'number'
+      ? (params.avgGhunnahPct + params.avgTafkheemPct) / 2
+      : typeof params.avgGhunnahPct === 'number'
+      ? params.avgGhunnahPct
+      : typeof params.avgTafkheemPct === 'number'
+      ? params.avgTafkheemPct
+      : 92;
+
+  const overallIntegrityPct = Math.round(0.6 * wordAcc + 0.4 * acousticAvg);
+
+  return {
+    analysis,
+    alignment,
+    mutashabihatAlert,
+    ibtidaGuidance,
+    flaggedWeakness,
+    overallIntegrityPct,
+  };
+}

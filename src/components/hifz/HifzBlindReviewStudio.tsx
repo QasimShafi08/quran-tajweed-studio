@@ -45,6 +45,10 @@ import {
   type QuranWordAlignmentResult,
   type MutashabihatJumpAlert,
 } from '@/lib/audio/quranWordAligner';
+import {
+  evaluateRecitationTake,
+  type TajweedWeaknessAction,
+} from '@/lib/audio/unifiedRecitationEvaluator';
 import { MUTASHABIHAT_ENTRIES } from '@/data/mutashabihat';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import type { Ayah } from '@/types/quran';
@@ -103,6 +107,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [alignmentResult, setAlignmentResult] = useState<QuranWordAlignmentResult | null>(null);
   const [mutashabihatAlert, setMutashabihatAlert] = useState<MutashabihatJumpAlert | null>(null);
   const [onnxTranscript, setOnnxTranscript] = useState<string>('');
+  const [flaggedWeakness, setFlaggedWeakness] = useState<TajweedWeaknessAction | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -406,6 +411,16 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         tajweedScores.length > 0
           ? Math.round(tajweedScores.reduce((a, b) => a + b, 0) / tajweedScores.length)
           : 92;
+
+      const unifiedEval = evaluateRecitationTake({
+        expectedWords: words,
+        surahNumber: selectedSurah,
+        ayahNumber: slicedRange.start,
+        spokenText: onnxTranscript || undefined,
+        avgGhunnahPct: avgTajweed,
+        mutashabihatEntries: MUTASHABIHAT_ENTRIES,
+      });
+      setFlaggedWeakness(unifiedEval.flaggedWeakness);
 
       const finalScore = scoreHifzTake({
         totalWords: words.length,
@@ -765,6 +780,24 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               <span dir="rtl" lang="ar" className="font-quran text-base text-[var(--ink-primary)]">
                 {onnxTranscript}
               </span>
+            </div>
+          )}
+
+          {flaggedWeakness && (
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-[var(--ink-secondary)]">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] mr-2">
+                  {flaggedWeakness.label}
+                </span>
+                <span>{flaggedWeakness.reason}</span>
+              </div>
+              <Link
+                href={flaggedWeakness.drillHref}
+                className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#236B4E] text-[#236B4E] rounded-[3px] font-mono text-[10px] uppercase tracking-wider hover:bg-[#236B4E]/10"
+              >
+                <span>Drill This Rule in Tajweed Lab</span>
+                <ArrowRight className="w-3 h-3" />
+              </Link>
             </div>
           )}
         </div>

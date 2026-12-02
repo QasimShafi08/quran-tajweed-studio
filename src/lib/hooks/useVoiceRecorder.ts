@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
 
 export interface VoiceRecordingData {
   blob: Blob | null;
@@ -25,7 +26,7 @@ export function useVoiceRecorder() {
 
   const requestPermission = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getFocusedVocalStream();
       stream.getTracks().forEach((t) => t.stop());
       setIsPermissionGranted(true);
     } catch {
@@ -35,7 +36,7 @@ export function useVoiceRecorder() {
 
   const startRecording = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await getFocusedVocalStream();
       streamRef.current = stream;
       setIsPermissionGranted(true);
 

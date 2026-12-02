@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Mic,
   Square,
@@ -619,6 +620,12 @@ export default function ComprehensiveTajweedTestPage() {
     },
     [isListening]
   );
+
+  useEffect(() => {
+    return () => {
+      stopQariPlayback();
+    };
+  }, []);
 
   const currentRuleAudio = useMemo(
     () => getRuleAudioExample(currentStage.id, currentStage.surah, currentStage.ayah),
@@ -1673,7 +1680,43 @@ export default function ComprehensiveTajweedTestPage() {
         })()}
 
         <HafsExceptionsPanel />
+        <Suspense fallback={null}>
+          <TajweedTestQuerySync
+            stages={stages}
+            onSelectIndex={(idx) => {
+              setActiveStageIdx(idx);
+            }}
+          />
+        </Suspense>
       </div>
     </div>
   );
+}
+
+function TajweedTestQuerySync({
+  stages,
+  onSelectIndex,
+}: {
+  stages: Array<{ id: string; targetRules: string[] }>;
+  onSelectIndex: (idx: number) => void;
+}) {
+  const sp = useSearchParams();
+  const ruleParam = sp.get('rule');
+  const onSelectRef = useRef(onSelectIndex);
+  onSelectRef.current = onSelectIndex;
+
+  useEffect(() => {
+    if (!ruleParam) return;
+    const q = ruleParam.toLowerCase();
+    const idx = stages.findIndex(
+      (s) =>
+        s.id.toLowerCase() === q ||
+        s.targetRules.some((r) => r.toLowerCase().includes(q) || q.includes(r.toLowerCase()))
+    );
+    if (idx >= 0) {
+      onSelectRef.current(idx);
+    }
+  }, [ruleParam, stages]);
+
+  return null;
 }

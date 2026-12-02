@@ -15,6 +15,7 @@ export type AyahRepeatTarget = 1 | 3 | 'infinite';
 export interface AudioState {
   // Playback Status
   isPlaying: boolean;
+  userPaused: boolean;
   isBuffering: boolean;
   autoplayBlocked: boolean;
   autoAdvance: boolean;
@@ -70,6 +71,7 @@ export const useAudioStore = create<AudioState>()(
   persist(
     (set, get) => ({
       isPlaying: false,
+      userPaused: false,
       isBuffering: false,
       autoplayBlocked: false,
       autoAdvance: true,
@@ -92,9 +94,14 @@ export const useAudioStore = create<AudioState>()(
       detectedUserMaqam: null,
       maqamMatchPct: null,
 
-      play: () => set({ isPlaying: true, autoplayBlocked: false }),
-      pause: () => set({ isPlaying: false }),
-      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying, autoplayBlocked: false })),
+      play: () => set({ isPlaying: true, userPaused: false, autoplayBlocked: false }),
+      pause: () => set({ isPlaying: false, userPaused: true }),
+      togglePlay: () =>
+        set((state) => ({
+          isPlaying: !state.isPlaying,
+          userPaused: state.isPlaying,
+          autoplayBlocked: false,
+        })),
 
       seek: (seconds) => set({ currentTime: seconds }),
 

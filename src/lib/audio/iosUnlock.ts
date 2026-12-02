@@ -4,9 +4,17 @@ const SILENT_WAV_DATA_URI =
 
 let sharedUnlockCtx: AudioContext | null = null;
 let sharedAudioElement: HTMLAudioElement | null = null;
+let sharedPreloadElement: HTMLAudioElement | null = null;
 let audioGesturePrimed = false;
 let globalUnlockInstalled = false;
 let currentActiveSessionId = 0;
+
+declare global {
+  interface Window {
+    __quranSingletonAudio?: HTMLAudioElement;
+    __quranPreloadAudio?: HTMLAudioElement;
+  }
+}
 
 /**
  * Returns the persistent global singleton HTMLAudioElement reused across playback actions
@@ -15,6 +23,10 @@ let currentActiveSessionId = 0;
 export function getSharedAudioElement(): HTMLAudioElement | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
   if (!sharedAudioElement) {
+    if (window.__quranSingletonAudio) {
+      sharedAudioElement = window.__quranSingletonAudio;
+      return sharedAudioElement;
+    }
     const audio = document.createElement('audio');
     audio.setAttribute('playsinline', 'true');
     audio.setAttribute('webkit-playsinline', 'true');
@@ -25,8 +37,33 @@ export function getSharedAudioElement(): HTMLAudioElement | null {
       document.body.appendChild(audio);
     }
     sharedAudioElement = audio;
+    window.__quranSingletonAudio = audio;
   }
   return sharedAudioElement;
+}
+
+/**
+ * Returns the dedicated singleton preload <audio> element (window.__quranPreloadAudio)
+ * used to warm the next ayah cleanly without interrupting active playback.
+ */
+export function getPreloadAudioElement(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  if (!sharedPreloadElement) {
+    if (window.__quranPreloadAudio) {
+      sharedPreloadElement = window.__quranPreloadAudio;
+      return sharedPreloadElement;
+    }
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    audio.crossOrigin = 'anonymous';
+    audio.style.display = 'none';
+    if (document.body) {
+      document.body.appendChild(audio);
+    }
+    sharedPreloadElement = audio;
+    window.__quranPreloadAudio = audio;
+  }
+  return sharedPreloadElement;
 }
 
 /**

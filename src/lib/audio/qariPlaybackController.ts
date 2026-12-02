@@ -7,7 +7,12 @@
 // ============================================================================
 
 import toast from 'react-hot-toast';
-import { getSharedAudioElement, unlockAudioSync, stopSharedAudio } from './iosUnlock';
+import {
+  getSharedAudioElement,
+  getPreloadAudioElement,
+  unlockAudioSync,
+  stopSharedAudio,
+} from './iosUnlock';
 import { getAyahAudioCandidateUrls } from './qariAudioResolver';
 
 const FAILOVER_TIMEOUT_MS = 2500;
@@ -42,6 +47,25 @@ function clearFailoverTimer() {
   if (activeFailoverTimer) {
     clearTimeout(activeFailoverTimer);
     activeFailoverTimer = null;
+  }
+}
+
+export function preloadQariAyah(
+  reciterIdOrSlug: string,
+  surah: number,
+  ayah: number
+): void {
+  const el = getPreloadAudioElement();
+  if (!el) return;
+  const candidates = getAyahAudioCandidateUrls(reciterIdOrSlug, surah, ayah);
+  if (candidates.length === 0) return;
+  if (el.src !== candidates[0]) {
+    el.src = candidates[0];
+    try {
+      el.load();
+    } catch {
+      // ignore preload errors
+    }
   }
 }
 

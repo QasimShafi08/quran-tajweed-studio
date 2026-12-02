@@ -258,6 +258,8 @@ export function CommandPalette({
         icon: BookOpen,
       },
       { label: 'Tajweed Lab & Remediation', hint: 'Exam diagnostics & 2s error clips', href: '/tajweed-test', icon: ClipboardCheck },
+      { label: 'Hifz Blind Review', hint: '114 Surahs, 30 Juz & ONNX recall', href: '/learn?tab=hifz', icon: Layers },
+      { label: 'Maqam Teacher (8 Maqamat)', hint: 'A cappella Qari melody & pitch drills', href: '/maqam', icon: AudioLines },
       { label: 'Vocal & Maqam Studio', hint: 'Pitch ribbon, 8 Maqamat & Qari match', href: '/training-ground', icon: AudioLines },
       { label: 'Conversational Arabic Studio', hint: '6 offline Fusha scenarios', href: '/conversation', icon: MessageSquare },
       { label: 'Academy & High-Yield Vocab', hint: '3-stage grammar & 320 FSRS roots', href: '/learn', icon: Layers },
