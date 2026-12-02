@@ -27,6 +27,12 @@ export interface PlayQariAyahOptions {
   onError?: (message: string) => void;
   onMetadata?: (duration: number) => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
+  mediaTitle?: string;
+  mediaArtist?: string;
+  onMediaPlay?: () => void;
+  onMediaPause?: () => void;
+  onMediaPrevious?: () => void;
+  onMediaNext?: () => void;
 }
 
 let activeControllerSessionId = 0;
@@ -210,6 +216,26 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
     clearFailoverTimer();
     options.onLoading?.(false);
     options.onPlaying?.();
+
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        const ms = navigator.mediaSession;
+        if (typeof MediaMetadata !== 'undefined') {
+          ms.metadata = new MediaMetadata({
+            title: options.mediaTitle ?? `Surah ${options.surah} · Ayah ${options.ayah}`,
+            artist: options.mediaArtist ?? 'Quranic Recitation',
+            album: 'Tajweed & Quranic Arabic Learning Institute',
+          });
+        }
+        ms.playbackState = 'playing';
+        ms.setActionHandler('play', options.onMediaPlay ?? (() => el.play().catch(() => {})));
+        ms.setActionHandler('pause', options.onMediaPause ?? (() => el.pause()));
+        ms.setActionHandler('previoustrack', options.onMediaPrevious ?? null);
+        ms.setActionHandler('nexttrack', options.onMediaNext ?? null);
+      } catch {
+        // Ignore MediaSession errors on unsupported browsers
+      }
+    }
   };
 
   el.ontimeupdate = () => {

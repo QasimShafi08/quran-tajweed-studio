@@ -59,8 +59,10 @@ export function AudioPlayer() {
   const autoplayBlocked = useAudioStore((s) => s.autoplayBlocked);
   const autoAdvance = useAudioStore((s) => s.autoAdvance);
   const repeatMode = useAudioStore((s) => s.repeatMode);
+  const ayahRepeatTarget = useAudioStore((s) => s.ayahRepeatTarget);
   const setAutoAdvance = useAudioStore((s) => s.setAutoAdvance);
   const setRepeatMode = useAudioStore((s) => s.setRepeatMode);
+  const setAyahRepeatTarget = useAudioStore((s) => s.setAyahRepeatTarget);
 
   const [showReciterDropdown, setShowReciterDropdown] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
@@ -445,6 +447,25 @@ export function AudioPlayer() {
               title={autoAdvance ? 'Continuous Surah playback' : 'Stop after single ayah'}
             >
               {autoAdvance ? 'Continuous' : 'Single Ayah'}
+            </button>
+
+            {/* Ayah Repeat Count (1x / 3x / ∞) */}
+            <button
+              type="button"
+              onClick={() => {
+                const order: Array<1 | 3 | 'infinite'> = [1, 3, 'infinite'];
+                const next = order[(order.indexOf(ayahRepeatTarget) + 1) % order.length];
+                setAyahRepeatTarget(next);
+              }}
+              className={cn(
+                'px-2 py-1 text-[10px] font-mono tabular-nums border rounded transition-colors whitespace-nowrap',
+                ayahRepeatTarget !== 1
+                  ? 'border-amber-500/60 bg-amber-900/30 text-amber-300'
+                  : 'border-gray-700 text-gray-400 hover:text-gray-200'
+              )}
+              title="Cycle ayah repeat count: 1x, 3x, or infinite"
+            >
+              {ayahRepeatTarget === 'infinite' ? '∞' : `${ayahRepeatTarget}x`}
             </button>
 
             {/* Repeat mode */}

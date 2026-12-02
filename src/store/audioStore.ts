@@ -10,6 +10,7 @@ import { RECITERS, MAQAM_METADATA } from '@/types/quran';
 
 export type LoopMode = 'none' | 'ayah' | 'surah';
 export type RepeatMode = 'off' | 'ayah' | 'surah';
+export type AyahRepeatTarget = 1 | 3 | 'infinite';
 
 export interface AudioState {
   // Playback Status
@@ -18,6 +19,8 @@ export interface AudioState {
   autoplayBlocked: boolean;
   autoAdvance: boolean;
   repeatMode: RepeatMode;
+  ayahRepeatTarget: AyahRepeatTarget;
+  ayahRepeatRemaining: number;
   totalAyahsInSurah: number;
   currentSurah: number;
   currentAyah: number;
@@ -45,6 +48,8 @@ export interface AudioState {
   setLoopMode: (mode: LoopMode) => void;
   setAutoAdvance: (autoAdvance: boolean) => void;
   setRepeatMode: (mode: RepeatMode) => void;
+  setAyahRepeatTarget: (target: AyahRepeatTarget) => void;
+  consumeAyahRepeat: () => boolean;
   setTotalAyahsInSurah: (total: number) => void;
   setReciter: (reciterId: string) => void;
   setCurrentTrack: (surah: number, ayah: number) => void;
@@ -69,6 +74,8 @@ export const useAudioStore = create<AudioState>()(
       autoplayBlocked: false,
       autoAdvance: true,
       repeatMode: 'off',
+      ayahRepeatTarget: 1,
+      ayahRepeatRemaining: 0,
       totalAyahsInSurah: 7,
       currentSurah: 1,
       currentAyah: 1,
@@ -106,6 +113,26 @@ export const useAudioStore = create<AudioState>()(
           repeatMode,
           loopMode: repeatMode === 'off' ? 'none' : repeatMode,
         }),
+      setAyahRepeatTarget: (target) =>
+        set({
+          ayahRepeatTarget: target,
+          ayahRepeatRemaining: target === 'infinite' ? 999999 : target - 1,
+          repeatMode: target === 'infinite' ? 'ayah' : 'off',
+          loopMode: target === 'infinite' ? 'ayah' : 'none',
+        }),
+      consumeAyahRepeat: () => {
+        const st = get();
+        if (st.ayahRepeatTarget === 'infinite' || st.repeatMode === 'ayah') {
+          return true;
+        }
+        if (st.ayahRepeatRemaining > 0) {
+          set({ ayahRepeatRemaining: st.ayahRepeatRemaining - 1 });
+          return true;
+        }
+        // Reset remaining for next ayah
+        set({ ayahRepeatRemaining: st.ayahRepeatTarget === 3 ? 2 : 0 });
+        return false;
+      },
       setTotalAyahsInSurah: (total) =>
         set({ totalAyahsInSurah: Math.max(1, total) }),
 

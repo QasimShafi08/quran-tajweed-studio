@@ -40,6 +40,8 @@ import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrCli
 import {
   alignSpokenWordsToTarget,
   detectMutashabihatJump,
+  stepDualModeQuranAligner,
+  type DualModeAlignerState,
   type QuranWordAlignmentResult,
   type MutashabihatJumpAlert,
 } from '@/lib/audio/quranWordAligner';
@@ -274,6 +276,11 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       let localRevealed = new Set<number>();
       const latestAlignmentRef: { current: QuranWordAlignmentResult | null } = { current: null };
+      let dualState: DualModeAlignerState = {
+        mode: 'tracking',
+        anchorIndex: 0,
+        consecutiveLowConfidence: 0,
+      };
       let sampleCountSinceAsr = 0;
 
       const runOnnxAlignmentPass = async (useSlidingWindow = true) => {
@@ -281,8 +288,8 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         onnxInFlightRef.current = true;
         try {
           const merged = mergePcmChunks(pcmChunksRef.current);
-          // Sliding 5s (80,000 samples @ 16 kHz) window for live tracking on long surahs like Al-Mulk
-          const windowSamples = 16000 * 5;
+          // 3.0s rolling window (48,000 samples @ 16 kHz, 1.0s stride) for live word tracking
+          const windowSamples = 16000 * 3;
           const audioSlice =
             useSlidingWindow && merged.length > windowSamples
               ? merged.slice(merged.length - windowSamples)
@@ -290,12 +297,24 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           const text = await transcribeQuranPcm16k(audioSlice);
           if (text) {
             setOnnxTranscript(text);
-            const aligned = alignSpokenWordsToTarget(text, words);
-            latestAlignmentRef.current = aligned;
-            setAlignmentResult(aligned);
-            const nextRev = new Set<number>(aligned.matchedIndices);
-            localRevealed = nextRev;
-            setRevealedSet(nextRev);
+            if (useSlidingWindow && words.length > 25) {
+              const step = stepDualModeQuranAligner(dualState, text, words);
+              dualState = step.state;
+              const nextRev = new Set<number>(localRevealed);
+              for (const localIdx of step.alignment.matchedIndices) {
+                nextRev.add(step.segment.startIndex + localIdx);
+              }
+              localRevealed = nextRev;
+              setRevealedSet(nextRev);
+              latestAlignmentRef.current = step.alignment;
+            } else {
+              const aligned = alignSpokenWordsToTarget(text, words);
+              latestAlignmentRef.current = aligned;
+              setAlignmentResult(aligned);
+              const nextRev = new Set<number>(aligned.matchedIndices);
+              localRevealed = nextRev;
+              setRevealedSet(nextRev);
+            }
 
             const jump = detectMutashabihatJump(
               text,
@@ -325,9 +344,10 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         if (useOnnx) {
           pcmChunksRef.current.push(new Float32Array(pcm16k));
           sampleCountSinceAsr += pcm16k.length;
-          if (sampleCountSinceAsr >= 32000 && !onnxInFlightRef.current) {
+          // Trigger every 1.0s (16,000 samples) on 3.0s rolling window
+          if (sampleCountSinceAsr >= 16000 && !onnxInFlightRef.current) {
             sampleCountSinceAsr = 0;
-            void runOnnxAlignmentPass();
+            void runOnnxAlignmentPass(true);
           }
         }
         try {

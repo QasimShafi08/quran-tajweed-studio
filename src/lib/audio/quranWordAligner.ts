@@ -1,13 +1,15 @@
 // ============================================================================
-// lib/audio/quranWordAligner.ts — Fuzzy Arabic Word Sequence Alignment
-// & Mutashabihat Verse-Jump Detector for Hifz Blind Review
+// lib/audio/quranWordAligner.ts — Needleman-Wunsch + Dual-Mode Tracking/Search
+// Quran Recitation Aligner (ported from yayaiu6/Real-Time-Quran-recitation-tracker-System)
+// & Mutashabihat Verse-Jump Detector
 // ============================================================================
 
 const MATCH_DIACRITICS_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
 
 /**
- * Strips Tashkeel, Tatweel, and Quranic stop marks, and unifies Alif/Ya/Ta-Marbuta
- * variants for accurate spoken-vs-expected Arabic word comparison.
+ * Strips Tashkeel ([\u064B-\u065F\u0670]), Tatweel (\u0640), Waqf marks ([\u06D6-\u06ED]),
+ * and normalizes Alif variants (أ إ آ ٱ → ا), Alif Maqsurah (ى → ي), and Ta-Marbuta (ة → ه)
+ * for text-space matching while preserving original Uthmani glyphs for display.
  */
 export function normalizeArabicForMatching(text: string): string {
   if (!text) return '';
@@ -53,7 +55,7 @@ export function wordSimilarity(aNorm: string, bNorm: string): number {
   return Math.max(0, 1 - dist / Math.max(aNorm.length, bNorm.length));
 }
 
-export type WordAlignmentStatus = 'matched' | 'substituted' | 'skipped';
+export type WordAlignmentStatus = 'correct' | 'substituted' | 'skipped' | 'repeated';
 
 export interface AlignedWordToken {
   expectedIndex: number;
@@ -68,18 +70,86 @@ export interface QuranWordAlignmentResult {
   matchedIndices: number[];
   substitutions: Array<{ expectedIndex: number; expectedWord: string; spokenWord: string }>;
   skippedIndices: number[];
+  repeatedSpokenWords: string[];
   extraSpokenWords: string[];
   accuracyPct: number;
 }
 
 /**
- * Aligns a recognized Arabic word stream against the expected ayah words using
- * Needleman-Wunsch dynamic programming with Levenshtein word similarity.
+ * Scores a candidate Quran segment Q against normalized transcript T:
+ * 0.7 * (1 - Lev(T, Q) / max(|T|, |Q|)) - 0.3 * (|len(T) - len(Q)| / max(|T|, |Q|))
+ */
+export function scoreQuranSegment(transcriptNorm: string, candidateNorm: string): number {
+  const maxLen = Math.max(transcriptNorm.length, candidateNorm.length);
+  if (maxLen === 0) return 0;
+  const lev = levenshteinDistance(transcriptNorm, candidateNorm);
+  const lenDiff = Math.abs(transcriptNorm.length - candidateNorm.length);
+  return 0.7 * (1 - lev / maxLen) - 0.3 * (lenDiff / maxLen);
+}
+
+export interface BestQuranSegmentMatch {
+  startIndex: number;
+  endIndex: number; // exclusive
+  score: number;
+  words: string[];
+}
+
+/**
+ * Sliding-window segment scorer (min_len=3, max_len=25, stride=2) over a word window.
+ */
+export function findBestQuranSegment(
+  spokenText: string,
+  corpusWords: string[],
+  rangeStart = 0,
+  rangeEnd = corpusWords.length,
+  minLen = 3,
+  maxLen = 25,
+  stride = 2
+): BestQuranSegmentMatch {
+  const tNorm = normalizeArabicForMatching(spokenText);
+  const safeStart = Math.max(0, rangeStart);
+  const safeEnd = Math.min(corpusWords.length, rangeEnd);
+  const available = safeEnd - safeStart;
+
+  if (!tNorm || available <= 0) {
+    return { startIndex: safeStart, endIndex: safeStart, score: 0, words: [] };
+  }
+
+  const effMin = Math.min(minLen, available);
+  const effMax = Math.min(maxLen, available);
+  const spokenWordCount = tNorm.split(' ').filter(Boolean).length;
+
+  let best: BestQuranSegmentMatch = {
+    startIndex: safeStart,
+    endIndex: Math.min(safeEnd, safeStart + effMin),
+    score: -1,
+    words: corpusWords.slice(safeStart, Math.min(safeEnd, safeStart + effMin)),
+  };
+
+  for (let start = safeStart; start <= safeEnd - effMin; start += stride) {
+    for (let len = effMin; len <= effMax && start + len <= safeEnd; len += 1) {
+      // Prune segments wildly longer/shorter than spoken utterance when corpus is large
+      if (available > 30 && Math.abs(len - spokenWordCount) > 8) continue;
+      const segWords = corpusWords.slice(start, start + len);
+      const qNorm = normalizeArabicForMatching(segWords.join(' '));
+      const score = scoreQuranSegment(tNorm, qNorm);
+      if (score > best.score) {
+        best = { startIndex: start, endIndex: start + len, score, words: segWords };
+      }
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Needleman-Wunsch dynamic programming word aligner classifying every word as
+ * `correct` (match_score >= 0.72), `substituted`, `skipped`, or `repeated`.
  */
 export function alignSpokenWordsToTarget(
   spokenText: string,
   expectedWords: string[],
-  matchThreshold = 0.65
+  matchThreshold = 0.72
 ): QuranWordAlignmentResult {
   const spokenRaw = spokenText.trim().split(/\s+/).filter(Boolean);
   const expNorm = expectedWords.map((w) => normalizeArabicForMatching(w));
@@ -94,6 +164,7 @@ export function alignSpokenWordsToTarget(
       matchedIndices: [],
       substitutions: [],
       skippedIndices: [],
+      repeatedSpokenWords: [],
       extraSpokenWords: spokenRaw,
       accuracyPct: 100,
     };
@@ -112,14 +183,14 @@ export function alignSpokenWordsToTarget(
       matchedIndices: [],
       substitutions: [],
       skippedIndices: expectedWords.map((_, idx) => idx),
+      repeatedSpokenWords: [],
       extraSpokenWords: [],
       accuracyPct: 0,
     };
   }
 
-  // DP score matrix (maximize alignment score)
-  const GAP_EXPECTED = -0.65; // skip expected word
-  const GAP_SPOKEN = -0.45; // extra spoken word
+  const GAP_EXPECTED = -0.65;
+  const GAP_SPOKEN = -0.45;
   const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
   const simMatrix: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(0));
 
@@ -139,9 +210,9 @@ export function alignSpokenWordsToTarget(
     }
   }
 
-  // Backtrack
   const tokens: AlignedWordToken[] = new Array(m);
   const extraSpokenWords: string[] = [];
+  const repeatedSpokenWords: string[] = [];
   let i = m;
   let j = n;
 
@@ -150,7 +221,7 @@ export function alignSpokenWordsToTarget(
       const sim = simMatrix[i - 1][j - 1];
       const pairScore = sim >= matchThreshold ? 1.0 + sim * 0.5 : sim - 0.5;
       if (Math.abs(dp[i][j] - (dp[i - 1][j - 1] + pairScore)) < 1e-6) {
-        const status: WordAlignmentStatus = sim >= matchThreshold ? 'matched' : 'substituted';
+        const status: WordAlignmentStatus = sim >= matchThreshold ? 'correct' : 'substituted';
         tokens[i - 1] = {
           expectedIndex: i - 1,
           expectedWord: expectedWords[i - 1],
@@ -173,7 +244,16 @@ export function alignSpokenWordsToTarget(
       };
       i--;
     } else {
-      extraSpokenWords.unshift(spokenRaw[j - 1]);
+      const extra = spokenRaw[j - 1];
+      extraSpokenWords.unshift(extra);
+      // Flag as repeated if it matches the preceding or current expected word
+      const extraNorm = spkNorm[j - 1];
+      if (
+        (i > 0 && wordSimilarity(expNorm[i - 1], extraNorm) >= matchThreshold) ||
+        (i < m && wordSimilarity(expNorm[i], extraNorm) >= matchThreshold)
+      ) {
+        repeatedSpokenWords.unshift(extra);
+      }
       j--;
     }
   }
@@ -183,14 +263,14 @@ export function alignSpokenWordsToTarget(
   const skippedIndices: number[] = [];
 
   for (const t of tokens) {
-    if (t.status === 'matched') matchedIndices.push(t.expectedIndex);
+    if (t.status === 'correct') matchedIndices.push(t.expectedIndex);
     else if (t.status === 'substituted' && t.spokenWord) {
       substitutions.push({
         expectedIndex: t.expectedIndex,
         expectedWord: t.expectedWord,
         spokenWord: t.spokenWord,
       });
-    } else {
+    } else if (t.status === 'skipped') {
       skippedIndices.push(t.expectedIndex);
     }
   }
@@ -201,8 +281,79 @@ export function alignSpokenWordsToTarget(
     matchedIndices,
     substitutions,
     skippedIndices,
+    repeatedSpokenWords,
     extraSpokenWords,
     accuracyPct,
+  };
+}
+
+export type AlignerCursorMode = 'tracking' | 'search';
+
+export interface DualModeAlignerState {
+  mode: AlignerCursorMode;
+  anchorIndex: number;
+  consecutiveLowConfidence: number;
+}
+
+export interface DualModeAlignerStepResult {
+  state: DualModeAlignerState;
+  segment: BestQuranSegmentMatch;
+  alignment: QuranWordAlignmentResult;
+}
+
+const LOW_CONFIDENCE_SEGMENT_THRESHOLD = 0.42;
+
+/**
+ * Dual-mode cursor (`tracking` vs `search`):
+ * - In `tracking` mode: stays locked within `[anchor - 2, anchor + 12]`.
+ * - After 2 consecutive low-confidence chunks, switches to Surah-wide `search` mode
+ *   so pauses, self-corrections, or skipped lines re-lock immediately.
+ */
+export function stepDualModeQuranAligner(
+  prevState: DualModeAlignerState,
+  spokenText: string,
+  corpusWords: string[]
+): DualModeAlignerStepResult {
+  const isTracking = prevState.mode === 'tracking';
+  const searchStart = isTracking ? Math.max(0, prevState.anchorIndex - 2) : 0;
+  const searchEnd = isTracking
+    ? Math.min(corpusWords.length, prevState.anchorIndex + 12)
+    : corpusWords.length;
+
+  let segment = findBestQuranSegment(spokenText, corpusWords, searchStart, searchEnd);
+  let consecutiveLowConfidence = prevState.consecutiveLowConfidence;
+  let nextMode: AlignerCursorMode = prevState.mode;
+  let nextAnchor = prevState.anchorIndex;
+
+  if (segment.score < LOW_CONFIDENCE_SEGMENT_THRESHOLD) {
+    consecutiveLowConfidence += 1;
+    if (consecutiveLowConfidence >= 2) {
+      nextMode = 'search';
+      // Immediately run Surah-wide search to re-lock if possible
+      const wideSegment = findBestQuranSegment(spokenText, corpusWords, 0, corpusWords.length);
+      if (wideSegment.score >= LOW_CONFIDENCE_SEGMENT_THRESHOLD) {
+        segment = wideSegment;
+        nextMode = 'tracking';
+        nextAnchor = wideSegment.endIndex;
+        consecutiveLowConfidence = 0;
+      }
+    }
+  } else {
+    consecutiveLowConfidence = 0;
+    nextMode = 'tracking';
+    nextAnchor = segment.endIndex;
+  }
+
+  const alignment = alignSpokenWordsToTarget(spokenText, segment.words);
+
+  return {
+    state: {
+      mode: nextMode,
+      anchorIndex: nextAnchor,
+      consecutiveLowConfidence,
+    },
+    segment,
+    alignment,
   };
 }
 

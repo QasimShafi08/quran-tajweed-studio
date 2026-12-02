@@ -33,7 +33,7 @@ export function useAudioPlayer() {
           st.activeReciter.subfolder ||
           subfolder;
 
-        if (st.repeatMode === 'ayah') {
+        if (st.consumeAyahRepeat()) {
           startTrackOnPersistentElement(st.currentSurah, st.currentAyah, activeSubfolder);
           return;
         }
@@ -60,6 +60,19 @@ export function useAudioPlayer() {
         volume: playback.volume,
         playbackRate: playback.playbackRate,
         showOfflineToast: true,
+        mediaTitle: `${currentSurah?.englishName ?? `Surah ${surahNumber}`} · Ayah ${ayahNumber}`,
+        mediaArtist: reciter.name,
+        onMediaPrevious: () => {
+          const prev = Math.max(1, useAudioStore.getState().currentAyah - 1);
+          startTrackOnPersistentElement(surahNumber, prev, subfolder);
+        },
+        onMediaNext: () => {
+          const st = useAudioStore.getState();
+          const maxA = currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
+          if (st.currentAyah < maxA) {
+            startTrackOnPersistentElement(surahNumber, st.currentAyah + 1, subfolder);
+          }
+        },
         onLoading: setIsLoading,
         onPlaying: () => {
           useAudioStore.getState().setAutoplayBlocked(false);

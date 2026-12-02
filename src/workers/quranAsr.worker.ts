@@ -101,7 +101,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
       const output = await asr(data.audio, {
         language: 'ar',
         task: 'transcribe',
-        chunk_length_s: 5,
+        chunk_length_s: 3,
         stride_length_s: 1,
       });
       const text = Array.isArray(output) ? output[0]?.text ?? '' : output?.text ?? '';

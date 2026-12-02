@@ -4,6 +4,8 @@ import {
   normalizeArabicForMatching,
   alignSpokenWordsToTarget,
   detectMutashabihatJump,
+  stepDualModeQuranAligner,
+  type DualModeAlignerState,
 } from '../audio/quranWordAligner';
 import { MUTASHABIHAT_ENTRIES } from '../../data/mutashabihat';
 
@@ -58,4 +60,36 @@ test('detectMutashabihatJump flags when reciter jumps to a similar-sounding twin
     MUTASHABIHAT_ENTRIES
   );
   assert.equal(noAlert, null);
+});
+
+test('stepDualModeQuranAligner handles Surah Al-Mulk 67:1-3 tracking -> search recovery', () => {
+  const alMulkWords = (
+    'تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ ' +
+    'الَّذِي خَلَقَ الْمَوْتَ وَالْحَيَاةَ لِيَبْلُوَكُمْ أَيُّكُمْ أَحْسَنُ عَمَلًا وَهُوَ الْعَزِيزُ الْغَفُورُ ' +
+    'الَّذِي خَلَقَ سَبْعَ سَمَاوَاتٍ طِبَاقًا مَّا تَرَىٰ فِي خَلْقِ الرَّحْمَٰنِ مِن تَفَاوُتٍ'
+  ).split(/\s+/);
+
+  let state: DualModeAlignerState = {
+    mode: 'tracking',
+    anchorIndex: 0,
+    consecutiveLowConfidence: 0,
+  };
+
+  // Chunk 1: Opening of 67:1 -> stays in tracking mode and advances anchor
+  const step1 = stepDualModeQuranAligner(state, 'تبارك الذي بيده الملك', alMulkWords);
+  state = step1.state;
+  assert.equal(state.mode, 'tracking');
+  assert.ok(state.anchorIndex >= 4);
+
+  // Two consecutive low-confidence chunks (pause / noise / unrelated words)
+  const low1 = stepDualModeQuranAligner(state, 'كلام غير مفهوم', alMulkWords);
+  state = low1.state;
+  assert.equal(state.consecutiveLowConfidence, 1);
+
+  // Chunk 3: Reciter skipped ahead to 67:3 ("الذي خلق سبع سماوات طباقا") -> triggers search recovery & re-locks!
+  const step3 = stepDualModeQuranAligner(state, 'الذي خلق سبع سماوات طباقا', alMulkWords);
+  state = step3.state;
+  assert.equal(state.mode, 'tracking');
+  assert.equal(state.consecutiveLowConfidence, 0);
+  assert.ok(step3.segment.startIndex >= 18);
 });
