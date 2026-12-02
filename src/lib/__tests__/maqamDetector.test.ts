@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   detectMaqamFromCentsContour,
+  getMaqamCadenceFrequencies,
   hzToNoteName,
+  selectMaqamKeyPreservingAyah,
 } from '../audio/maqamDetector';
 
 test('detectMaqamFromCentsContour classifies Bayati, Hijaz, Rast, Saba, Nahawand, Ajam & Kurd', () => {
@@ -23,4 +25,24 @@ test('detectMaqamFromCentsContour classifies Bayati, Hijaz, Rast, Saba, Nahawand
     assert.equal(res.tonicNoteName, 'D3');
   }
   assert.equal(hzToNoteName(440), 'A4');
+});
+
+test('selectMaqamKeyPreservingAyah keeps selectedSurah/Ayah locked and getMaqamCadenceFrequencies generates 24-TET Hz', () => {
+  const maqamat = ['bayati', 'hijaz', 'rast', 'saba', 'nahawand', 'ajam', 'kurd', 'sikah'] as const;
+  for (const m of maqamat) {
+    const sel = selectMaqamKeyPreservingAyah(m, { selectedSurah: 67, selectedAyah: 3 });
+    assert.deepEqual(sel, { maqamId: m, selectedSurah: 67, selectedAyah: 3 });
+
+    const freqs = getMaqamCadenceFrequencies(m, 146.83, 6);
+    assert.ok(freqs.length >= 6);
+    assert.equal(freqs[0].cents, 0);
+    assert.equal(freqs[0].hz, 146.83);
+  }
+
+  // Verify Hijaz 100¢ & 400¢ and Rast 350¢ neutral third frequencies
+  const hijaz = getMaqamCadenceFrequencies('hijaz', 146.83, 4);
+  assert.equal(hijaz[1].cents, 100);
+  assert.equal(hijaz[2].cents, 400);
+  const rast = getMaqamCadenceFrequencies('rast', 146.83, 4);
+  assert.equal(rast[2].cents, 350);
 });

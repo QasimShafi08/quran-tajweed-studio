@@ -135,3 +135,142 @@ export function analyzeLiveMaqamFrame(
 
   return detectMaqamFromCentsContour(cents, tonicHz);
 }
+
+export const MAQAM_TONIC_PRESETS: Array<{ label: string; hz: number }> = [
+  { label: 'C3', hz: 130.81 },
+  { label: 'D3', hz: 146.83 },
+  { label: 'Eb3', hz: 155.56 },
+  { label: 'E3', hz: 164.81 },
+  { label: 'F3', hz: 174.61 },
+  { label: 'G3', hz: 196.0 },
+];
+
+export function selectMaqamKeyPreservingAyah(
+  nextMaqamId: MaqamType,
+  currentSelection: { selectedSurah: number; selectedAyah: number }
+): { maqamId: MaqamType; selectedSurah: number; selectedAyah: number } {
+  return {
+    maqamId: nextMaqamId,
+    selectedSurah: currentSelection.selectedSurah,
+    selectedAyah: currentSelection.selectedAyah,
+  };
+}
+
+/**
+ * Generates exact 24-TET ascending/descending Jins tetrachord frequencies
+ * anchored to `tonicHz` and paced to `wordCount`.
+ */
+export function getMaqamCadenceFrequencies(
+  maqamId: MaqamType,
+  tonicHz = 146.83,
+  wordCount = 4
+): Array<{ cents: number; hz: number; durationSec: number }> {
+  const scale =
+    EXTENDED_MAQAM_SCALES.find((s) => s.id === maqamId) ?? EXTENDED_MAQAM_SCALES[0];
+  const jinsUp = scale.degreesCents.slice(0, 4);
+  const jinsDown = [...jinsUp].reverse().slice(1);
+  const sequenceCents = [...jinsUp, ...jinsDown, 0];
+  const noteDur = Math.max(0.28, Math.min(0.55, (Math.max(3, wordCount) * 0.45) / sequenceCents.length));
+
+  return sequenceCents.map((cents, idx) => ({
+    cents,
+    hz: Math.round(tonicHz * Math.pow(2, cents / 1200) * 100) / 100,
+    durationSec: idx === sequenceCents.length - 1 ? noteDur * 1.6 : noteDur,
+  }));
+}
+
+/**
+ * Synthesizes a warm filtered triangle/sine vocal-formant Jins cadence & Qarar
+ * drone in the chosen Maqam's exact 24-TET intervals using Web Audio API.
+ */
+export function playMaqamReferenceGuide(
+  maqamId: MaqamType,
+  tonicHz = 146.83,
+  wordCount = 4,
+  onEnded?: () => void
+): { stop: () => void } {
+  if (typeof window === 'undefined') {
+    onEnded?.();
+    return { stop: () => {} };
+  }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {});
+  }
+
+  const notes = getMaqamCadenceFrequencies(maqamId, tonicHz, wordCount);
+  const master = ctx.createGain();
+  master.gain.value = 0.22;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 1150;
+  filter.Q.value = 1.4;
+  filter.connect(master);
+  master.connect(ctx.destination);
+
+  let t = ctx.currentTime + 0.04;
+  const totalDur = notes.reduce((s, n) => s + n.durationSec, 0);
+
+  // Subtle Qarar tonic drone
+  const drone = ctx.createOscillator();
+  const droneGain = ctx.createGain();
+  drone.type = 'sine';
+  drone.frequency.value = tonicHz;
+  droneGain.gain.setValueAtTime(0.001, t);
+  droneGain.gain.exponentialRampToValueAtTime(0.18, t + 0.15);
+  droneGain.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
+  drone.connect(droneGain);
+  droneGain.connect(filter);
+  drone.start(t);
+  drone.stop(t + totalDur + 0.05);
+
+  // Melody voice with 5 Hz vibrato
+  const osc = ctx.createOscillator();
+  const lfo = ctx.createOscillator();
+  const lfoGain = ctx.createGain();
+  const env = ctx.createGain();
+  osc.type = 'triangle';
+  lfo.type = 'sine';
+  lfo.frequency.value = 5.2;
+  lfoGain.gain.value = 2.5;
+  lfo.connect(lfoGain);
+  lfoGain.connect(osc.frequency);
+
+  for (const n of notes) {
+    osc.frequency.setValueAtTime(n.hz, t);
+    env.gain.setValueAtTime(0.02, t);
+    env.gain.linearRampToValueAtTime(0.65, t + 0.05);
+    env.gain.linearRampToValueAtTime(0.45, t + n.durationSec - 0.04);
+    t += n.durationSec;
+  }
+  env.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  osc.connect(env);
+  env.connect(filter);
+  osc.start(ctx.currentTime + 0.04);
+  lfo.start(ctx.currentTime + 0.04);
+  osc.stop(t + 0.06);
+  lfo.stop(t + 0.06);
+
+  let stopped = false;
+  const timer = setTimeout(() => {
+    if (!stopped) {
+      stopped = true;
+      void ctx.close().catch(() => {});
+      onEnded?.();
+    }
+  }, Math.ceil((totalDur + 0.15) * 1000));
+
+  return {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      void ctx.close().catch(() => {});
+      onEnded?.();
+    },
+  };
+}

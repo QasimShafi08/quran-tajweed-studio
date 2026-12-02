@@ -1,33 +1,60 @@
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Mic, Play, Radio, Square } from 'lucide-react';
+import { ArrowLeft, Mic, Play, Radio, Square, Volume2 } from 'lucide-react';
 import { MaqamTeacherStudio } from '@/components/voice/MaqamTeacherStudio';
+import { MAQAM_CURRICULUM } from '@/data/maqamCurriculum';
+import { fetchSurah } from '@/lib/api/quran';
 import {
   analyzeLiveMaqamFrame,
   detectMaqamFromCentsContour,
+  MAQAM_TONIC_PRESETS,
+  playMaqamReferenceGuide,
+  selectMaqamKeyPreservingAyah,
   type MaqamDetectionFrame,
 } from '@/lib/audio/maqamDetector';
 import { getFocusedVocalStream, createVocalFocusChain } from '@/lib/audio/micStreamManager';
 import { downsampleMonoPCM, fetchAndExtractRefPitch } from '@/lib/audio/pitchEngine';
 import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { useAudioStore } from '@/store/audioStore';
+import type { MaqamType } from '@/types/quran';
 import { cn } from '@/lib/utils';
 
 export default function MaqamPage() {
   const activeReciter = useAudioStore((s) => s.activeReciter);
+  const [selectedMaqamId, setSelectedMaqamId] = useState<MaqamType>('bayati');
+  const [selectedSurah, setSelectedSurah] = useState(1);
+  const [selectedAyah, setSelectedAyah] = useState(1);
+  const [lockedAyahText, setLockedAyahText] = useState('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ');
+  const [tonicHz, setTonicHz] = useState<number>(146.83);
   const [liveFrame, setLiveFrame] = useState<MaqamDetectionFrame | null>(null);
   const [isListening, setIsListening] = useState(false);
+  const [isPlayingGuide, setIsPlayingGuide] = useState(false);
+  const [isPlayingQariAyah, setIsPlayingQariAyah] = useState(false);
   const [isDetectingRef, setIsDetectingRef] = useState(false);
-  const [refSurah, setRefSurah] = useState(1);
-  const [refAyah, setRefAyah] = useState(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const pcmBufferRef = useRef<number[]>([]);
+  const guideHandleRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchSurah(selectedSurah)
+      .then((res) => {
+        if (!active) return;
+        const found = res.ayahs.find((a) => a.numberInSurah === selectedAyah);
+        if (found?.text) setLockedAyahText(found.text);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedSurah, selectedAyah]);
 
   const stopLiveDetector = useCallback(() => {
     procRef.current?.disconnect();
@@ -40,6 +67,37 @@ export default function MaqamPage() {
     streamRef.current = null;
     setIsListening(false);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      stopLiveDetector();
+      guideHandleRef.current?.stop();
+      stopQariPlayback();
+    };
+  }, [stopLiveDetector]);
+
+  const handleSelectMaqamKey = (nextId: MaqamType) => {
+    // Keep selectedSurah & selectedAyah locked across all 8 Maqamat
+    const next = selectMaqamKeyPreservingAyah(nextId, { selectedSurah, selectedAyah });
+    setSelectedMaqamId(next.maqamId);
+    setSelectedSurah(next.selectedSurah);
+    setSelectedAyah(next.selectedAyah);
+  };
+
+  const handlePlayGuide = () => {
+    if (isPlayingGuide) {
+      guideHandleRef.current?.stop();
+      guideHandleRef.current = null;
+      setIsPlayingGuide(false);
+      return;
+    }
+    const wordCount = lockedAyahText.trim().split(/\s+/).filter(Boolean).length || 4;
+    setIsPlayingGuide(true);
+    guideHandleRef.current = playMaqamReferenceGuide(selectedMaqamId, tonicHz, wordCount, () => {
+      setIsPlayingGuide(false);
+      guideHandleRef.current = null;
+    });
+  };
 
   const toggleLiveDetector = async () => {
     setErrorMsg(null);
@@ -78,13 +136,31 @@ export default function MaqamPage() {
     }
   };
 
-  const handleDetectFromQari = async () => {
+  const handlePlayAndDetectQariAyah = async () => {
     setErrorMsg(null);
+    if (isPlayingQariAyah) {
+      stopQariPlayback();
+      setIsPlayingQariAyah(false);
+      return;
+    }
+    setIsPlayingQariAyah(true);
+    playQariAyahSync({
+      reciterIdOrSlug: activeReciter.id,
+      surah: selectedSurah,
+      ayah: selectedAyah,
+      onEnded: () => setIsPlayingQariAyah(false),
+      onError: (msg) => {
+        setIsPlayingQariAyah(false);
+        setErrorMsg(msg);
+      },
+      onBlocked: () => setIsPlayingQariAyah(false),
+    });
+
     setIsDetectingRef(true);
     try {
-      const urls = getAyahAudioCandidateUrls(activeReciter.id, refSurah, refAyah);
+      const urls = getAyahAudioCandidateUrls(activeReciter.id, selectedSurah, selectedAyah);
       const { contour } = await fetchAndExtractRefPitch(urls[0], urls[1]);
-      const tonic = contour.tonicHz > 0 ? contour.tonicHz : 146.83;
+      const tonic = contour.tonicHz > 0 ? contour.tonicHz : tonicHz;
       const cents = contour.frames
         .map((f) => f.f0Hz)
         .filter((hz): hz is number => hz !== null && hz > 55 && hz < 700)
@@ -103,7 +179,7 @@ export default function MaqamPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
           <div>
             <div className="font-mono text-[10px] uppercase tracking-widest text-[var(--accent-brass)]">
-              24-TET Quarter-Tone Pitch &amp; Jins Classifier
+              Locked Ayah Side-by-Side Practice &middot; 24-TET Jins Guide
             </div>
             <h1 className="font-serif text-2xl font-semibold">Live Maqam Detector &amp; Studio</h1>
           </div>
@@ -116,77 +192,189 @@ export default function MaqamPage() {
           </Link>
         </div>
 
-        {/* Live Maqam Identification Card & 24-TET Ribbon */}
+        {/* Locked Ayah + 8 Maqam Key Selector */}
         <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#236B4E] flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5" />
-                <span>Real-Time YIN Maqam Identification</span>
-              </div>
-              <div className="text-lg font-semibold">
-                {liveFrame
-                  ? `Detected: ${liveFrame.primaryMaqam} · ${liveFrame.confidence}% Confidence · Tonic: ${liveFrame.tonicNoteName} (${liveFrame.detectedTonicHz} Hz)`
-                  : 'Press Live Mic or Detect From Qari Reference'}
-              </div>
-              {liveFrame && (
-                <div className="font-mono text-[11px] text-[var(--ink-secondary)]">
-                  {liveFrame.activeJins} · Runner-Up: {liveFrame.runnerUpMaqam}
-                </div>
-              )}
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+              <span className="text-[10px] uppercase tracking-wider text-[#236B4E] font-semibold">
+                Locked Ayah:
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={114}
+                value={selectedSurah}
+                onChange={(e) =>
+                  setSelectedSurah(Math.max(1, Math.min(114, Number(e.target.value) || 1)))
+                }
+                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center"
+                aria-label="Locked Surah"
+              />
+              <span>:</span>
+              <input
+                type="number"
+                min={1}
+                max={286}
+                value={selectedAyah}
+                onChange={(e) =>
+                  setSelectedAyah(Math.max(1, Math.min(286, Number(e.target.value) || 1)))
+                }
+                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center"
+                aria-label="Locked Ayah"
+              />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleLiveDetector}
-                className={cn(
-                  'px-4 py-2 min-h-[40px] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer',
-                  isListening
-                    ? 'bg-[#A8382B] text-[#FAF8F2]'
-                    : 'bg-[#236B4E] text-[#FAF8F2]'
-                )}
-              >
-                {isListening ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                <span>{isListening ? 'Stop Mic' : 'Live Mic Detector'}</span>
-              </button>
-
-              <div className="flex items-center gap-1.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] px-2 py-1 font-mono text-xs">
-                <input
-                  type="number"
-                  min={1}
-                  max={114}
-                  value={refSurah}
-                  onChange={(e) => setRefSurah(Math.max(1, Math.min(114, Number(e.target.value) || 1)))}
-                  className="w-12 bg-transparent text-center"
-                  aria-label="Surah number"
-                />
-                <span>:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={286}
-                  value={refAyah}
-                  onChange={(e) => setRefAyah(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-12 bg-transparent text-center"
-                  aria-label="Ayah number"
-                />
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              <span className="text-[var(--ink-muted)] mr-1">Tonic (Qarar):</span>
+              {MAQAM_TONIC_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => setTonicHz(p.hz)}
+                  className={cn(
+                    'px-2 py-1 border rounded-[2px] cursor-pointer',
+                    Math.abs(tonicHz - p.hz) < 1
+                      ? 'border-[#236B4E] bg-[#236B4E] text-[#FAF8F2]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+              {liveFrame && (
                 <button
                   type="button"
-                  onClick={handleDetectFromQari}
-                  disabled={isDetectingRef}
-                  className="px-2.5 py-1 bg-[#B57C24] text-[#FAF8F2] rounded-[2px] text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                  onClick={() => setTonicHz(liveFrame.detectedTonicHz)}
+                  className="px-2 py-1 border border-[#B57C24] text-[#B57C24] rounded-[2px] cursor-pointer"
                 >
-                  <Play className="w-3 h-3" />
-                  <span>{isDetectingRef ? 'Analyzing...' : 'Detect From Qari Reference'}</span>
+                  Auto ({liveFrame.tonicNoteName})
                 </button>
-              </div>
+              )}
             </div>
+          </div>
+
+          <p dir="rtl" lang="ar" className="font-quran text-2xl sm:text-3xl leading-[2] text-right">
+            {lockedAyahText}
+          </p>
+
+          {/* 8 Maqam Keys (Switching Keys Keeps Surah & Ayah Locked) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {MAQAM_CURRICULUM.map((m) => {
+              const active = selectedMaqamId === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className={cn(
+                    'p-2.5 border rounded-[4px] space-y-1.5 transition-colors',
+                    active
+                      ? 'border-[#236B4E] bg-[#236B4E]/10'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSelectMaqamKey(m.id)}
+                    className="w-full text-left cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-semibold">{m.name}</span>
+                      <span dir="rtl" className="font-arabic text-sm text-[var(--accent-brass)]">
+                        {m.arabicName}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--ink-muted)] truncate">
+                      {m.jinsName}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMaqamId(m.id);
+                      setSelectedSurah(m.anchorSurah);
+                      setSelectedAyah(m.anchorAyah);
+                    }}
+                    className="font-mono text-[9px] text-[#B57C24] hover:underline cursor-pointer"
+                  >
+                    Jump to Showcase {m.anchorSurah}:{m.anchorAyah} &rarr;
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Cadence Guide + Qari Playback + Live Mic Controls */}
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
+            <button
+              type="button"
+              onClick={handlePlayGuide}
+              className={cn(
+                'px-3.5 py-2 min-h-[40px] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer',
+                isPlayingGuide
+                  ? 'bg-[#B57C24] text-[#FAF8F2]'
+                  : 'border border-[#B57C24] text-[#B57C24] bg-[var(--bg-canvas)]'
+              )}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>{isPlayingGuide ? 'Stop Maqam Guide' : 'Hear Maqam Cadence Guide'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePlayAndDetectQariAyah}
+              disabled={isDetectingRef}
+              className={cn(
+                'px-3.5 py-2 min-h-[40px] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer',
+                isPlayingQariAyah
+                  ? 'bg-[#A8382B] text-[#FAF8F2]'
+                  : 'border border-[#236B4E] text-[#236B4E] bg-[var(--bg-canvas)]'
+              )}
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>
+                {isPlayingQariAyah
+                  ? 'Stop Qari'
+                  : isDetectingRef
+                  ? 'Detecting Qari Maqam...'
+                  : 'Play Qari Recording of This Ayah'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleLiveDetector}
+              className={cn(
+                'px-3.5 py-2 min-h-[40px] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer',
+                isListening ? 'bg-[#A8382B] text-[#FAF8F2]' : 'bg-[#236B4E] text-[#FAF8F2]'
+              )}
+            >
+              {isListening ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              <span>{isListening ? 'Stop Mic' : 'Live Mic Detector'}</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Live Maqam Identification Card & 24-TET Ribbon */}
+        <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-5 space-y-4">
+          <div className="space-y-1">
+            <div className="font-mono text-[10px] uppercase tracking-widest text-[#236B4E] flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5" />
+              <span>Real-Time YIN Maqam Identification</span>
+            </div>
+            <div className="text-lg font-semibold">
+              {liveFrame
+                ? `Detected: ${liveFrame.primaryMaqam} · ${liveFrame.confidence}% Confidence · Tonic: ${liveFrame.tonicNoteName} (${liveFrame.detectedTonicHz} Hz)`
+                : 'Press Live Mic Detector or Play Qari Recording of This Ayah'}
+            </div>
+            {liveFrame && (
+              <div className="font-mono text-[11px] text-[var(--ink-secondary)]">
+                {liveFrame.activeJins} · Runner-Up: {liveFrame.runnerUpMaqam}
+              </div>
+            )}
           </div>
 
           {errorMsg && <p className="font-mono text-xs text-[#A8382B]">{errorMsg}</p>}
 
-          {/* 24-TET Quarter-Tone Scale Ribbon */}
           <div className="space-y-1.5">
             <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
               24-TET Quarter-Tone Scale Bins (0¢ – 1150¢)
