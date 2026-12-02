@@ -65,6 +65,7 @@ export interface UnifiedTelemetrySnapshot {
   practiceLogByDate: Record<string, number>;
   currentStreakDays: number;
   totalPracticeMinutes: number;
+  loggedWeaknesses?: Array<{ ruleId: string; label: string; reason: string; drillHref: string }>;
 }
 
 export interface StudyPlanBlock {
@@ -391,6 +392,10 @@ export function collectUnifiedTelemetry(fsrsDeckOverride?: FsrsDeckState): Unifi
     0
   );
 
+  const loggedWeaknesses = safeJsonParse<
+    Array<{ ruleId: string; label: string; reason: string; drillHref: string }>
+  >(window.localStorage.getItem('quranlab_tajweed_weakness_log_v1'), []);
+
   return {
     latestDiagnostic,
     weakestRule,
@@ -409,6 +414,7 @@ export function collectUnifiedTelemetry(fsrsDeckOverride?: FsrsDeckState): Unifi
     practiceLogByDate,
     currentStreakDays: calculatePracticeStreak(practiceLogByDate, todayKey),
     totalPracticeMinutes,
+    loggedWeaknesses,
   };
 }
 
@@ -469,8 +475,9 @@ export function generateDailyStudyPlan({
   const doneSet = new Set(completedBlockIds);
   const [mTajweed, mArabic, mVocal, mOptional] = allocateBudget(dailyMinutes, focus);
 
-  // Block 1: Tajweed Precision / Weakest Rule
+  // Block 1: Tajweed Precision / Weakest Rule / Cross-Referenced Lahn Jali & Khafi
   const weakRule = telemetry.weakestRule;
+  const loggedWeakness = telemetry.loggedWeaknesses?.[0] ?? null;
   const tajweedBlock: StudyPlanBlock = weakRule
     ? {
         id: 'block-tajweed-weak-rule',
@@ -480,6 +487,16 @@ export function generateDailyStudyPlan({
         rationale: `Your ${weakRule.label} accuracy is ${weakRule.scorePct}% (${weakRule.attempts} logged checks). Practice live on Surah ${weakRule.sampleSurah}:${weakRule.sampleAyah} with 20ms Tajweed telemetry.`,
         href: `/surah/${weakRule.sampleSurah}?ayah=${weakRule.sampleAyah}&studio=1`,
         completed: doneSet.has('block-tajweed-weak-rule'),
+      }
+    : loggedWeakness
+    ? {
+        id: 'block-tajweed-logged-weakness',
+        title: `Remediate ${loggedWeakness.label}`,
+        category: 'tajweed',
+        minutes: mTajweed,
+        rationale: `Cross-referenced take log: ${loggedWeakness.reason}. Drill this rule directly in Tajweed Lab.`,
+        href: loggedWeakness.drillHref,
+        completed: doneSet.has('block-tajweed-logged-weakness'),
       }
     : telemetry.weakestAyah
     ? {

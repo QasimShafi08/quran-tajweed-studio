@@ -41,6 +41,7 @@ import {
   isTilawaEnabled,
   startTilawaMemorization,
   closeTilawaSession,
+  forwardTilawaPositionToStore,
 } from '@/lib/audio/tilawaEngine';
 import {
   alignSpokenWordsToTarget,
@@ -121,6 +122,13 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [takeDurationSec, setTakeDurationSec] = useState<number>(0);
   const [isPlayingTake, setIsPlayingTake] = useState(false);
   const [verifiedAgainstQari, setVerifiedAgainstQari] = useState(false);
+  const [liveMicDb, setLiveMicDb] = useState<number | null>(null);
+  const [tilawaDiag, setTilawaDiag] = useState<{
+    mode: string;
+    backend: string;
+    ayah?: number;
+    word?: number;
+  } | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -313,6 +321,8 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             toAyah: slicedRange.end,
           });
           tilawaSessionRef.current = tSession;
+          const backendName = tSession.capabilities?.backend ?? 'wasm';
+          setTilawaDiag({ mode: 'acquiring', backend: backendName });
           tSession.subscribe((ev) => {
             const nextState = applyTilawaEvent(
               tilawaTrackRef.current,
@@ -320,6 +330,17 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               words
             );
             tilawaTrackRef.current = nextState;
+            const errIndices = nextState.confirmedMistakes.map((m) => m.wordIndex0);
+            forwardTilawaPositionToStore(ev, errIndices);
+            if (ev.type === 'position' && ev.observed?.[0]?.word) {
+              const w = ev.observed[0].word;
+              setTilawaDiag({
+                mode: ev.state,
+                backend: backendName,
+                ayah: w.ayah,
+                word: w.word,
+              });
+            }
             if (nextState.unlockedWordIndices.length > 0) {
               setRevealedSet(new Set(nextState.unlockedWordIndices));
             }
@@ -848,6 +869,28 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
         {/* Opt-In Browser-Local Quran ONNX ASR */}
         <OnnxAsrOptInCard compact />
+
+        {/* Live Hifz Engine & Mic Diagnostic Strip */}
+        {(isListening || tilawaDiag) && (
+          <div className="px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+            <div className="flex items-center gap-2">
+              <span className="inline-block w-2 h-2 rounded-full bg-[#236B4E] animate-pulse" />
+              <span className="text-[var(--ink-secondary)]">
+                Tilawa V2: <strong className="text-[var(--ink-primary)]">{tilawaDiag?.backend ?? 'wasm'}</strong>
+              </span>
+              {liveMicDb !== null && (
+                <span className="text-[var(--ink-muted)] tabular-nums">
+                  · Mic {liveMicDb} dBFS
+                </span>
+              )}
+            </div>
+            <span className="px-2 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] uppercase tracking-wider">
+              {tilawaDiag?.ayah && tilawaDiag?.word
+                ? `${tilawaDiag.mode}: Ayah ${tilawaDiag.ayah} Word ${tilawaDiag.word}`
+                : tilawaDiag?.mode ?? 'Listening'}
+            </span>
+          </div>
+        )}
 
         {/* Mutashabihat Jump Alert */}
         {mutashabihatAlert && (

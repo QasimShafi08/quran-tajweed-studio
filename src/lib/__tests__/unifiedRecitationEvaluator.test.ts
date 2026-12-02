@@ -287,3 +287,22 @@ test('cross-references Tilawa word spans & checker with TajweedFormer V4 into La
   assert.match(evalRes.lahnKhafiNotes[0].reason, /Lahn Khafi:.*Tafkheem/);
   assert.match(evalRes.lahnKhafiNotes[1].reason, /Lahn Khafi:.*Madd/);
 });
+
+test('applyTilawaEvent unlocks acquiring words only when confidence >= 0.45', () => {
+  const expectedWords = ['قُلْ', 'هُوَ', 'اللَّهُ'];
+  let state = createInitialTilawaTrackingState();
+
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 120, state: 'acquiring', observed: [{ word: { surah: 112, ayah: 1, word: 1 }, confidence: 0.32 }] },
+    expectedWords
+  );
+  assert.deepEqual(state.unlockedWordIndices, []);
+
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 240, state: 'acquiring', observed: [{ word: { surah: 112, ayah: 1, word: 1 }, confidence: 0.58 }] },
+    expectedWords
+  );
+  assert.deepEqual(state.unlockedWordIndices, [0]);
+});

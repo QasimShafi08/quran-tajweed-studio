@@ -74,7 +74,8 @@ export async function enumerateAudioInputDevices(): Promise<MediaDeviceInfo[]> {
  */
 export async function getFocusedVocalStream(
   deviceId?: string,
-  noiseMode?: MicNoiseMode
+  noiseMode?: MicNoiseMode,
+  qariPlaybackActive = false
 ): Promise<MediaStream> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     throw new Error('Microphone capture is not supported in this browser.');
@@ -86,7 +87,7 @@ export async function getFocusedVocalStream(
   const isNoisy = effectiveMode === 'noisy-room';
 
   const audioConstraints: MediaTrackConstraints = {
-    echoCancellation: true,
+    echoCancellation: qariPlaybackActive,
     noiseSuppression: isNoisy,
     autoGainControl: isNoisy,
     channelCount: 1,
@@ -104,7 +105,7 @@ export async function getFocusedVocalStream(
       (errName === 'OverconstrainedError' || errName === 'NotFoundError')
     ) {
       const fallbackConstraints: MediaTrackConstraints = {
-        echoCancellation: true,
+        echoCancellation: qariPlaybackActive,
         noiseSuppression: isNoisy,
         autoGainControl: isNoisy,
         channelCount: 1,
@@ -239,7 +240,7 @@ export class AdaptiveRmsNormalizer {
   private currentGain = 1.0;
 
   constructor(options: AdaptiveRmsNormalizerOptions = {}) {
-    this.targetRms = options.targetRms ?? 0.18;
+    this.targetRms = options.targetRms ?? 0.22;
     this.maxGain = options.maxGain ?? 3.0;
     this.noiseFloorRms = options.noiseFloorRms ?? 0.004;
   }
@@ -282,5 +283,43 @@ export class AdaptiveRmsNormalizer {
   reset(): void {
     this.smoothedRms = 0;
     this.currentGain = 1.0;
+  }
+}
+
+/**
+ * 300ms speech-hangover gate so quiet word-ending consonants (Hams / Sukun)
+ * are preserved smoothly instead of hard-clipped between words.
+ */
+export class SpeechHangoverGate {
+  private readonly hangoverMs: number;
+  private readonly speechThresholdRms: number;
+  private remainingHangoverMs = 0;
+
+  constructor(hangoverMs = 300, speechThresholdRms = 0.008) {
+    this.hangoverMs = hangoverMs;
+    this.speechThresholdRms = speechThresholdRms;
+  }
+
+  shouldKeepFrame(frame: Float32Array, sampleRate = 16000): boolean {
+    if (frame.length === 0) return false;
+    let sumSq = 0;
+    for (let i = 0; i < frame.length; i++) {
+      sumSq += frame[i] * frame[i];
+    }
+    const rms = Math.sqrt(sumSq / frame.length);
+    const frameMs = (frame.length / sampleRate) * 1000;
+    if (rms >= this.speechThresholdRms) {
+      this.remainingHangoverMs = this.hangoverMs;
+      return true;
+    }
+    if (this.remainingHangoverMs > 0) {
+      this.remainingHangoverMs = Math.max(0, this.remainingHangoverMs - frameMs);
+      return true;
+    }
+    return false;
+  }
+
+  reset(): void {
+    this.remainingHangoverMs = 0;
   }
 }

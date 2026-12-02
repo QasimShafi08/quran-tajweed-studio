@@ -13,6 +13,8 @@ export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
 export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
 export type TilawaEngineEvent = Parameters<Parameters<TilawaSessionHandle['subscribe']>[0]>[0];
 import {
+  ENGINE_NAMESPACE,
+  evictLegacyAsrCaches,
   isOnnxAsrEnabled,
   isOnnxAsrCachedReady,
   setOnnxAsrEnabled,
@@ -50,6 +52,7 @@ export async function getTilawaInstance(): Promise<Tilawa> {
   }
   if (!tilawaPromise) {
     tilawaPromise = (async () => {
+      evictLegacyAsrCaches();
       const ort = await import('onnxruntime-web');
       const canThread =
         typeof SharedArrayBuffer !== 'undefined' &&
@@ -59,11 +62,13 @@ export async function getTilawaInstance(): Promise<Tilawa> {
         ort.env.wasm.numThreads = 1;
       }
 
-      const { createTilawa } = await import('@tilawa/core/web');
+      const { cacheStorage, createTilawa } = await import('@tilawa/core/web');
       const instance = await createTilawa({
         tier: 'auto',
         wasmPaths: '/ort/',
         threads: canThread ? undefined : 1,
+        storage:
+          typeof caches !== 'undefined' ? cacheStorage(`${ENGINE_NAMESPACE}-tilawa`) : undefined,
         onProgress: (p) => {
           progressListeners.forEach((cb) => cb(p));
         },
@@ -139,6 +144,7 @@ export function forwardTilawaPositionToStore(
   if (ev.type !== 'position') return;
   const top = ev.observed?.[0];
   if (!top?.word) return;
+  if (ev.state === 'acquiring' && top.confidence < 0.45) return;
   useAudioStore.getState().setLiveRecitedWord({
     surah: top.word.surah,
     ayah: top.word.ayah,

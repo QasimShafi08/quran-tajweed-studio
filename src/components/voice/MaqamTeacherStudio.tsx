@@ -18,12 +18,24 @@ import {
   fetchAndExtractRefPitch,
   computePitchComparison,
   identifyMaqam,
+  MAQAM_JINS_TEMPLATES,
   type PitchContourResult,
 } from '@/lib/audio/pitchEngine';
 import { PitchContourChart } from '@/components/voice/PitchContourChart';
 import { cn } from '@/lib/utils';
 
 const MAQAM_MASTERY_KEY = 'quranlab_maqam_teacher_mastery_v1';
+
+const PASSAGE_CADENCE_SUGGESTIONS: Record<string, string> = {
+  bayati: 'Suggested for balanced reflection, opening surahs & calm narrative verses',
+  rast: 'Suggested for upright legislative, historical & steadfast narrative passages',
+  hijaz: 'Suggested for awe-inspiring warnings, supplication (Duʿāʾ) & heartfelt appeals',
+  saba: 'Suggested for poignant verses of humility, mercy & deep spiritual reflection',
+  nahawand: 'Suggested for tender dialogue, parable passages & gentle encouragement',
+  ajam: 'Suggested for glad tidings (Bishārah), praise & triumphant closing cadences',
+  kurd: 'Suggested for intimate supplications & tranquil nocturnal recitation',
+  sikah: 'Suggested for measured storytelling & classic Makkan surah transitions',
+};
 
 export function MaqamTeacherStudio() {
   const [selectedId, setSelectedId] = useState<MaqamLesson['id']>('bayati');
@@ -294,6 +306,13 @@ export function MaqamTeacherStudio() {
           </p>
           <p className="text-xs text-[var(--ink-secondary)]">{lesson.anchorTranslation}</p>
           <p className="text-xs text-[#236B4E] pt-1">{lesson.cadenceCue}</p>
+          <p className="font-mono text-[10px] text-[var(--ink-muted)] pt-0.5">
+            {PASSAGE_CADENCE_SUGGESTIONS[lesson.id] ?? 'Suggested for measured Tarteel recitation'}
+            {(() => {
+              const tpl = MAQAM_JINS_TEMPLATES.find((t) => t.id === lesson.id);
+              return tpl ? ` · Jins: ${tpl.jinsDegreesCents.map((c) => `+${c}¢`).join(' / ')}` : '';
+            })()}
+          </p>
         </div>
 
         {/* 3-Step Action Controls */}
@@ -382,8 +401,9 @@ export function MaqamTeacherStudio() {
         {chartData && (
           <div className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
-                Detected Tonality: <strong>{detectedMaqamLabel ?? lesson.name}</strong>
+              <span className="font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                Detected Tonality: <strong>{detectedMaqamLabel ?? lesson.name}</strong> · Mean Pitch Δ{' '}
+                <strong>±{Math.round(chartData.mean_semitone_error * 100)}¢</strong>
               </span>
               <button
                 type="button"

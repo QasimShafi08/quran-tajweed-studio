@@ -55,6 +55,11 @@ npm run build
 
 ---
 
+## Documentation
+
+- **[ARCHITECTURE.md](./ARCHITECTURE.md)** — Detailed v2 unified audio, Tilawa V2 + TajweedFormer V4 consensus, post-take Harakah analyzer, and cross-reference planner architecture.
+- **[CHANGELOG.md](./CHANGELOG.md)** — v2 Master Architectural Remigration release notes.
+
 ## License
 
 [MIT](./LICENSE) © Qasim Shafi
