@@ -121,7 +121,8 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [onnxTranscript, setOnnxTranscript] = useState<string>('');
   const [flaggedWeakness, setFlaggedWeakness] = useState<TajweedWeaknessAction | null>(null);
   const [qariSpeed, setQariSpeed] = useState<0.75 | 1 | 1.25>(1);
-  const [qariLoopCount, setQariLoopCount] = useState<1 | 3>(1);
+  const [qariLoopCount, setQariLoopCount] = useState<1 | 3 | 999>(1);
+  const [strictTajweedOverlay, setStrictTajweedOverlay] = useState(false);
   const [takeAudioUrl, setTakeAudioUrl] = useState<string | null>(null);
   const [takeDurationSec, setTakeDurationSec] = useState<number>(0);
   const [isPlayingTake, setIsPlayingTake] = useState(false);
@@ -266,6 +267,17 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
       }
     }
   }, [level, peekedSet, revealedSet, words.length]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'SELECT') {
+        e.preventDefault();
+        handlePeekNextWord();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handlePeekNextWord]);
 
   const stopBlindTake = useCallback(async () => {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
@@ -598,6 +610,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         expectedWords: words,
         surahNumber: selectedSurah,
         ayahNumber: slicedRange.start,
+        scoringMode: strictTajweedOverlay ? 'tajweed_full' : 'hifz_recall',
         spokenText: onnxTranscript || undefined,
         avgGhunnahPct: avgTajweed,
         mutashabihatEntries: MUTASHABIHAT_ENTRIES,
@@ -871,6 +884,32 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           >
             Juz &apos;Amma (78–114)
           </button>
+
+          {(
+            [
+              { label: '1 Ayah', count: 1 },
+              { label: '3 Ayahs', count: 3 },
+              { label: "Full Page / Rub'", count: 10 },
+              { label: 'Full Surah', count: activeSurahMeta.numberOfAyahs },
+            ] as const
+          ).map((preset) => {
+            const targetEnd = Math.min(
+              activeSurahMeta.numberOfAyahs,
+              ayahStart + preset.count - 1
+            );
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() =>
+                  applyPassageSelection(selectedJuz, selectedSurah, ayahStart, targetEnd)
+                }
+                className="px-2.5 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[#236B4E] rounded-[3px] font-mono text-[10px] text-[var(--ink-secondary)] cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Full 114-Surah, Juz 1-30 & From->To Ayah Range Picker */}
@@ -951,13 +990,14 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           </label>
         </div>
 
-        {/* 3 Progressive Blindness Levels */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {/* 4 Progressive Blindness Levels + Strict Tajweed Toggle */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {(
             [
-              { id: 'first_word', label: '1. First-Word Anchor', desc: 'Shows Word 1 only' },
-              { id: 'first_letter', label: '2. First-Letter Cue', desc: 'Initial letter per word' },
-              { id: 'pure_blind', label: '3. Pure Blind Recall', desc: '100% hidden text' },
+              { id: 'pure_blind', label: '1. Full Mask', desc: 'Reveals live via Tilawa' },
+              { id: 'first_letter', label: '2. First-Letter Anchor', desc: 'Initial letter per word' },
+              { id: 'every_other_word', label: '3. Every-Other-Word', desc: 'Cloze recall drill' },
+              { id: 'first_word', label: '4. First-Word Anchor', desc: 'Shows Word 1 + Flash-Peek' },
             ] as const
           ).map((m) => (
             <button
@@ -978,6 +1018,22 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               <div className="font-mono text-[10px] text-[var(--ink-secondary)]">{m.desc}</div>
             </button>
           ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px]">
+          <span className="text-[var(--ink-secondary)]">
+            Hifz Mode: <strong>Pure Recall</strong> (skips &amp; letter swaps only · press{' '}
+            <code>Space</code> for 1.5s Flash-Peek)
+          </span>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={strictTajweedOverlay}
+              onChange={(e) => setStrictTajweedOverlay(e.target.checked)}
+              className="accent-[#236B4E]"
+            />
+            <span>Strict Tajweed Overlay: {strictTajweedOverlay ? 'ON' : 'OFF by default'}</span>
+          </label>
         </div>
 
         {/* Opt-In Browser-Local Quran ONNX ASR */}
@@ -1151,16 +1207,16 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
             <button
               type="button"
-              onClick={() => setQariLoopCount((c) => (c === 1 ? 3 : 1))}
+              onClick={() => setQariLoopCount((c) => (c === 1 ? 3 : c === 3 ? 999 : 1))}
               className={cn(
                 'min-h-[44px] px-2.5 py-2 border rounded-[4px] font-mono text-[11px] tabular-nums',
-                qariLoopCount === 3
+                qariLoopCount !== 1
                   ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#B57C24]'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
               )}
-              title="Loop Qari 1x or 3x"
+              title="Loop Qari 1x, 3x, or ∞"
             >
-              {qariLoopCount}x
+              {qariLoopCount === 999 ? '∞' : `${qariLoopCount}x`}
             </button>
 
             {takeAudioUrl && !isListening && (

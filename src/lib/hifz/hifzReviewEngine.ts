@@ -3,7 +3,7 @@
 // & Spaced-Repetition Queue Persistence
 // ============================================================================
 
-export type BlindnessLevel = 'first_word' | 'first_letter' | 'pure_blind';
+export type BlindnessLevel = 'first_word' | 'first_letter' | 'pure_blind' | 'every_other_word';
 
 export interface BlindWordDisplay {
   wordIndex: number;
@@ -70,6 +70,16 @@ export function formatWordForBlindMode(
   }
 
   if (level === 'first_word' && wordIndex === 0) {
+    return {
+      wordIndex,
+      displayText: word,
+      isHidden: false,
+      isPeeked: false,
+      isRevealed: true,
+    };
+  }
+
+  if (level === 'every_other_word' && wordIndex % 2 === 0) {
     return {
       wordIndex,
       displayText: word,

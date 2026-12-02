@@ -114,10 +114,13 @@ export function recordTajweedWeaknessForPlanner(action: TajweedWeaknessAction): 
   }
 }
 
+export type RecitationScoringMode = 'tajweed_full' | 'hifz_recall';
+
 export interface EvaluateRecitationTakeParams {
   expectedWords: string[];
   surahNumber: number;
   ayahNumber: number;
+  scoringMode?: RecitationScoringMode;
   spokenText?: string;
   dualModeState?: DualModeAlignerState;
   avgGhunnahPct?: number | null;
@@ -211,19 +214,23 @@ export function evaluateRecitationTake(
         )
       : null;
 
+  const isHifzRecall = params.scoringMode === 'hifz_recall';
   const crossReferencedFindings = crossReferenceTilawaAndTajweedFormer({
     expectedWords: params.expectedWords,
     tilawaState: params.tilawaTrackingState,
     timedTelemetrySamples: params.timedTelemetrySamples,
-    tajweedFormerFlagsByWord: params.tajweedFormerFlagsByWord,
+    tajweedFormerFlagsByWord: isHifzRecall ? undefined : params.tajweedFormerFlagsByWord,
   });
   const lahnJaliFindings = crossReferencedFindings.filter((f) => f.severity === 'lahn_jali');
-  const lahnKhafiNotes = crossReferencedFindings.filter((f) => f.severity === 'lahn_khafi');
+  const lahnKhafiNotes = isHifzRecall
+    ? []
+    : crossReferencedFindings.filter((f) => f.severity === 'lahn_khafi');
 
   const postTakeEnabled =
-    params.deepPronunciationCheckEnabled !== undefined
+    !isHifzRecall &&
+    (params.deepPronunciationCheckEnabled !== undefined
       ? params.deepPronunciationCheckEnabled
-      : getEngineSettingsSnapshot().postTakeHarakahEnabled;
+      : getEngineSettingsSnapshot().postTakeHarakahEnabled);
 
   const postTakePronunciationReport =
     !params.isLiveRecordingTick &&
@@ -259,7 +266,7 @@ export function evaluateRecitationTake(
       reason: first.reason,
       drillHref: first.drillHref,
     };
-  } else if (lahnKhafiNotes.length > 0) {
+  } else if (!isHifzRecall && lahnKhafiNotes.length > 0) {
     const firstNote = lahnKhafiNotes[0];
     const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
     flaggedWeakness = {
@@ -268,7 +275,7 @@ export function evaluateRecitationTake(
       reason: firstNote.reason,
       drillHref: firstNote.drillHref,
     };
-  } else if (typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
+  } else if (!isHifzRecall && typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
     const mapped = RULE_FAMILY_TO_LAB_ID.ghunnah;
     flaggedWeakness = {
       ruleId: mapped.ruleId,
@@ -276,7 +283,7 @@ export function evaluateRecitationTake(
       reason: `Nasal Ghunnah hold averaged ${Math.round(params.avgGhunnahPct)}%`,
       drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
     };
-  } else if (typeof params.avgTafkheemPct === 'number' && params.avgTafkheemPct < 75) {
+  } else if (!isHifzRecall && typeof params.avgTafkheemPct === 'number' && params.avgTafkheemPct < 75) {
     const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
     flaggedWeakness = {
       ruleId: mapped.ruleId,

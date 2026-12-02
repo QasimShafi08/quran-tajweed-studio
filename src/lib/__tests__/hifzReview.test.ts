@@ -15,6 +15,7 @@ import {
 import { sliceCursorAnchoredAudioWindow } from '../audio/quranWordAligner';
 import { getAyahAudioCandidateUrls } from '../audio/qariAudioResolver';
 import { encodePCMToWavBlob } from '../audio/pitchEngine';
+import { evaluateRecitationTake } from '../audio/unifiedRecitationEvaluator';
 
 test('formatWordForBlindMode handles First-Word Anchor, First-Letter Cue, Pure Blind & live reveal', () => {
   const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
@@ -187,4 +188,27 @@ test('Hifz take lifecycle creates fresh session per take, forwards 16000 Hz, and
   assert.deepEqual(pushedSampleRates, [16000, 16000]);
   assert.deepEqual(lifecycleOrder, ['end', 'dispose']);
   assert.equal(drainedWord, 4);
+});
+
+test('scoringMode hifz_recall suppresses minor Tajweed warnings and supports every_other_word cloze', () => {
+  const words = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
+  const cloze0 = formatWordForBlindMode(words[0], 0, 'every_other_word', new Set(), new Set());
+  const cloze1 = formatWordForBlindMode(words[1], 1, 'every_other_word', new Set(), new Set());
+  assert.equal(cloze0.isHidden, false);
+  assert.equal(cloze1.isHidden, true);
+
+  const res = evaluateRecitationTake({
+    expectedWords: words,
+    surahNumber: 1,
+    ayahNumber: 1,
+    scoringMode: 'hifz_recall',
+    avgGhunnahPct: 40,
+    avgTafkheemPct: 45,
+    tajweedFormerFlagsByWord: {
+      1: { qalqalahFlagged: true, maddFlagged: true, reasons: ['Madd cut short'] },
+    },
+  });
+  assert.equal(res.lahnKhafiNotes.length, 0);
+  assert.equal(res.postTakePronunciationReport, null);
+  assert.equal(res.flaggedWeakness, null);
 });

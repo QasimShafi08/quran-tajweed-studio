@@ -2336,6 +2336,12 @@ export function VoiceRecorder({
                       ? ` · Ayah ${tilawaLiveDiag.ayah}:Word ${tilawaLiveDiag.word}`
                       : ''}
                   </span>
+                  <Link
+                    href="/maqam"
+                    className="px-1.5 py-0.5 border border-[#B57C24]/50 text-[#B57C24] rounded-[2px] hover:underline"
+                  >
+                    Maqam: {useAudioStore.getState().detectedUserMaqam?.primaryMaqam ?? useAudioStore.getState().activeMaqam.id}
+                  </Link>
                 </div>
               )}
             </div>
