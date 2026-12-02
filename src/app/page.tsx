@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   Search,
@@ -22,6 +23,11 @@ import { useQuranStore } from '@/store/quranStore';
 import { cn } from '@/lib/utils';
 import type { Surah } from '@/types/quran';
 import { AudioPlayer } from '@/components/audio/AudioPlayer';
+import { StudioOverviewHub } from '@/components/home/StudioOverviewHub';
+import {
+  getOpenMushafOnLaunchPreference,
+  STUDIO_LAUNCHED_SESSION_KEY,
+} from '@/lib/audio/studioDiagnostics';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { loadTajweedTestStorage, type TajweedTestReport } from '@/lib/tajweedTest';
 import { getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
@@ -87,6 +93,7 @@ const JUZ_START_SURAHS = [
 ];
 
 export default function HomePage() {
+  const router = useRouter();
   const [filter, setFilter] = useState<'all' | 'Meccan' | 'Medinan'>('all');
   const [juzRangeIdx, setJuzRangeIdx] = useState(0);
   const [search, setSearch] = useState('');
@@ -128,6 +135,21 @@ export default function HomePage() {
   useEffect(() => {
     if (surahs) setSurahList(surahs);
   }, [surahs, setSurahList]);
+
+  useEffect(() => {
+    try {
+      const alreadyLaunched = window.sessionStorage.getItem(STUDIO_LAUNCHED_SESSION_KEY) === '1';
+      window.sessionStorage.setItem(STUDIO_LAUNCHED_SESSION_KEY, '1');
+      if (!alreadyLaunched && getOpenMushafOnLaunchPreference()) {
+        const dest = lastRead
+          ? `/surah/${lastRead.surah}?ayah=${lastRead.ayah}&studio=1`
+          : '/surah/1?ayah=1&studio=1';
+        router.replace(dest);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [lastRead, router]);
 
   useEffect(() => {
     const syncHomePlanner = () => {
@@ -335,6 +357,18 @@ export default function HomePage() {
       className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-16"
     >
       <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 sm:py-10 space-y-8">
+        {/* Studio Overview & Engine Hub */}
+        <StudioOverviewHub
+          resumeHref={
+            lastRead
+              ? `/surah/${lastRead.surah}?ayah=${lastRead.ayah}&studio=1`
+              : '/surah/1?ayah=1&studio=1'
+          }
+          resumeLabel={
+            lastRead ? `Surah ${lastRead.surah} · Ayah ${lastRead.ayah}` : 'Al-Fatihah · Ayah 1'
+          }
+        />
+
         {/* BAND 1: Primary Action Hero */}
         <section
           aria-label="Primary Action Hero"
