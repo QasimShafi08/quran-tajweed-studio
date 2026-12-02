@@ -119,6 +119,15 @@ export default function SurahPage({ params }: PageProps) {
   }, []);
 
   useEffect(() => {
+    const qStore = useQuranStore.getState();
+    const aStore = useAudioStore.getState();
+    if (!qStore.playback.isPlaying || qStore.playback.currentSurah !== surahNumber) {
+      qStore.updatePlayback({ currentSurah: surahNumber, currentAyah: 1, currentTime: 0 });
+      aStore.setCurrentTrack(surahNumber, 1);
+    }
+  }, [surahNumber]);
+
+  useEffect(() => {
     const total = currentSurah?.numberOfAyahs || currentAyahs.length;
     if (total > 0) {
       useAudioStore.getState().setTotalAyahsInSurah(total);
