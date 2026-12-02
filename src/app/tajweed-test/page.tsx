@@ -45,7 +45,24 @@ import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
-import { evaluateRecitationTake } from '@/lib/audio/unifiedRecitationEvaluator';
+import {
+  getFocusedVocalStream,
+  createVocalFocusChain,
+  AdaptiveRmsNormalizer,
+} from '@/lib/audio/micStreamManager';
+import {
+  isTilawaEnabled,
+  startTilawaMemorization,
+  closeTilawaSession,
+  type TilawaSessionHandle,
+} from '@/lib/audio/tilawaEngine';
+import {
+  evaluateRecitationTake,
+  createInitialTilawaTrackingState,
+  applyTilawaEvent,
+  type TilawaSessionTrackingState,
+  type TilawaEventLike,
+} from '@/lib/audio/unifiedRecitationEvaluator';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -152,6 +169,11 @@ export default function ComprehensiveTajweedTestPage() {
   const sessionRef = useRef<any>(null);
   const emaRef = useRef<TelemetryEmaState>({ ghunnah: null, tafkheem: null });
   const stageSnapshotsRef = useRef<FrameTelemetry[]>([]);
+  const tilawaSessionRef = useRef<TilawaSessionHandle | null>(null);
+  const tilawaTrackRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
+  const [tilawaTracking, setTilawaTracking] = useState<TilawaSessionTrackingState>(
+    createInitialTilawaTrackingState
+  );
   const refAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const stages = useMemo(() => getStagesForMode(testMode), [testMode]);
@@ -390,18 +412,53 @@ export default function ComprehensiveTajweedTestPage() {
     setTelemetry(null);
     emaRef.current = { ghunnah: null, tafkheem: null };
     stageSnapshotsRef.current = [];
+    tilawaTrackRef.current = createInitialTilawaTrackingState();
+    setTilawaTracking(createInitialTilawaTrackingState());
 
     if (refAudioRef.current) {
       refAudioRef.current.pause();
       setIsPlayingRef(false);
     }
 
+    let micStream: MediaStream | null = null;
+    let micCtx: AudioContext | null = null;
+    let micProc: ScriptProcessorNode | null = null;
+    let micChain: ReturnType<typeof createVocalFocusChain> | null = null;
+
+    const cleanupMic = () => {
+      try {
+        micProc?.disconnect();
+        micChain?.disconnect();
+        micStream?.getTracks().forEach((t) => t.stop());
+        if (micCtx && micCtx.state !== 'closed') {
+          void micCtx.close().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+      if (tilawaSessionRef.current) {
+        void closeTilawaSession(tilawaSessionRef.current);
+        tilawaSessionRef.current = null;
+      }
+    };
+
     try {
-      const model = await ensureModel();
+      const [model, stream] = await Promise.all([ensureModel(), getFocusedVocalStream()]);
+      micStream = stream;
       const client = await getTajweedClient();
       const diag = await client.diagnose();
 
-      const session = await model.listen({
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      micCtx = ctx;
+      const chain = createVocalFocusChain(ctx, stream);
+      micChain = chain;
+      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
+
+      const session = model.session({
+        sampleRate: 16000,
         endOnSilenceMs: 1650,
         heads: [
           'log_probs',
@@ -414,6 +471,50 @@ export default function ComprehensiveTajweedTestPage() {
         ],
       });
       sessionRef.current = session;
+
+      if (isTilawaEnabled()) {
+        startTilawaMemorization({
+          surah: currentStage.surah,
+          fromAyah: currentStage.ayah,
+          toAyah: currentStage.ayah,
+        })
+          .then((tSession) => {
+            tilawaSessionRef.current = tSession;
+            tSession.subscribe((ev) => {
+              const next = applyTilawaEvent(
+                tilawaTrackRef.current,
+                ev as unknown as TilawaEventLike,
+                ayahWords
+              );
+              tilawaTrackRef.current = next;
+              setTilawaTracking(next);
+            });
+          })
+          .catch(() => {});
+      }
+
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      micProc = proc;
+      proc.onaudioprocess = (ev) => {
+        const raw = ev.inputBuffer.getChannelData(0);
+        const ratio = ctx.sampleRate / 16000;
+        const len = Math.max(1, Math.floor(raw.length / ratio));
+        const downsampled = new Float32Array(len);
+        for (let i = 0; i < len; i++) {
+          downsampled[i] = raw[Math.floor(i * ratio)] ?? 0;
+        }
+        const pcm16k = rmsNormalizer.process(downsampled);
+        if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
+          void tilawaSessionRef.current.pushAudio(pcm16k, 16000).catch(() => {});
+        }
+        try {
+          session.push(pcm16k);
+        } catch {
+          // ignore
+        }
+      };
+      chain.outputNode.connect(proc);
+      proc.connect(ctx.destination);
       setIsListening(true);
 
       let finalText = '';
@@ -424,7 +525,10 @@ export default function ComprehensiveTajweedTestPage() {
         const settledCount = chunk.decoded.settled;
         const decodedWords = chunk.decoded.words ?? [];
 
-        const activeWordIdx = Math.max(0, Math.min(ayahWords.length - 1, decodedWords.length - 1));
+        const activeWordIdx =
+          tilawaTrackRef.current.activeWordIndex0 !== null
+            ? Math.max(0, Math.min(ayahWords.length - 1, tilawaTrackRef.current.activeWordIndex0))
+            : Math.max(0, Math.min(ayahWords.length - 1, decodedWords.length - 1));
         const activeRules = ayahAnalysis.words[activeWordIdx]?.rules ?? [];
         const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
         emaRef.current = snap.ema;
@@ -518,11 +622,13 @@ export default function ComprehensiveTajweedTestPage() {
             : { correct: false, mistakes: Math.max(1, Math.round((100 - captured.score) / 20)) },
       });
 
+      cleanupMic();
       setStageResults((prev) => ({
         ...prev,
         [currentStage.id]: captured,
       }));
     } catch (err: any) {
+      cleanupMic();
       sessionRef.current = null;
       setIsListening(false);
       setSdkError(formatMicErrorMessage(err));
@@ -1222,6 +1328,20 @@ export default function ComprehensiveTajweedTestPage() {
                       {currentStage.arabicTitle}
                     </span>
                   </div>
+                  {tilawaTracking.confirmedMistakes.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {tilawaTracking.confirmedMistakes.map((m) => (
+                        <span
+                          key={m.id}
+                          className="px-2 py-0.5 border border-[#A8382B] bg-[#A8382B]/10 text-[#A8382B] rounded-[2px] font-mono text-[10px]"
+                        >
+                          {m.letterDiff
+                            ? `Expected ${m.letterDiff.expectedChar} · Heard ${m.letterDiff.spokenChar} (${m.expectedWord})`
+                            : `${m.errorClass.replace('_', ' ')}: ${m.expectedWord}`}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">

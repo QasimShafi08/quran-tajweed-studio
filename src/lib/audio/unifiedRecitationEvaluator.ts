@@ -88,7 +88,7 @@ export interface EvaluateRecitationTakeParams {
   mutashabihatEntries?: MutashabihatEntryLike[];
 }
 
-function extractFirstLahnJaliLetterDiff(
+export function extractFirstLahnJaliLetterDiff(
   expectedIndex: number,
   expectedWord: string,
   spokenWord: string
