@@ -50,9 +50,20 @@ export async function getTilawaInstance(): Promise<Tilawa> {
   }
   if (!tilawaPromise) {
     tilawaPromise = (async () => {
+      const ort = await import('onnxruntime-web');
+      const canThread =
+        typeof SharedArrayBuffer !== 'undefined' &&
+        Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+      ort.env.wasm.wasmPaths = '/ort/';
+      if (!canThread) {
+        ort.env.wasm.numThreads = 1;
+      }
+
       const { createTilawa } = await import('@tilawa/core/web');
       const instance = await createTilawa({
         tier: 'auto',
+        wasmPaths: '/ort/',
+        threads: canThread ? undefined : 1,
         onProgress: (p) => {
           progressListeners.forEach((cb) => cb(p));
         },
