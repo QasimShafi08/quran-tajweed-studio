@@ -22,6 +22,7 @@ import { Drawer } from '@/components/ui/Modal';
 import { useQuranStore } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
 import { clampAyahToSurah } from '@/lib/audio/unifiedRecitationEvaluator';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { cn } from '@/lib/utils';
 import {
   buildInitialFsrsDeck,
@@ -161,6 +162,14 @@ export default function SurahPage({ params }: PageProps) {
     1;
   const studioAyah = clampAyahToSurah(rawStudioAyah, totalAyahsInThisSurah);
   const activeAyahObj = currentAyahs.find((a) => a.numberInSurah === studioAyah);
+
+  useEffect(() => {
+    useDevConsoleStore.getState().updateIntegrity({
+      selectedSurah: surahNumber,
+      surahAyahCount: totalAyahsInThisSurah,
+      selectedAyah: studioAyah,
+    });
+  }, [surahNumber, totalAyahsInThisSurah, studioAyah]);
   const studioAyahText = activeAyahObj?.text ?? '';
 
   const mutashabihatAlerts = useMemo(

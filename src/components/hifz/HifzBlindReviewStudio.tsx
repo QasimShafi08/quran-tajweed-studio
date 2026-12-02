@@ -26,6 +26,7 @@ import {
 } from '@/lib/hifz/hifzReviewEngine';
 import { fetchSurah, fetchSurahList } from '@/lib/api/quran';
 import { useQuranStore } from '@/store/quranStore';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { formatMicErrorMessage, getSharedAudioElement } from '@/lib/audio/iosUnlock';
 import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
@@ -266,16 +267,18 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     }
   }, [level, peekedSet, revealedSet, words.length]);
 
-  const stopBlindTake = useCallback(() => {
+  const stopBlindTake = useCallback(async () => {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    useDevConsoleStore.getState().updateIntegrity({ isRecording: false });
     try {
       sessionRef.current?.finish?.();
     } catch {
       // ignore
     }
     if (tilawaSessionRef.current) {
-      void closeTilawaSession(tilawaSessionRef.current);
+      const active = tilawaSessionRef.current;
       tilawaSessionRef.current = null;
+      await closeTilawaSession(active);
     }
     chainRef.current?.disconnect();
     chainRef.current = null;
@@ -323,19 +326,34 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       if (useTilawa) {
         try {
+          if (tilawaSessionRef.current) {
+            await closeTilawaSession(tilawaSessionRef.current);
+            tilawaSessionRef.current = null;
+          }
           tilawaBatcherRef.current.reset();
           tilawaLostTrackerRef.current.reset();
           setTilawaFramesSent(0);
-          const expandedEndAyah = Math.min(
-            resolveSurahMeta(selectedSurah).numberOfAyahs,
-            slicedRange.end + 5
+          const surahAyahCount = resolveSurahMeta(selectedSurah).numberOfAyahs;
+          const expandedEndAyah = Math.min(surahAyahCount, slicedRange.end + 5);
+          const tSession = await startTilawaMemorization(
+            {
+              surah: selectedSurah,
+              fromAyah: slicedRange.start,
+              toAyah: expandedEndAyah,
+            },
+            surahAyahCount
           );
-          const tSession = await startTilawaMemorization({
-            surah: selectedSurah,
-            fromAyah: slicedRange.start,
-            toAyah: expandedEndAyah,
-          });
           tilawaSessionRef.current = tSession;
+          tSession.onAudio((pcm16kIn) => {
+            let sumSq = 0;
+            for (let i = 0; i < pcm16kIn.length; i++) sumSq += pcm16kIn[i] * pcm16kIn[i];
+            const rmsIn = Math.sqrt(sumSq / Math.max(1, pcm16kIn.length));
+            if (rmsIn > 0.002) {
+              useDevConsoleStore.getState().pulseTilawaV2({
+                confidence: Math.min(1, rmsIn * 10),
+              });
+            }
+          });
           const backendName = tSession.capabilities?.backend ?? 'wasm';
           setTilawaDiag({ mode: 'acquiring', backend: backendName });
           tSession.subscribe((ev) => {
@@ -350,17 +368,37 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             tilawaTrackRef.current = nextState;
             const errIndices = nextState.confirmedMistakes.map((m) => m.wordIndex0);
             forwardTilawaPositionToStore(ev, errIndices);
-            if (ev.type === 'position' && ev.observed?.[0]?.word) {
-              const w = ev.observed[0].word;
-              setTilawaDiag({
-                mode: ev.state,
-                backend: backendName,
-                ayah: w.ayah,
-                word: w.word,
-              });
+            if (ev.type === 'position') {
+              const obsWord = ev.observed?.[0]?.word;
+              const expWord = (ev as { expected?: { surah?: number; ayah?: number; word?: number } }).expected;
+              const maxWord1 = Math.max(obsWord?.word ?? 0, expWord?.word ?? 0);
+              if (
+                (ev.state === 'acquiring' || ev.state === 'locked' || ev.state === 'ambiguous') &&
+                maxWord1 > 0
+              ) {
+                setRevealedSet((prev) => {
+                  const nextRev = new Set(prev);
+                  for (let i = 0; i < Math.min(words.length, maxWord1); i++) {
+                    nextRev.add(i);
+                  }
+                  return nextRev;
+                });
+              }
+              if (obsWord) {
+                setTilawaDiag({
+                  mode: ev.state,
+                  backend: backendName,
+                  ayah: obsWord.ayah,
+                  word: obsWord.word,
+                });
+              }
             }
             if (nextState.unlockedWordIndices.length > 0) {
-              setRevealedSet(new Set(nextState.unlockedWordIndices));
+              setRevealedSet((prev) => {
+                const merged = new Set(prev);
+                nextState.unlockedWordIndices.forEach((idx) => merged.add(idx));
+                return merged;
+              });
             }
             if (ev.type === 'checker') {
               const tokens = words.map((w, idx) => {
@@ -441,12 +479,26 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         setLiveMicDb(db);
 
         // Batch into 2,048-sample (128ms) continuous chunks without dropping low-RMS frames
+        useDevConsoleStore.getState().pulseMicPcm({
+          hardwareSampleRate: ctx.sampleRate,
+          liveDb: db,
+          liveRms: sig.rms,
+        });
         if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
           tilawaBatcherRef.current.push(pcm16k, (chunk) => {
             const activeSession = tilawaSessionRef.current;
             if (activeSession && activeSession.state === 'active') {
-              setTilawaFramesSent(tilawaBatcherRef.current.getFramesSent());
-              void activeSession.pushAudio(chunk, 16000).catch(() => {});
+              const sent = tilawaBatcherRef.current.getFramesSent();
+              setTilawaFramesSent(sent);
+              useDevConsoleStore.getState().pulseBatch16k({
+                chunksSent: sent,
+                lastChunkMs: 128,
+              });
+              void activeSession.pushAudio(chunk, 16000).catch((err) => {
+                const msg = err instanceof Error ? err.message : String(err);
+                setErrorMsg(`Tilawa pushAudio error: ${msg}`);
+                useDevConsoleStore.getState().logEvent('ERRORS', 'tilawaV2', 'Hifz pushAudio failed', msg);
+              });
             }
           });
           if (tilawaLostTrackerRef.current.shouldRecover(sig.rms)) {
@@ -551,6 +603,13 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         mutashabihatEntries: MUTASHABIHAT_ENTRIES,
       });
       setFlaggedWeakness(unifiedEval.flaggedWeakness);
+
+      // Drain trailing Tilawa events before computing final Hifz score
+      if (tilawaSessionRef.current) {
+        const active = tilawaSessionRef.current;
+        tilawaSessionRef.current = null;
+        await closeTilawaSession(active);
+      }
 
       const finalScore = scoreHifzTake({
         totalWords: words.length,

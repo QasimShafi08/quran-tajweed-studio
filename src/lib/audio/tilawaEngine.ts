@@ -8,6 +8,7 @@
 
 import type { Tilawa, LoadProgress } from '@tilawa/core/web';
 import { useAudioStore } from '@/store/audioStore';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 
 export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
 export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
@@ -62,6 +63,7 @@ export async function getTilawaInstance(): Promise<Tilawa> {
         ort.env.wasm.numThreads = 1;
       }
 
+      useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'loading' });
       const { cacheStorage, createTilawa } = await import('@tilawa/core/web');
       const instance = await createTilawa({
         tier: 'auto',
@@ -73,6 +75,19 @@ export async function getTilawaInstance(): Promise<Tilawa> {
           progressListeners.forEach((cb) => cb(p));
         },
       });
+      const backend = instance.model?.backend ?? 'wasm';
+      const executionProvider = backend.includes('webgpu')
+        ? 'webgpu'
+        : backend.includes('wasm')
+        ? 'wasm'
+        : 'fallback';
+      useDevConsoleStore.getState().pulseTilawaV2({
+        ortStatus: 'ready',
+        executionProvider,
+      });
+      useDevConsoleStore
+        .getState()
+        .logEvent('TILAWA', 'tilawaV2', `Tilawa V2 initialized (${backend})`, `wasmPaths=/ort/`);
       try {
         window.localStorage.setItem(ONNX_ASR_READY_KEY, '1');
         window.dispatchEvent(new CustomEvent(ONNX_ASR_UPDATED_EVENT, { detail: { ready: true } }));
@@ -102,18 +117,52 @@ export async function preloadTilawaModel(
   }
 }
 
+export function validateTilawaPassageBounds(
+  passage: TilawaPassage,
+  maxAyahCount = 286
+): TilawaPassage {
+  const surah = Math.max(1, Math.min(114, Math.floor(passage.surah || 1)));
+  const safeMax = Math.max(1, Math.floor(maxAyahCount || 286));
+  const fromAyah = Math.max(1, Math.min(safeMax, Math.floor(passage.fromAyah || 1)));
+  const toAyah = Math.max(fromAyah, Math.min(safeMax, Math.floor(passage.toAyah || fromAyah)));
+  return { surah, fromAyah, toAyah };
+}
+
 export async function startTilawaMemorization(
-  passage: TilawaPassage
+  passage: TilawaPassage,
+  maxAyahCount = 286
 ): Promise<TilawaSessionHandle> {
+  const safePassage = validateTilawaPassageBounds(passage, maxAyahCount);
   const tilawa = await getTilawaInstance();
-  return tilawa.startMemorization(passage, {
+  const session = tilawa.startMemorization(safePassage, {
     confirm: { after: 'next-word' },
+    minConfidence: 0.45,
   });
+  useDevConsoleStore.getState().pulseTilawaV2({
+    sessionMode: 'memorization',
+    bounds: safePassage,
+    trackingState: 'acquiring',
+  });
+  useDevConsoleStore
+    .getState()
+    .logEvent(
+      'TILAWA',
+      'tilawaV2',
+      `Started memorization ${safePassage.surah}:${safePassage.fromAyah}-${safePassage.toAyah}`
+    );
+  return session;
 }
 
 export async function startTilawaFreeRecitation(): Promise<TilawaSessionHandle> {
   const tilawa = await getTilawaInstance();
-  return tilawa.startFreeRecitation();
+  const session = tilawa.startFreeRecitation();
+  useDevConsoleStore.getState().pulseTilawaV2({
+    sessionMode: 'free',
+    bounds: null,
+    trackingState: 'acquiring',
+  });
+  useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Started free recitation session');
+  return session;
 }
 
 export async function closeTilawaSession(session: TilawaSessionHandle | null): Promise<void> {
@@ -122,9 +171,17 @@ export async function closeTilawaSession(session: TilawaSessionHandle | null): P
     if (session.state === 'active') {
       await session.end();
     }
-  } catch {
-    // ignore end errors
+  } catch (err) {
+    useDevConsoleStore
+      .getState()
+      .logEvent(
+        'ERRORS',
+        'tilawaV2',
+        'Tilawa session.end() error',
+        err instanceof Error ? err.message : String(err)
+      );
   } finally {
+    useDevConsoleStore.getState().pulseTilawaV2({ sessionMode: 'none' });
     try {
       session.dispose();
     } catch {
@@ -145,10 +202,21 @@ export function forwardTilawaPositionToStore(
   const top = ev.observed?.[0];
   if (!top?.word) return;
   if (ev.state === 'acquiring' && top.confidence < 0.45) return;
+  const wordIndex = Math.max(0, top.word.word - 1);
+  useDevConsoleStore.getState().pulseTilawaV2({
+    trackingState: ev.state,
+    observedWord: `${top.word.surah}:${top.word.ayah}:${top.word.word}`,
+    confidence: top.confidence,
+  });
+  useDevConsoleStore.getState().pulseUiCursor({
+    surah: top.word.surah,
+    ayah: top.word.ayah,
+    wordIndex,
+  });
   useAudioStore.getState().setLiveRecitedWord({
     surah: top.word.surah,
     ayah: top.word.ayah,
-    wordIndex: Math.max(0, top.word.word - 1),
+    wordIndex,
     confidence: top.confidence,
     flaggedErrorIndices,
   });

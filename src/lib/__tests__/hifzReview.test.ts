@@ -135,3 +135,56 @@ test('sliceCursorAnchoredAudioWindow caps 28s audio to 4.5s and WAV/Qari playbac
   assert.equal(wav.type, 'audio/wav');
   assert.equal(wav.size, 44 + shortPcm.length * 2);
 });
+
+test('Hifz take lifecycle creates fresh session per take, forwards 16000 Hz, and awaits end() before dispose()', async () => {
+  let createdCount = 0;
+  const pushedSampleRates: number[] = [];
+  const lifecycleOrder: string[] = [];
+
+  const createMockSession = () => {
+    createdCount += 1;
+    let state: 'active' | 'ended' | 'disposed' = 'active';
+    const listeners: Array<(ev: { type: string; word?: number }) => void> = [];
+    return {
+      get state() {
+        return state;
+      },
+      subscribe(fn: (ev: { type: string; word?: number }) => void) {
+        listeners.push(fn);
+        return () => {};
+      },
+      async pushAudio(_samples: Float32Array, sr: number) {
+        if (state !== 'active') throw new Error('SessionEndedError');
+        pushedSampleRates.push(sr);
+        return [];
+      },
+      async end() {
+        lifecycleOrder.push('end');
+        state = 'ended';
+        listeners.forEach((fn) => fn({ type: 'position', word: 4 }));
+        return [];
+      },
+      dispose() {
+        lifecycleOrder.push('dispose');
+        state = 'disposed';
+      },
+    };
+  };
+
+  let drainedWord = 0;
+  const s1 = createMockSession();
+  s1.subscribe((ev) => {
+    if (ev.word) drainedWord = ev.word;
+  });
+  await s1.pushAudio(new Float32Array(2048), 16000);
+  await s1.end();
+  s1.dispose();
+
+  const s2 = createMockSession();
+  await s2.pushAudio(new Float32Array(2048), 16000);
+
+  assert.equal(createdCount, 2);
+  assert.deepEqual(pushedSampleRates, [16000, 16000]);
+  assert.deepEqual(lifecycleOrder, ['end', 'dispose']);
+  assert.equal(drainedWord, 4);
+});

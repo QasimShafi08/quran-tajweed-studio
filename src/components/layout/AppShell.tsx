@@ -48,6 +48,7 @@ import { installGlobalAudioGestureUnlock } from '@/lib/audio/iosUnlock';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import { CommandPalette } from './CommandPalette';
 import { SettingsDrawer } from './SettingsDrawer';
+import { DevTelemetryDrawer, DevXRaySidebarPill } from '@/components/dev/DevTelemetryDrawer';
 
 const SIDEBAR_COLLAPSED_KEY = 'quranlab_sidebar_collapsed_v1';
 const MASTERY_STORAGE_KEY = 'quranlab_ayah_mastery_v1';
@@ -301,8 +302,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Bottom Subtle Settings & Collapse Strip */}
+        {/* Bottom Subtle Settings, Dev X-Ray & Collapse Strip */}
         <div className="px-2.5 py-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-1">
+          <DevXRaySidebarPill collapsed={sidebarCollapsed} />
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -650,6 +652,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <SettingsDrawer isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <DevTelemetryDrawer />
     </div>
   );
 }

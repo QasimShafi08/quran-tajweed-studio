@@ -73,6 +73,7 @@ import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@qu
 import { cn } from '@/lib/utils';
 import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { PitchContourChart, type PitchComparisonData } from './PitchContourChart';
 import {
   MistakeSnippetCompareList,
@@ -680,14 +681,34 @@ export function VoiceRecorder({
         const level = chain.readSignalLevel();
         setMicLevelPct(level.percent);
         setMicSignalStatus(level.status);
+        const liveDb = level.rms > 1e-6 ? Math.round(20 * Math.log10(level.rms)) : -60;
+        useDevConsoleStore.getState().pulseMicPcm({
+          hardwareSampleRate: ctx.sampleRate,
+          liveDb,
+          liveRms: level.rms,
+        });
         if (activePcmSessionRef.current) {
           if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
             // Batch into 2,048-sample (128ms) continuous chunks without dropping low-RMS frames
             tilawaBatcherRef.current.push(pcm16k, (chunk) => {
               const activeSession = tilawaSessionRef.current;
               if (activeSession && activeSession.state === 'active') {
-                setTilawaFramesSent(tilawaBatcherRef.current.getFramesSent());
-                void activeSession.pushAudio(chunk, 16000).catch(() => {});
+                const sent = tilawaBatcherRef.current.getFramesSent();
+                setTilawaFramesSent(sent);
+                useDevConsoleStore.getState().pulseBatch16k({
+                  chunksSent: sent,
+                  lastChunkMs: 128,
+                });
+                void activeSession.pushAudio(chunk, 16000).catch((err) => {
+                  useDevConsoleStore
+                    .getState()
+                    .logEvent(
+                      'ERRORS',
+                      'tilawaV2',
+                      'Mushaf pushAudio failed',
+                      err instanceof Error ? err.message : String(err)
+                    );
+                });
               }
             });
             if (tilawaLostTrackerRef.current.shouldRecover(level.rms)) {
@@ -972,6 +993,10 @@ export function VoiceRecorder({
             const snap = extract20msFrameTelemetry(chunk, activeRules, emaRef.current);
             emaRef.current = snap.ema;
             setTelemetry(snap);
+            useDevConsoleStore.getState().pulseTajweedDsp({
+              lastFormantMs: Date.now(),
+              activeRule: snap.activeRule?.nameEn ?? null,
+            });
             if (curWords.length > 0) {
               wordTelemetrySnapshotsRef.current.set(activeWordIdx, snap);
             }
