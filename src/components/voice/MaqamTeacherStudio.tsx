@@ -10,7 +10,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Square, Mic, CheckCircle2, RotateCcw, AlertCircle } from 'lucide-react';
 import { MAQAM_CURRICULUM, type MaqamLesson } from '@/data/maqamCurriculum';
 import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
-import { playAudioUrlSync, stopSharedAudio, unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
 import {
   extractPitchFromBlob,
@@ -57,7 +58,7 @@ export function MaqamTeacherStudio() {
       // ignore
     }
     return () => {
-      stopSharedAudio();
+      stopQariPlayback();
       try {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
           mediaRecorderRef.current.stop();
@@ -69,7 +70,7 @@ export function MaqamTeacherStudio() {
   }, []);
 
   const handleSelectMaqam = (id: MaqamLesson['id']) => {
-    stopSharedAudio();
+    stopQariPlayback();
     setIsPlayingQari(false);
     setSelectedId(id);
     setStep(1);
@@ -84,18 +85,16 @@ export function MaqamTeacherStudio() {
   const handleListenQari = useCallback(() => {
     setAudioError(null);
     if (isPlayingQari) {
-      stopSharedAudio();
+      stopQariPlayback();
       setIsPlayingQari(false);
       return;
     }
-    const candidates = getAyahAudioCandidateUrls(
-      lesson.anchorQariSlug,
-      lesson.anchorSurah,
-      lesson.anchorAyah
-    );
     setIsPlayingQari(true);
-    playAudioUrlSync(candidates[0], {
-      fallbackUrls: candidates.slice(1),
+    playQariAyahSync({
+      reciterIdOrSlug: lesson.anchorQariSlug,
+      surah: lesson.anchorSurah,
+      ayah: lesson.anchorAyah,
+      showOfflineToast: true,
       onPlaying: () => {
         setIsPlayingQari(true);
         setStep((prev) => (prev < 2 ? 2 : prev));
@@ -105,9 +104,9 @@ export function MaqamTeacherStudio() {
         setIsPlayingQari(false);
         setAudioError('Playback blocked by browser autoplay policy—tap Listen again.');
       },
-      onError: () => {
+      onError: (msg) => {
         setIsPlayingQari(false);
-        setAudioError('Qari reference stream unavailable right now.');
+        setAudioError(msg);
       },
     });
   }, [isPlayingQari, lesson]);
@@ -124,7 +123,7 @@ export function MaqamTeacherStudio() {
       return;
     }
 
-    stopSharedAudio();
+    stopQariPlayback();
     setIsPlayingQari(false);
 
     try {

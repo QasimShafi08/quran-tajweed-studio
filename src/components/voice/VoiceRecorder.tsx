@@ -47,6 +47,9 @@ import {
 } from '@/lib/audio/micStreamManager';
 import { MicSignalMeter } from './MicSignalMeter';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
+import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
+import { sliceCursorAnchoredAudioWindow } from '@/lib/audio/quranWordAligner';
+import { evaluateRecitationTake } from '@/lib/audio/unifiedRecitationEvaluator';
 import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
 import {
   estimateAyahWordTimings,
@@ -333,6 +336,11 @@ export function VoiceRecorder({
   const lastWordChangeAtRef = useRef<number>(Date.now());
   const emaRef = useRef<TelemetryEmaState>({ ghunnah: null, tafkheem: null });
   const wordTelemetrySnapshotsRef = useRef<Map<number, FrameTelemetry>>(new Map());
+  const neuralChunksRef = useRef<Float32Array[]>([]);
+  const neuralInFlightRef = useRef<boolean>(false);
+  const neuralSampleCounterRef = useRef<number>(0);
+  const neuralTranscriptRef = useRef<string>('');
+  const liveWordCountRef = useRef<number>(0);
   const wordButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   autoShadowRef.current = autoShadowMode;
@@ -641,6 +649,38 @@ export function VoiceRecorder({
         setMicLevelPct(level.percent);
         setMicSignalStatus(level.status);
         if (activePcmSessionRef.current) {
+          if (isOnnxAsrEnabled()) {
+            neuralChunksRef.current.push(new Float32Array(pcm16k));
+            neuralSampleCounterRef.current += pcm16k.length;
+            if (level.rms > 0.012 && neuralSampleCounterRef.current >= 6400 && !neuralInFlightRef.current) {
+              neuralSampleCounterRef.current = 0;
+              neuralInFlightRef.current = true;
+              const totalLen = neuralChunksRef.current.reduce((acc, c) => acc + c.length, 0);
+              const merged = new Float32Array(totalLen);
+              let off = 0;
+              for (const c of neuralChunksRef.current) {
+                merged.set(c, off);
+                off += c.length;
+              }
+              const { windowPcm } = sliceCursorAnchoredAudioWindow(
+                merged,
+                liveWordCountRef.current,
+                16000,
+                4.5
+              );
+              transcribeQuranPcm16k(windowPcm, {
+                cursorWordIndex: liveWordCountRef.current,
+                maxNewTokens: 20,
+              })
+                .then((txt) => {
+                  if (txt) neuralTranscriptRef.current = txt;
+                })
+                .catch(() => {})
+                .finally(() => {
+                  neuralInFlightRef.current = false;
+                });
+            }
+          }
           try {
             activePcmSessionRef.current.push(pcm16k);
           } catch {
@@ -696,6 +736,10 @@ export function VoiceRecorder({
       setSettledText('');
       setTailText('');
       setIsFinalTake(false);
+      neuralChunksRef.current = [];
+      neuralSampleCounterRef.current = 0;
+      neuralTranscriptRef.current = '';
+      liveWordCountRef.current = 0;
       setLiveWordCount(0);
       setSettledWordCount(0);
       setWordTimings([]);
@@ -796,6 +840,7 @@ export function VoiceRecorder({
             const decodedWords = chunk.decoded.words ?? [];
             latestDecodedWords = decodedWords;
 
+            liveWordCountRef.current = decodedWords.length;
             setLiveWordCount(decodedWords.length);
             setWordTimings(decodedWords);
 
@@ -930,6 +975,12 @@ export function VoiceRecorder({
                 },
               });
               setEngineResult(result);
+              evaluateRecitationTake({
+                expectedWords: curWords,
+                surahNumber,
+                ayahNumber: curAyah,
+                spokenText: neuralTranscriptRef.current || undefined,
+              });
 
               const wordCount = Math.max(curWords.length, result.words.length);
               const spokenCutoff =
@@ -1038,7 +1089,11 @@ export function VoiceRecorder({
           ) {
             const nextAyah = curAyah + 1;
             activeLoopAyahRef.current = nextAyah;
-            setLiveWordCount(0);
+            neuralChunksRef.current = [];
+      neuralSampleCounterRef.current = 0;
+      neuralTranscriptRef.current = '';
+      liveWordCountRef.current = 0;
+      setLiveWordCount(0);
             setSettledWordCount(0);
             setWordTimings([]);
             setSettledText('');

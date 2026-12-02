@@ -13,8 +13,7 @@ import {
   type TajweedExceptionCategory,
   type TajweedExceptionEntry,
 } from '@/data/tajweedExceptions';
-import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
-import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { cn } from '@/lib/utils';
 
 type FilterGroup = 'all' | 'basmalah' | 'sakt' | 'izhar_mutlaq' | 'riwayah' | 'alifat';
@@ -66,24 +65,26 @@ export function HafsExceptionsPanel({ defaultOpen = false }: { defaultOpen?: boo
   const handleTogglePlay = (entry: TajweedExceptionEntry) => {
     setAudioError(null);
     if (playingId === entry.id) {
-      stopSharedAudio();
+      stopQariPlayback();
       setPlayingId(null);
       return;
     }
     const loc = entry.locations[0] ?? { surah: 1, ayah: 1 };
-    const urls = getAyahAudioCandidateUrls('Husary_128kbps', loc.surah, loc.ayah);
     setPlayingId(entry.id);
-    playAudioUrlSync(urls[0], {
-      fallbackUrls: urls.slice(1),
+    playQariAyahSync({
+      reciterIdOrSlug: 'Husary_128kbps',
+      surah: loc.surah,
+      ayah: loc.ayah,
+      showOfflineToast: true,
       onPlaying: () => setPlayingId(entry.id),
       onEnded: () => setPlayingId(null),
       onBlocked: () => {
         setPlayingId(null);
         setAudioError('Playback blocked by browser autoplay policy—tap Listen again.');
       },
-      onError: () => {
+      onError: (msg) => {
         setPlayingId(null);
-        setAudioError('Qari audio stream unavailable right now.');
+        setAudioError(msg);
       },
     });
   };

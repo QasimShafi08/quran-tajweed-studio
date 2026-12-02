@@ -14,6 +14,9 @@ import {
 import {
   alignSpokenWordsToTarget,
   detectMutashabihatJump,
+  stepDualModeQuranAligner,
+  normalizeArabicForMatching,
+  type DualModeAlignerState,
   type QuranWordAlignmentResult,
   type MutashabihatJumpAlert,
   type MutashabihatEntryLike,
@@ -28,9 +31,19 @@ export interface TajweedWeaknessAction {
   drillHref: string;
 }
 
+export interface LahnJaliLetterDiff {
+  expectedIndex: number;
+  expectedWord: string;
+  spokenWord: string;
+  expectedChar: string;
+  spokenChar: string;
+}
+
 export interface UnifiedRecitationEvaluation {
   analysis: AyahTajweedAnalysis;
   alignment: QuranWordAlignmentResult | null;
+  nextDualModeState?: DualModeAlignerState;
+  letterDiffs: LahnJaliLetterDiff[];
   mutashabihatAlert: MutashabihatJumpAlert | null;
   ibtidaGuidance: IbtidaRecommendation | null;
   flaggedWeakness: TajweedWeaknessAction | null;
@@ -67,11 +80,36 @@ export interface EvaluateRecitationTakeParams {
   surahNumber: number;
   ayahNumber: number;
   spokenText?: string;
+  dualModeState?: DualModeAlignerState;
   avgGhunnahPct?: number | null;
   avgTafkheemPct?: number | null;
   pausedWordIndex?: number;
   resumedWordIndex?: number;
   mutashabihatEntries?: MutashabihatEntryLike[];
+}
+
+function extractFirstLahnJaliLetterDiff(
+  expectedIndex: number,
+  expectedWord: string,
+  spokenWord: string
+): LahnJaliLetterDiff {
+  const eNorm = normalizeArabicForMatching(expectedWord);
+  const sNorm = normalizeArabicForMatching(spokenWord);
+  const maxL = Math.max(eNorm.length, sNorm.length);
+  for (let i = 0; i < maxL; i++) {
+    const ec = eNorm[i] ?? '∅';
+    const sc = sNorm[i] ?? '∅';
+    if (ec !== sc) {
+      return { expectedIndex, expectedWord, spokenWord, expectedChar: ec, spokenChar: sc };
+    }
+  }
+  return {
+    expectedIndex,
+    expectedWord,
+    spokenWord,
+    expectedChar: eNorm[0] ?? expectedWord[0] ?? '—',
+    spokenChar: sNorm[0] ?? spokenWord[0] ?? '—',
+  };
 }
 
 /**
@@ -87,10 +125,26 @@ export function evaluateRecitationTake(
     ayahNumber: params.ayahNumber,
   });
 
-  const alignment =
-    params.spokenText && params.spokenText.trim().length > 0
-      ? alignSpokenWordsToTarget(params.spokenText, params.expectedWords)
-      : null;
+  let alignment: QuranWordAlignmentResult | null = null;
+  let nextDualModeState: DualModeAlignerState | undefined = params.dualModeState;
+
+  if (params.spokenText && params.spokenText.trim().length > 0) {
+    if (params.dualModeState && params.expectedWords.length > 25) {
+      const step = stepDualModeQuranAligner(
+        params.dualModeState,
+        params.spokenText,
+        params.expectedWords
+      );
+      alignment = step.alignment;
+      nextDualModeState = step.state;
+    } else {
+      alignment = alignSpokenWordsToTarget(params.spokenText, params.expectedWords);
+    }
+  }
+
+  const letterDiffs: LahnJaliLetterDiff[] = (alignment?.substitutions ?? []).map((sub) =>
+    extractFirstLahnJaliLetterDiff(sub.expectedIndex, sub.expectedWord, sub.spokenWord)
+  );
 
   const mutashabihatAlert =
     params.spokenText && params.mutashabihatEntries
@@ -112,13 +166,13 @@ export function evaluateRecitationTake(
       : null;
 
   let flaggedWeakness: TajweedWeaknessAction | null = null;
-  if (alignment && alignment.substitutions.length > 0) {
-    const firstSub = alignment.substitutions[0];
+  if (letterDiffs.length > 0) {
+    const firstDiff = letterDiffs[0];
     const mapped = RULE_FAMILY_TO_LAB_ID.makhraj;
     flaggedWeakness = {
       ruleId: mapped.ruleId,
       label: mapped.label,
-      reason: `Expected ${firstSub.expectedWord} · Heard ${firstSub.spokenWord}`,
+      reason: `Expected ${firstDiff.expectedChar} · Heard ${firstDiff.spokenChar} (${firstDiff.expectedWord})`,
       drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
     };
   } else if (typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
@@ -158,6 +212,8 @@ export function evaluateRecitationTake(
   return {
     analysis,
     alignment,
+    nextDualModeState,
+    letterDiffs,
     mutashabihatAlert,
     ibtidaGuidance,
     flaggedWeakness,

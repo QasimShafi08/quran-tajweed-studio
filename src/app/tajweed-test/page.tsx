@@ -45,6 +45,7 @@ import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
+import { evaluateRecitationTake } from '@/lib/audio/unifiedRecitationEvaluator';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -502,6 +503,13 @@ export default function ComprehensiveTajweedTestPage() {
         engineResult,
         finalSettledWordsCount
       );
+
+      evaluateRecitationTake({
+        expectedWords: ayahWords,
+        surahNumber: currentStage.surah,
+        ayahNumber: currentStage.ayah,
+        spokenText: finalText || undefined,
+      });
 
       session.reportRecited(currentStage.surah, currentStage.ayah, currentStage.ayah, {
         outcome:

@@ -12,8 +12,7 @@ import {
   RECITATION_MECHANICS_PILLARS,
   type RecitationMechanicPillar,
 } from '@/data/recitationMechanicsCurriculum';
-import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
-import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { cn } from '@/lib/utils';
 
 const MECHANICS_STORAGE_KEY = 'quranlab_recitation_mechanics_v1';
@@ -36,7 +35,7 @@ export function RecitationMechanicsStudio() {
       // ignore
     }
     return () => {
-      stopSharedAudio();
+      stopQariPlayback();
     };
   }, []);
 
@@ -47,27 +46,25 @@ export function RecitationMechanicsStudio() {
   const handleToggleQariAudio = (p: RecitationMechanicPillar) => {
     setAudioError(null);
     if (playingId === p.id) {
-      stopSharedAudio();
+      stopQariPlayback();
       setPlayingId(null);
       return;
     }
-    const urls = getAyahAudioCandidateUrls(
-      p.hearQari.qariSlug,
-      p.hearQari.surah,
-      p.hearQari.ayah
-    );
     setPlayingId(p.id);
-    playAudioUrlSync(urls[0], {
-      fallbackUrls: urls.slice(1),
+    playQariAyahSync({
+      reciterIdOrSlug: p.hearQari.qariSlug,
+      surah: p.hearQari.surah,
+      ayah: p.hearQari.ayah,
+      showOfflineToast: true,
       onPlaying: () => setPlayingId(p.id),
       onEnded: () => setPlayingId(null),
       onBlocked: () => {
         setPlayingId(null);
         setAudioError('Playback blocked by browser autoplay policy—tap Hear Qari again.');
       },
-      onError: () => {
+      onError: (msg) => {
         setPlayingId(null);
-        setAudioError('Qari audio stream unavailable for this ayah.');
+        setAudioError(msg);
       },
     });
   };
@@ -103,7 +100,7 @@ export function RecitationMechanicsStudio() {
               key={p.id}
               type="button"
               onClick={() => {
-                stopSharedAudio();
+                stopQariPlayback();
                 setPlayingId(null);
                 setAudioError(null);
                 setSelectedId(p.id);
