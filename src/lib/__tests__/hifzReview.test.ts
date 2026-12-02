@@ -12,6 +12,9 @@ import {
   TAJWEED_RULE_AUDIO_EXAMPLES,
   getRuleAudioExample,
 } from '../../data/tajweedRuleAudioExamples';
+import { sliceCursorAnchoredAudioWindow } from '../audio/quranWordAligner';
+import { getAyahAudioCandidateUrls } from '../audio/qariAudioResolver';
+import { encodePCMToWavBlob } from '../audio/pitchEngine';
 
 test('formatWordForBlindMode handles First-Word Anchor, First-Letter Cue, Pure Blind & live reveal', () => {
   const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
@@ -107,4 +110,28 @@ test('HIFZ_SURAH_CATALOG covers all 114 Surahs, Juz filtering, and custom Ayah r
   assert.equal(clamped.start, 12);
   assert.equal(clamped.end, 15);
   assert.equal(clamped.ayahs.length, 4);
+});
+
+test('sliceCursorAnchoredAudioWindow caps 28s audio to 4.5s and WAV/Qari playback helpers work', () => {
+  // 28 seconds @ 16kHz = 448,000 samples
+  const longPcm = new Float32Array(16000 * 28);
+  const sliced = sliceCursorAnchoredAudioWindow(longPcm, 12, 16000, 4.5);
+  assert.equal(sliced.windowPcm.length, 16000 * 4.5);
+  assert.equal(sliced.cursorWordIndex, 12);
+  assert.equal(sliced.startSample, 16000 * 28 - 16000 * 4.5);
+
+  // Short 2s audio is preserved in full
+  const shortPcm = new Float32Array(16000 * 2);
+  const shortSliced = sliceCursorAnchoredAudioWindow(shortPcm, 3, 16000, 4.5);
+  assert.equal(shortSliced.windowPcm.length, 16000 * 2);
+  assert.equal(shortSliced.startSample, 0);
+
+  // Hifz Qari candidate URLs resolve for Al-Mulk 67:1
+  const urls = getAyahAudioCandidateUrls('Husary_128kbps', 67, 1);
+  assert.ok(urls.some((u) => u.includes('067001.mp3')));
+
+  // Self-take WAV blob encoding produces valid audio/wav Blob
+  const wav = encodePCMToWavBlob(shortPcm, 16000);
+  assert.equal(wav.type, 'audio/wav');
+  assert.equal(wav.size, 44 + shortPcm.length * 2);
 });

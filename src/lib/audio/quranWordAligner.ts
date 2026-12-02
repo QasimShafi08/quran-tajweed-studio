@@ -400,6 +400,28 @@ function phraseSimilarity(aNorm: string, bNorm: string): number {
 }
 
 /**
+ * Slices a trailing audio window (default 4.5s @ 16 kHz) anchored to the active
+ * word cursor so long Surahs (Al-Mulk, Al-Baqarah) never re-encode 28s of audio.
+ */
+export function sliceCursorAnchoredAudioWindow(
+  fullPcm: Float32Array,
+  cursorWordIndex: number,
+  sampleRate = 16000,
+  maxWindowSec = 4.5
+): { windowPcm: Float32Array; cursorWordIndex: number; startSample: number } {
+  const maxSamples = Math.max(1, Math.floor(sampleRate * maxWindowSec));
+  if (fullPcm.length <= maxSamples) {
+    return { windowPcm: fullPcm, cursorWordIndex, startSample: 0 };
+  }
+  const startSample = fullPcm.length - maxSamples;
+  return {
+    windowPcm: fullPcm.slice(startSample),
+    cursorWordIndex,
+    startSample,
+  };
+}
+
+/**
  * Detects if the reciter accidentally jumped from the target ayah into a
  * similar-sounding Mutashabihat twin verse.
  */

@@ -144,7 +144,10 @@ export async function preloadQuranAsrModel(
   }
 }
 
-export async function transcribeQuranPcm16k(pcm16k: Float32Array): Promise<string> {
+export async function transcribeQuranPcm16k(
+  pcm16k: Float32Array,
+  options?: { cursorWordIndex?: number; maxNewTokens?: number }
+): Promise<string> {
   if (typeof window === 'undefined') return '';
   const worker = getOrCreateWorker();
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -152,6 +155,15 @@ export async function transcribeQuranPcm16k(pcm16k: Float32Array): Promise<strin
   const copy = new Float32Array(pcm16k);
   return new Promise<string>((resolve, reject) => {
     pendingRequests.set(id, { resolve, reject });
-    worker.postMessage({ type: 'transcribe', id, audio: copy }, [copy.buffer]);
+    worker.postMessage(
+      {
+        type: 'transcribe',
+        id,
+        audio: copy,
+        cursorWordIndex: options?.cursorWordIndex,
+        maxNewTokens: options?.maxNewTokens ?? 20,
+      },
+      [copy.buffer]
+    );
   });
 }

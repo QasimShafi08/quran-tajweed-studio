@@ -27,7 +27,8 @@ import {
 import { fetchSurah, fetchSurahList } from '@/lib/api/quran';
 import { useQuranStore } from '@/store/quranStore';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
-import { formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { formatMicErrorMessage, getSharedAudioElement } from '@/lib/audio/iosUnlock';
+import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
 import {
   getFocusedVocalStream,
   createVocalFocusChain,
@@ -41,6 +42,7 @@ import {
   alignSpokenWordsToTarget,
   detectMutashabihatJump,
   stepDualModeQuranAligner,
+  sliceCursorAnchoredAudioWindow,
   type DualModeAlignerState,
   type QuranWordAlignmentResult,
   type MutashabihatJumpAlert,
@@ -108,6 +110,12 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [mutashabihatAlert, setMutashabihatAlert] = useState<MutashabihatJumpAlert | null>(null);
   const [onnxTranscript, setOnnxTranscript] = useState<string>('');
   const [flaggedWeakness, setFlaggedWeakness] = useState<TajweedWeaknessAction | null>(null);
+  const [qariSpeed, setQariSpeed] = useState<0.75 | 1 | 1.25>(1);
+  const [qariLoopCount, setQariLoopCount] = useState<1 | 3>(1);
+  const [takeAudioUrl, setTakeAudioUrl] = useState<string | null>(null);
+  const [takeDurationSec, setTakeDurationSec] = useState<number>(0);
+  const [isPlayingTake, setIsPlayingTake] = useState(false);
+  const [verifiedAgainstQari, setVerifiedAgainstQari] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -117,6 +125,21 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const onnxInFlightRef = useRef<boolean>(false);
+  const takeAudioUrlRef = useRef<string | null>(null);
+
+  const revokeTakeAudioUrl = useCallback(() => {
+    if (takeAudioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(takeAudioUrlRef.current);
+      } catch {
+        // ignore
+      }
+      takeAudioUrlRef.current = null;
+    }
+    setTakeAudioUrl(null);
+    setTakeDurationSec(0);
+    setIsPlayingTake(false);
+  }, []);
 
   const resetMaskState = useCallback(() => {
     setRevealedSet(new Set());
@@ -126,7 +149,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     setAlignmentResult(null);
     setMutashabihatAlert(null);
     setOnnxTranscript('');
-  }, []);
+    setFlaggedWeakness(null);
+    setVerifiedAgainstQari(false);
+    revokeTakeAudioUrl();
+  }, [revokeTakeAudioUrl]);
 
   useEffect(() => {
     if (initialSurah !== undefined) {
@@ -158,9 +184,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     return () => {
       window.removeEventListener(HIFZ_UPDATED_EVENT, onUpdate);
       stopQariPlayback();
+      revokeTakeAudioUrl();
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     };
-  }, []);
+  }, [revokeTakeAudioUrl]);
 
   useEffect(() => {
     let active = true;
@@ -293,13 +320,14 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         onnxInFlightRef.current = true;
         try {
           const merged = mergePcmChunks(pcmChunksRef.current);
-          // 3.0s rolling window (48,000 samples @ 16 kHz, 1.0s stride) for live word tracking
-          const windowSamples = 16000 * 3;
-          const audioSlice =
-            useSlidingWindow && merged.length > windowSamples
-              ? merged.slice(merged.length - windowSamples)
-              : merged;
-          const text = await transcribeQuranPcm16k(audioSlice);
+          const cursorWordIdx = localRevealed.size;
+          const { windowPcm } = useSlidingWindow
+            ? sliceCursorAnchoredAudioWindow(merged, cursorWordIdx, 16000, 4.5)
+            : { windowPcm: merged };
+          const text = await transcribeQuranPcm16k(windowPcm, {
+            cursorWordIndex: cursorWordIdx,
+            maxNewTokens: 20,
+          });
           if (text) {
             setOnnxTranscript(text);
             if (useSlidingWindow && words.length > 25) {
@@ -346,11 +374,15 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
+        pcmChunksRef.current.push(new Float32Array(pcm16k));
+
         if (useOnnx) {
-          pcmChunksRef.current.push(new Float32Array(pcm16k));
+          let sumSq = 0;
+          for (let i = 0; i < pcm16k.length; i++) sumSq += pcm16k[i] * pcm16k[i];
+          const rms = Math.sqrt(sumSq / Math.max(1, pcm16k.length));
           sampleCountSinceAsr += pcm16k.length;
-          // Trigger every 1.0s (16,000 samples) on 3.0s rolling window
-          if (sampleCountSinceAsr >= 16000 && !onnxInFlightRef.current) {
+          // 400ms cadence (6,400 samples @ 16 kHz) when live mic RMS exceeds speech threshold
+          if (rms > 0.012 && sampleCountSinceAsr >= 6400 && !onnxInFlightRef.current) {
             sampleCountSinceAsr = 0;
             void runOnnxAlignmentPass(true);
           }
@@ -405,6 +437,16 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
       if (useOnnx && pcmChunksRef.current.length > 0) {
         await runOnnxAlignmentPass(false);
+      }
+
+      if (pcmChunksRef.current.length > 0) {
+        const fullMerged = mergePcmChunks(pcmChunksRef.current);
+        revokeTakeAudioUrl();
+        const wavBlob = encodePCMToWavBlob(fullMerged, 16000);
+        const url = URL.createObjectURL(wavBlob);
+        takeAudioUrlRef.current = url;
+        setTakeAudioUrl(url);
+        setTakeDurationSec(fullMerged.length / 16000);
       }
 
       const avgTajweed =
@@ -465,23 +507,95 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       setIsPlayingQari(false);
       return;
     }
-    setIsPlayingQari(true);
-    playQariAyahSync({
-      reciterIdOrSlug: 'Husary_128kbps',
-      surah: selectedSurah,
-      ayah: ayahStart,
-      showOfflineToast: true,
-      onPlaying: () => setIsPlayingQari(true),
-      onEnded: () => setIsPlayingQari(false),
-      onBlocked: () => {
-        setIsPlayingQari(false);
-        setErrorMsg('Playback blocked by browser autoplay policy—tap Hear Qari again.');
-      },
-      onError: (msg) => {
-        setIsPlayingQari(false);
-        setErrorMsg(msg);
-      },
+    setIsPlayingTake(false);
+
+    // Play range sequentially with qariSpeed and qariLoopCount (1x or 3x)
+    const playAyahStep = (ayahNum: number, loopIdx: number) => {
+      setIsPlayingQari(true);
+      playQariAyahSync({
+        reciterIdOrSlug: 'Husary_128kbps',
+        surah: selectedSurah,
+        ayah: ayahNum,
+        playbackRate: qariSpeed,
+        showOfflineToast: true,
+        onPlaying: () => setIsPlayingQari(true),
+        onEnded: () => {
+          if (ayahNum < slicedRange.end) {
+            playAyahStep(ayahNum + 1, loopIdx);
+          } else if (loopIdx + 1 < qariLoopCount) {
+            playAyahStep(slicedRange.start, loopIdx + 1);
+          } else {
+            setIsPlayingQari(false);
+          }
+        },
+        onBlocked: () => {
+          setIsPlayingQari(false);
+          setErrorMsg('Playback blocked by browser autoplay policy—tap Hear Ayah again.');
+        },
+        onError: (msg) => {
+          setIsPlayingQari(false);
+          setErrorMsg(msg);
+        },
+      });
+    };
+
+    playAyahStep(slicedRange.start, 0);
+  };
+
+  const handlePlayMyTake = (startSec = 0, endSec?: number) => {
+    if (!takeAudioUrl) return;
+    setErrorMsg(null);
+    stopQariPlayback();
+    setIsPlayingQari(false);
+    const el = getSharedAudioElement();
+    if (!el) return;
+
+    if (isPlayingTake && endSec === undefined) {
+      el.pause();
+      setIsPlayingTake(false);
+      return;
+    }
+
+    el.src = takeAudioUrl;
+    el.playbackRate = 1.0;
+    el.onloadedmetadata = () => {
+      try {
+        el.currentTime = Math.max(0, startSec);
+      } catch {
+        // ignore
+      }
+    };
+    el.ontimeupdate = () => {
+      if (endSec !== undefined && el.currentTime >= endSec) {
+        el.pause();
+        el.ontimeupdate = null;
+        setIsPlayingTake(false);
+      }
+    };
+    el.onended = () => {
+      el.ontimeupdate = null;
+      setIsPlayingTake(false);
+    };
+    setIsPlayingTake(true);
+    el.play().catch(() => {
+      setIsPlayingTake(false);
     });
+  };
+
+  const handlePlayWordMistakeSlice = (wordIdx: number) => {
+    if (!takeAudioUrl || takeDurationSec <= 0) return;
+    const center = ((wordIdx + 0.5) / Math.max(1, words.length)) * takeDurationSec;
+    const startSec = Math.max(0, center - 1.0);
+    const endSec = Math.min(takeDurationSec, center + 1.0);
+    handlePlayMyTake(startSec, endSec);
+  };
+
+  const handleVerifyAgainstQari = () => {
+    setVerifiedAgainstQari(true);
+    setRevealedSet(new Set(words.map((_, i) => i)));
+    if (!isPlayingQari) {
+      handleHearQari();
+    }
   };
 
   const applyPassageSelection = (juz: number | 'all', surah: number, start: number, end: number) => {
@@ -743,16 +857,23 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         <div className="p-6 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-4">
           <div dir="rtl" lang="ar" className="flex flex-wrap justify-center gap-x-4 gap-y-3">
             {words.map((w, idx) => {
-              const disp = formatWordForBlindMode(w, idx, level, revealedSet, peekedSet);
+              const effectiveLevel =
+                level === 'pure_blind' && isListening && !verifiedAgainstQari ? 'pure_blind' : level;
+              const disp = formatWordForBlindMode(w, idx, effectiveLevel, revealedSet, peekedSet);
               const token = alignmentResult?.tokens[idx];
               const isErrorAfterTake = !isListening && token && (token.status === 'substituted' || token.status === 'skipped');
+              const canPlaySlice = Boolean(isErrorAfterTake && takeAudioUrl);
               return (
                 <div key={idx} className="inline-flex flex-col items-center gap-1">
-                  <span
+                  <button
+                    type="button"
+                    disabled={!canPlaySlice}
+                    onClick={() => canPlaySlice && handlePlayWordMistakeSlice(idx)}
+                    title={canPlaySlice ? 'Click to replay 2s slice of this word from your take' : undefined}
                     className={cn(
                       'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors',
                       isErrorAfterTake
-                        ? 'border-[#A8382B] text-[#A8382B] bg-[#A8382B]/10'
+                        ? 'border-[#A8382B] text-[#A8382B] bg-[#A8382B]/10 hover:bg-[#A8382B]/20 cursor-pointer'
                         : disp.isPeeked
                         ? 'border-[#B57C24] text-[#B57C24] bg-[#B57C24]/10'
                         : disp.isRevealed
@@ -760,11 +881,12 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                         : 'border-dashed border-[var(--border-hairline)] text-[var(--ink-muted)]'
                     )}
                   >
-                    {isErrorAfterTake ? w : disp.displayText}
-                  </span>
+                    {isErrorAfterTake || verifiedAgainstQari ? w : disp.displayText}
+                  </button>
                   {isErrorAfterTake && (
                     <span dir="ltr" className="font-mono text-[9px] text-[#A8382B]">
                       {token.status === 'substituted' ? `Heard: ${token.spokenWord}` : 'Skipped'}
+                      {canPlaySlice ? ' · 2s ▸' : ''}
                     </span>
                   )}
                 </div>
@@ -834,8 +956,62 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               className="min-h-[44px] px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs"
             >
               <Play className="w-3.5 h-3.5 text-[#B57C24]" />
-              <span>{isPlayingQari ? 'Stop Qari' : 'Hear Qari'}</span>
+              <span>
+                {isPlayingQari
+                  ? 'Stop Qari'
+                  : slicedRange.end > slicedRange.start
+                  ? 'Play Range'
+                  : 'Hear Ayah'}
+              </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const speeds: Array<0.75 | 1 | 1.25> = [0.75, 1, 1.25];
+                setQariSpeed(speeds[(speeds.indexOf(qariSpeed) + 1) % speeds.length]);
+              }}
+              className="min-h-[44px] px-2.5 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[11px] tabular-nums text-[var(--ink-secondary)]"
+              title="Qari playback speed"
+            >
+              {qariSpeed}x
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQariLoopCount((c) => (c === 1 ? 3 : 1))}
+              className={cn(
+                'min-h-[44px] px-2.5 py-2 border rounded-[4px] font-mono text-[11px] tabular-nums',
+                qariLoopCount === 3
+                  ? 'border-[#B57C24] bg-[#B57C24]/10 text-[#B57C24]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+              )}
+              title="Loop Qari 1x or 3x"
+            >
+              {qariLoopCount}x
+            </button>
+
+            {takeAudioUrl && !isListening && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handlePlayMyTake(0)}
+                  className="min-h-[44px] px-3 py-2 border border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{isPlayingTake ? 'Stop My Take' : 'Play My Take'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleVerifyAgainstQari}
+                  className="min-h-[44px] px-3 py-2 border border-[#B57C24] bg-[#B57C24]/10 text-[#B57C24] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Verify Against Qari</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
