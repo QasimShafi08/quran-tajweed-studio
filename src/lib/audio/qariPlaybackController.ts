@@ -160,16 +160,47 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
     }
   };
 
+  let seekCompleted = !options.sliceRatio;
+  let seekFallbackToFull = false;
+  let seekTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearSeekTimer = () => {
+    if (seekTimeoutTimer) {
+      clearTimeout(seekTimeoutTimer);
+      seekTimeoutTimer = null;
+    }
+  };
+
+  if (options.sliceRatio) {
+    seekTimeoutTimer = setTimeout(() => {
+      if (activeControllerSessionId === sessionId && !seekCompleted) {
+        // Seeking timed out after 300ms: fall back cleanly to 0:00 full-ayah playback
+        seekFallbackToFull = true;
+        try {
+          el.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+    }, 300);
+  }
+
   el.onloadedmetadata = () => {
     if (activeControllerSessionId !== sessionId) return;
     const dur = Number.isFinite(el.duration) ? el.duration : 0;
     options.onMetadata?.(dur);
-    if (options.sliceRatio && dur > 0) {
+    if (options.sliceRatio && !seekFallbackToFull && dur > 0) {
       try {
         el.currentTime = Math.max(0, options.sliceRatio.startRatio * dur);
+        seekCompleted = true;
+        clearSeekTimer();
       } catch {
-        // Fall back cleanly to playing from 0:00 if seeking is unavailable
+        seekFallbackToFull = true;
+        clearSeekTimer();
       }
+    } else {
+      seekCompleted = true;
+      clearSeekTimer();
     }
   };
 
@@ -185,10 +216,16 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
     if (activeControllerSessionId !== sessionId) return;
     const dur = Number.isFinite(el.duration) ? el.duration : 0;
     options.onTimeUpdate?.(el.currentTime || 0, dur);
-    if (options.sliceRatio && dur > 0 && el.currentTime >= options.sliceRatio.endRatio * dur) {
+    if (
+      options.sliceRatio &&
+      !seekFallbackToFull &&
+      dur > 0 &&
+      el.currentTime >= options.sliceRatio.endRatio * dur
+    ) {
       el.pause();
       el.ontimeupdate = null;
       clearFailoverTimer();
+      clearSeekTimer();
       options.onEnded?.();
     }
   };
@@ -197,6 +234,7 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
     if (activeControllerSessionId !== sessionId) return;
     el.ontimeupdate = null;
     clearFailoverTimer();
+    clearSeekTimer();
     options.onEnded?.();
   };
 

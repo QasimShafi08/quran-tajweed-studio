@@ -129,13 +129,31 @@ export function getIslamicNetworkAyahUrl(
   return `https://cdn.islamic.network/quran/audio/128/${edition}/${globalAyah}.mp3`;
 }
 
+const QURANCDN_PATHS: Record<string, string> = {
+  Alafasy_128kbps: 'Alafasy/mp3',
+  Minshawy_Murattal_128kbps: 'Minshawi/Murattal/mp3',
+  Abdul_Basit_Murattal_192kbps: 'AbdulBaset/Murattal/mp3',
+};
+
+export function getQuranCdnAyahUrl(
+  subfolderOrId: string,
+  surahNumber: number,
+  ayahNumber: number
+): string | null {
+  const slug = normalizeEveryAyahSlug(subfolderOrId);
+  const path = QURANCDN_PATHS[slug];
+  if (!path) return null;
+  const s = String(Math.max(1, Math.min(114, surahNumber))).padStart(3, '0');
+  const a = String(Math.max(1, ayahNumber)).padStart(3, '0');
+  return `https://audio.qurancdn.com/${path}/${s}${a}.mp3`;
+}
+
 /**
- * Returns an ordered, deduplicated multi-CDN failover list for a given Qari & ayah:
- *  1. Requested Qari on EveryAyah
- *  2. Requested Qari on Islamic Network CDN (if mapped)
- *  3. Husary_128kbps on EveryAyah (gold-standard Tajweed anchor)
- *  4. Alafasy_128kbps on EveryAyah
- *  5. ar.alafasy on Islamic Network CDN
+ * Returns an ordered, deduplicated 3-tier multi-CDN failover list for a given Qari & ayah:
+ *  1. audio.qurancdn.com (when mapped for the Qari)
+ *  2. everyayah.com
+ *  3. cdn.islamic.network
+ *  4. Husary / Alafasy universal fallbacks
  */
 export function getAyahAudioCandidateUrls(
   reciterIdOrSubfolder: string,
@@ -148,9 +166,11 @@ export function getAyahAudioCandidateUrls(
       (q) => q.everyAyahSlug === normalizedSlug || q.id === reciterIdOrSubfolder
     ) ?? null;
 
-  const candidates: string[] = [
-    getEveryAyahAyahUrl(normalizedSlug, surahNumber, ayahNumber),
-  ];
+  const quranCdnUrl = getQuranCdnAyahUrl(normalizedSlug, surahNumber, ayahNumber);
+  const candidates: string[] = [];
+  if (quranCdnUrl) candidates.push(quranCdnUrl);
+
+  candidates.push(getEveryAyahAyahUrl(normalizedSlug, surahNumber, ayahNumber));
 
   if (matched) {
     candidates.push(
@@ -162,7 +182,8 @@ export function getAyahAudioCandidateUrls(
     getEveryAyahAyahUrl('Husary_128kbps', surahNumber, ayahNumber),
     getEveryAyahAyahUrl('Alafasy_128kbps', surahNumber, ayahNumber),
     getIslamicNetworkAyahUrl('ar.alafasy', surahNumber, ayahNumber),
-    `https://audio.qurancdn.com/Alafasy/mp3/${String(Math.max(1, Math.min(114, surahNumber))).padStart(3, '0')}${String(Math.max(1, ayahNumber)).padStart(3, '0')}.mp3`
+    getQuranCdnAyahUrl('Alafasy_128kbps', surahNumber, ayahNumber) ??
+      `https://audio.qurancdn.com/Alafasy/mp3/${String(Math.max(1, Math.min(114, surahNumber))).padStart(3, '0')}${String(Math.max(1, ayahNumber)).padStart(3, '0')}.mp3`
   );
 
   return Array.from(new Set(candidates));

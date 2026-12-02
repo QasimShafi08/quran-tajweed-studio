@@ -276,12 +276,18 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       const latestAlignmentRef: { current: QuranWordAlignmentResult | null } = { current: null };
       let sampleCountSinceAsr = 0;
 
-      const runOnnxAlignmentPass = async () => {
+      const runOnnxAlignmentPass = async (useSlidingWindow = true) => {
         if (!useOnnx || onnxInFlightRef.current || pcmChunksRef.current.length === 0) return;
         onnxInFlightRef.current = true;
         try {
           const merged = mergePcmChunks(pcmChunksRef.current);
-          const text = await transcribeQuranPcm16k(merged);
+          // Sliding 5s (80,000 samples @ 16 kHz) window for live tracking on long surahs like Al-Mulk
+          const windowSamples = 16000 * 5;
+          const audioSlice =
+            useSlidingWindow && merged.length > windowSamples
+              ? merged.slice(merged.length - windowSamples)
+              : merged;
+          const text = await transcribeQuranPcm16k(audioSlice);
           if (text) {
             setOnnxTranscript(text);
             const aligned = alignSpokenWordsToTarget(text, words);
@@ -373,7 +379,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
       if (useOnnx && pcmChunksRef.current.length > 0) {
-        await runOnnxAlignmentPass();
+        await runOnnxAlignmentPass(false);
       }
 
       const avgTajweed =

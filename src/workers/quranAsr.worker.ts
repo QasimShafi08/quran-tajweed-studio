@@ -1,9 +1,12 @@
 // ============================================================================
 // workers/quranAsr.worker.ts — 100% Browser-Local Quran ONNX ASR Web Worker
-// Model: onnx-community/whisper-base (Transformers.js v3 compatible, no ConvInteger)
+// Primary: nael239/tasme3-whisper-base-ar-quran-web
+// Fallback: Mustanad/whisper-base-ar-quran-onnx
+// Always uses { device: 'wasm' } (never WebGPU for 8-bit Whisper weights).
 // ============================================================================
 
-const MODEL_ID = 'onnx-community/whisper-base';
+const PRIMARY_MODEL_ID = 'nael239/tasme3-whisper-base-ar-quran-web';
+const FALLBACK_MODEL_ID = 'Mustanad/whisper-base-ar-quran-onnx';
 const TRANSFORMERS_CDN =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js';
 
@@ -13,6 +16,34 @@ type AsrPipeline = (
 ) => Promise<{ text?: string } | Array<{ text?: string }>>;
 
 let asrPipelinePromise: Promise<AsrPipeline> | null = null;
+
+async function loadModelWithWasm(
+  mod: typeof import('@huggingface/transformers'),
+  modelId: string,
+  postProgress: boolean
+): Promise<AsrPipeline> {
+  const pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+    device: 'wasm',
+    progress_callback: (info: {
+      status?: string;
+      file?: string;
+      progress?: number;
+      loaded?: number;
+      total?: number;
+    }) => {
+      if (!postProgress) return;
+      self.postMessage({
+        type: 'progress',
+        status: info.status ?? 'downloading',
+        file: info.file ?? '',
+        progress: typeof info.progress === 'number' ? Math.round(info.progress) : undefined,
+        loaded: info.loaded,
+        total: info.total,
+      });
+    },
+  });
+  return (pipe as unknown) as AsrPipeline;
+}
 
 async function getOrCreatePipeline(postProgress: boolean): Promise<AsrPipeline> {
   if (!asrPipelinePromise) {
@@ -24,32 +55,11 @@ async function getOrCreatePipeline(postProgress: boolean): Promise<AsrPipeline> 
       mod.env.allowLocalModels = false;
       mod.env.useBrowserCache = true;
 
-      const pipe = await mod.pipeline('automatic-speech-recognition', MODEL_ID, {
-        dtype: {
-          encoder_model: 'fp32',
-          decoder_model_merged: 'q4',
-        },
-        device: 'wasm',
-        progress_callback: (info: {
-          status?: string;
-          file?: string;
-          progress?: number;
-          loaded?: number;
-          total?: number;
-        }) => {
-          if (!postProgress) return;
-          self.postMessage({
-            type: 'progress',
-            status: info.status ?? 'downloading',
-            file: info.file ?? '',
-            progress: typeof info.progress === 'number' ? Math.round(info.progress) : undefined,
-            loaded: info.loaded,
-            total: info.total,
-          });
-        },
-      });
-
-      return (pipe as unknown) as AsrPipeline;
+      try {
+        return await loadModelWithWasm(mod, PRIMARY_MODEL_ID, postProgress);
+      } catch {
+        return await loadModelWithWasm(mod, FALLBACK_MODEL_ID, postProgress);
+      }
     })();
   }
 
@@ -59,14 +69,6 @@ async function getOrCreatePipeline(postProgress: boolean): Promise<AsrPipeline> 
     asrPipelinePromise = null;
     throw err;
   }
-}
-
-function formatAsrError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err ?? 'ONNX ASR error');
-  if (raw.includes('ConvInteger') || raw.includes('ERROR_CODE: 9')) {
-    return 'ONNX WebAssembly operator error — falling back to local syllable/VAD aligner.';
-  }
-  return raw;
 }
 
 self.addEventListener('message', async (event: MessageEvent) => {
@@ -83,7 +85,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
     } catch (err) {
       self.postMessage({
         type: 'error',
-        message: formatAsrError(err),
+        message: err instanceof Error ? err.message : 'Failed to load Quran ONNX ASR model.',
       });
     }
     return;
@@ -97,10 +99,10 @@ self.addEventListener('message', async (event: MessageEvent) => {
       }
       const asr = await getOrCreatePipeline(true);
       const output = await asr(data.audio, {
-        language: 'arabic',
+        language: 'ar',
         task: 'transcribe',
-        chunk_length_s: 30,
-        stride_length_s: 5,
+        chunk_length_s: 5,
+        stride_length_s: 1,
       });
       const text = Array.isArray(output) ? output[0]?.text ?? '' : output?.text ?? '';
       self.postMessage({ type: 'result', id: data.id, text: text.trim() });
@@ -108,7 +110,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
       self.postMessage({
         type: 'error',
         id: data.id,
-        message: formatAsrError(err),
+        message: err instanceof Error ? err.message : 'ONNX transcription failed.',
       });
     }
   }

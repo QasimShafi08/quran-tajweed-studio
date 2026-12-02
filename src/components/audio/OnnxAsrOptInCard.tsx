@@ -73,7 +73,7 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
             Enable AI Hifz &amp; Verse Finder (~82 MB offline cache)
           </div>
           <p className="font-mono text-[10px] text-[var(--ink-secondary)] leading-relaxed">
-            Runs quantized <span className="text-[var(--ink-primary)]">onnx-community/whisper-base</span> locally in a Web Worker.
+            Runs <span className="text-[var(--ink-primary)]">tasme3-whisper-base-ar-quran-web</span> locally via WASM.
             {!enabled && ' Off by default — uses syllable/VAD aligner until enabled.'}
           </p>
         </div>
