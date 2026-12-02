@@ -31,3 +31,7 @@
 - **Hifz Blind Review (`HifzBlindReviewStudio.tsx`):** Tilawa memorization session (`confirm: { after: 'next-word' }`), live engine/mic diagnostic strip, Qari reference loop (`0.75x / 1.0x / 1.25x`), and 2-second mistake audio replay.
 - **Maqam Melodic Revision (`MaqamTeacherStudio.tsx`):** Live pitch contour comparison (`cents` deviation + tetrachord *Jins* intervals) and passage-type *Maqam* cadence suggestions.
 - **Cross-Reference Planner (`studyPlannerEngine.ts`):** Aggregates logged *Lahn Jali*, *Lahn Khafi*, *Harakah* drift, and Hifz/FSRS weaknesses into daily time-boxed drills.
+
+## 6. Password-Gated Dev X-Ray Console (`devConsoleStore.ts` & `DevTelemetryDrawer.tsx`)
+- Accessible via **Dev X-Ray** (`Ctrl+\`` / `Cmd+\``), gated by `NEXT_PUBLIC_DEV_XRAY_SHA256` (Web Crypto SHA-256 verification; defaults to SHA-256 of `"tilawa2026"` when unset) and persisted per tab in `sessionStorage` (`quran-studio-v2-xray-unlocked`).
+- Provides a 1-click **Copy AI Debug Report** Markdown exporter summarizing environment, 5-stage pipeline pulse, reader/Hifz bounds, and the last 25 `ERRORS`/`STATE`/`TILAWA` events.

@@ -4,6 +4,7 @@ import {
   computeStageHealth,
   detectStateAnomalies,
   useDevConsoleStore,
+  verifyXrayPasscode,
 } from '../stores/devConsoleStore';
 
 test('computeStageHealth detects healthy (<400ms), stalled (>1500ms while recording), and error', () => {
@@ -51,4 +52,38 @@ test('devConsoleStore caps ring buffer at 250 events and exports diagnostic JSON
   assert.equal(json.recentEvents.length, 100);
   assert.ok(json.pipelinePulse);
   assert.ok(json.integrity);
+});
+
+test('verifyXrayPasscode, unlockXray/lockXray & formatAiDebugReportMarkdown work end-to-end', async () => {
+  assert.equal(await verifyXrayPasscode('tilawa2026'), true);
+  assert.equal(await verifyXrayPasscode('wrong-passcode'), false);
+
+  const store = useDevConsoleStore.getState();
+  store.lockXray();
+  assert.equal(useDevConsoleStore.getState().isXrayUnlocked, false);
+
+  const ok = await store.unlockXray('tilawa2026');
+  assert.equal(ok, true);
+  assert.equal(useDevConsoleStore.getState().isXrayUnlocked, true);
+
+  store.updateIntegrity({ selectedSurah: 1, surahAyahCount: 7, selectedAyah: 32, isRecording: true });
+  store.logEvent('ERRORS', 'tilawaV2', 'Sample error event', 'detail');
+
+  const md = useDevConsoleStore.getState().formatAiDebugReportMarkdown({
+    pathname: '/surah/1',
+    userAgent: 'TestAgent',
+    crossOriginIsolated: false,
+    webGpuAvailable: false,
+    engineSettings: { preDspEnabled: true, tilawaNeuralEnabled: true },
+  });
+
+  assert.match(md, /## 1\. Environment & Backend/);
+  assert.match(md, /## 2\. 5-Stage Pipeline Pulse & Bottleneck Diagnosis/);
+  assert.match(md, /## 3\. Reader \/ Hifz State & Bounds/);
+  assert.match(md, /AYAH_OUT_OF_RANGE/);
+  assert.match(md, /## 4\. Recent Error & State Timeline/);
+  assert.match(md, /Sample error event/);
+
+  store.lockXray();
+  assert.equal(useDevConsoleStore.getState().isXrayUnlocked, false);
 });
