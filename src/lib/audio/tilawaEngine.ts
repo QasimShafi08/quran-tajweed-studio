@@ -9,6 +9,7 @@
 import type { Tilawa, LoadProgress } from '@tilawa/core/web';
 import { useAudioStore } from '@/store/audioStore';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
+import { getEngineSettingsSnapshot, useEngineSettingsStore } from '@/lib/stores/engineSettingsStore';
 
 export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
 export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
@@ -29,7 +30,7 @@ let tilawaPromise: Promise<Tilawa> | null = null;
 const progressListeners = new Set<(p: LoadProgress) => void>();
 
 export function isTilawaEnabled(): boolean {
-  return isOnnxAsrEnabled();
+  return getEngineSettingsSnapshot().tilawaNeuralEnabled && isOnnxAsrEnabled();
 }
 
 export function isTilawaCachedReady(): boolean {
@@ -38,6 +39,7 @@ export function isTilawaCachedReady(): boolean {
 
 export function setTilawaEnabled(enabled: boolean): void {
   setOnnxAsrEnabled(enabled);
+  useEngineSettingsStore.getState().setEngineSetting('tilawaNeuralEnabled', enabled);
 }
 
 export function subscribeTilawaProgress(cb: (p: LoadProgress) => void): () => void {

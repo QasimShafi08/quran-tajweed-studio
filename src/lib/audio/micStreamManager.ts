@@ -3,6 +3,8 @@
 // Web Audio API Filter Chain (85Hz Highpass -> +3dB @ 2800Hz -> Gain 1.0-2.5x)
 // ============================================================================
 
+import { getEngineSettingsSnapshot } from '../stores/engineSettingsStore';
+
 export type MicNoiseMode = 'studio' | 'noisy-room';
 export type MicSignalStatus = 'Too Quiet' | 'Optimal' | 'Clipping';
 
@@ -171,9 +173,14 @@ export function createVocalFocusChain(
   analyser.fftSize = 256;
   analyser.smoothingTimeConstant = 0.75;
 
-  source.connect(highpass);
-  highpass.connect(presence);
-  presence.connect(gainNode);
+  const preDspEnabled = getEngineSettingsSnapshot().preDspEnabled;
+  if (preDspEnabled) {
+    source.connect(highpass);
+    highpass.connect(presence);
+    presence.connect(gainNode);
+  } else {
+    source.connect(gainNode);
+  }
   gainNode.connect(analyser);
 
   const floatBuf = new Float32Array(analyser.fftSize);

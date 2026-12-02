@@ -23,6 +23,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  Sliders,
   Sparkles,
   Sun,
   WifiOff,
@@ -237,6 +238,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       { href: '/training-ground', label: 'Vocal Studio', icon: AudioLines },
       { href: '/conversation', label: 'Speak', icon: MessageSquare },
       { href: '/learn', label: 'Academy', icon: Layers },
+      { href: '/engines', label: 'Engines', icon: Sliders },
     ],
     [activeSurahHref]
   );
@@ -296,6 +298,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span className="font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">
                     {dueFsrsCount}
                   </span>
+                )}
+                {!sidebarCollapsed && item.label === 'Engines' && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#236B4E] shrink-0"
+                    title="Engines Active"
+                  />
                 )}
               </Link>
             );

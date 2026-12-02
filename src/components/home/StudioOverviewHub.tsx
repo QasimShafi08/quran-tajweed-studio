@@ -261,6 +261,66 @@ export function StudioOverviewHub({ resumeHref, resumeLabel }: StudioOverviewHub
         </div>
       </section>
 
+      {/* 4-Step Quick-Start & Pro Tips */}
+      <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-mono text-[11px] uppercase tracking-widest text-[#236B4E] font-semibold">
+            How to Use the Studio (4-Step Quick-Start)
+          </h2>
+          <Link
+            href="/engines"
+            className="font-mono text-[10px] text-[var(--accent-brass)] hover:underline"
+          >
+            Open Engine Control &amp; Sweep &rarr;
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-1">
+            <div className="font-mono text-[10px] text-[#B57C24] font-semibold">STEP 1</div>
+            <div className="font-semibold">Warm Up Local Engines</div>
+            <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+              Click <em>Download &amp; Verify Local Models</em> below so Tilawa V2 (~68 MB desktop /
+              ~25 MB mobile) and <code>/ort/</code> WASM binaries are cached offline.
+            </p>
+          </div>
+          <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-1">
+            <div className="font-mono text-[10px] text-[#B57C24] font-semibold">STEP 2</div>
+            <div className="font-semibold">Pick or Recite Any Verse</div>
+            <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+              Open <strong>Mushaf Studio</strong>, select a Surah/Ayah, or press{' '}
+              <code>Cmd + K</code> / <strong>Recite to Find</strong> and recite aloud to jump
+              straight to it.
+            </p>
+          </div>
+          <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-1">
+            <div className="font-mono text-[10px] text-[#B57C24] font-semibold">STEP 3</div>
+            <div className="font-semibold">Recite Live (R) or Hifz</div>
+            <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+              Press <code>R</code> for live word tracking, self-correction retraction, and 20ms
+              Tajweed coaching—or switch to <strong>Hifz Blind Review</strong>.
+            </p>
+          </div>
+          <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] space-y-1">
+            <div className="font-mono text-[10px] text-[#B57C24] font-semibold">STEP 4</div>
+            <div className="font-semibold">Post-Take &amp; Dev X-Ray</div>
+            <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+              Press <strong>Stop</strong> for short-vowel (<em>Harakah</em>) and <em>Makhraj</em>{' '}
+              grades, or press <code>Cmd + `</code> / <strong>Dev X-Ray</strong> for live heartbeats.
+            </p>
+          </div>
+        </div>
+
+        <div className="p-3 border border-[#B57C24]/40 bg-[#B57C24]/5 rounded-[4px] text-[11px] text-[var(--ink-secondary)]">
+          <strong className="font-mono text-[10px] uppercase tracking-wider text-[#B57C24] mr-2">
+            Pro Tips for Best Tracking:
+          </strong>
+          Use a wired or built-in mic instead of Bluetooth HFP headsets (which downsample to 8 kHz),
+          run Chrome, Edge, or Safari 26+ for WebGPU acceleration, and install via{' '}
+          <strong>Add to Dock / Home Screen</strong> for standalone PWA mode.
+        </div>
+      </section>
+
       {/* Local Engine & Offline Packs + Hardware Diagnostics */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Local Engine & Offline Packs */}

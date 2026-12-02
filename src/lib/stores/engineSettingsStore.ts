@@ -1,0 +1,103 @@
+// ============================================================================
+// lib/stores/engineSettingsStore.ts — Individual ON/OFF Engine Toggles
+// Persisted in localStorage (`quran-studio-v2-engines`) and read synchronously
+// by micStreamManager, tilawaEngine, unifiedRecitationEvaluator & qariPlaybackController.
+// ============================================================================
+
+import { create } from 'zustand';
+
+export const ENGINE_SETTINGS_STORAGE_KEY = 'quran-studio-v2-engines';
+
+export interface EngineSettingsFlags {
+  preDspEnabled: boolean;
+  tilawaNeuralEnabled: boolean;
+  tajweedDspEnabled: boolean;
+  postTakeHarakahEnabled: boolean;
+  selfCorrectionRetractionEnabled: boolean;
+  qariPaceGhostEnabled: boolean;
+  maqamContourEnabled: boolean;
+  hifzSyllableFallbackEnabled: boolean;
+}
+
+export type EngineSettingKey = keyof EngineSettingsFlags;
+
+export const DEFAULT_ENGINE_SETTINGS: EngineSettingsFlags = {
+  preDspEnabled: true,
+  tilawaNeuralEnabled: true,
+  tajweedDspEnabled: true,
+  postTakeHarakahEnabled: true,
+  selfCorrectionRetractionEnabled: true,
+  qariPaceGhostEnabled: true,
+  maqamContourEnabled: true,
+  hifzSyllableFallbackEnabled: true,
+};
+
+export function loadEngineSettingsFromStorage(): EngineSettingsFlags {
+  if (typeof window === 'undefined') return { ...DEFAULT_ENGINE_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(ENGINE_SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ENGINE_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<EngineSettingsFlags>;
+    return {
+      ...DEFAULT_ENGINE_SETTINGS,
+      ...parsed,
+    };
+  } catch {
+    return { ...DEFAULT_ENGINE_SETTINGS };
+  }
+}
+
+function saveEngineSettingsToStorage(settings: EngineSettingsFlags): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ENGINE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface EngineSettingsStoreState extends EngineSettingsFlags {
+  setEngineSetting: (key: EngineSettingKey, value: boolean) => void;
+  resetEngineSettings: () => void;
+}
+
+export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => ({
+  ...loadEngineSettingsFromStorage(),
+
+  setEngineSetting: (key, value) =>
+    set((state) => {
+      const next: EngineSettingsFlags = {
+        preDspEnabled: state.preDspEnabled,
+        tilawaNeuralEnabled: state.tilawaNeuralEnabled,
+        tajweedDspEnabled: state.tajweedDspEnabled,
+        postTakeHarakahEnabled: state.postTakeHarakahEnabled,
+        selfCorrectionRetractionEnabled: state.selfCorrectionRetractionEnabled,
+        qariPaceGhostEnabled: state.qariPaceGhostEnabled,
+        maqamContourEnabled: state.maqamContourEnabled,
+        hifzSyllableFallbackEnabled: state.hifzSyllableFallbackEnabled,
+        [key]: value,
+      };
+      saveEngineSettingsToStorage(next);
+      return { [key]: value };
+    }),
+
+  resetEngineSettings: () => {
+    const next = { ...DEFAULT_ENGINE_SETTINGS };
+    saveEngineSettingsToStorage(next);
+    set(next);
+  },
+}));
+
+export function getEngineSettingsSnapshot(): EngineSettingsFlags {
+  const s = useEngineSettingsStore.getState();
+  return {
+    preDspEnabled: s.preDspEnabled,
+    tilawaNeuralEnabled: s.tilawaNeuralEnabled,
+    tajweedDspEnabled: s.tajweedDspEnabled,
+    postTakeHarakahEnabled: s.postTakeHarakahEnabled,
+    selfCorrectionRetractionEnabled: s.selfCorrectionRetractionEnabled,
+    qariPaceGhostEnabled: s.qariPaceGhostEnabled,
+    maqamContourEnabled: s.maqamContourEnabled,
+    hifzSyllableFallbackEnabled: s.hifzSyllableFallbackEnabled,
+  };
+}

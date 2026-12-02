@@ -14,6 +14,7 @@ import {
   stopSharedAudio,
 } from './iosUnlock';
 import { getAyahAudioCandidateUrls } from './qariAudioResolver';
+import { getEngineSettingsSnapshot } from '../stores/engineSettingsStore';
 
 const FAILOVER_TIMEOUT_MS = 2500;
 
@@ -55,6 +56,7 @@ export function preloadQariAyah(
   surah: number,
   ayah: number
 ): void {
+  if (!getEngineSettingsSnapshot().qariPaceGhostEnabled) return;
   const el = getPreloadAudioElement();
   if (!el) return;
   const candidates = getAyahAudioCandidateUrls(reciterIdOrSlug, surah, ayah);

@@ -28,6 +28,7 @@ import {
   type PostTakePronunciationReport,
   type WordFormantProfile,
 } from './postTakePronunciationAnalyzer';
+import { getEngineSettingsSnapshot } from '../stores/engineSettingsStore';
 
 export const TAJWEED_WEAKNESS_STORAGE_KEY = 'quranlab_tajweed_weakness_log_v1';
 
@@ -219,9 +220,14 @@ export function evaluateRecitationTake(
   const lahnJaliFindings = crossReferencedFindings.filter((f) => f.severity === 'lahn_jali');
   const lahnKhafiNotes = crossReferencedFindings.filter((f) => f.severity === 'lahn_khafi');
 
+  const postTakeEnabled =
+    params.deepPronunciationCheckEnabled !== undefined
+      ? params.deepPronunciationCheckEnabled
+      : getEngineSettingsSnapshot().postTakeHarakahEnabled;
+
   const postTakePronunciationReport =
     !params.isLiveRecordingTick &&
-    params.deepPronunciationCheckEnabled !== false &&
+    postTakeEnabled &&
     (params.postTakePcm16k || params.syntheticWordFormants)
       ? analyzePostTakePronunciation({
           pcm16k: params.postTakePcm16k,
@@ -504,8 +510,10 @@ export function applyTilawaEvent(
     const nextMistakes = { ...prev.mistakesById };
 
     if (chk.state === 'resolved') {
-      // Reciter self-corrected: automatically unmark
-      delete nextMistakes[chk.id];
+      // Reciter self-corrected: automatically unmark when retraction is enabled
+      if (getEngineSettingsSnapshot().selfCorrectionRetractionEnabled) {
+        delete nextMistakes[chk.id];
+      }
     } else {
       const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
       const expectedWord = expectedWords[wordIndex0] ?? chk.expected ?? '';
