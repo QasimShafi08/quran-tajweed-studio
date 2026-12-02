@@ -881,6 +881,16 @@ export function VoiceRecorder({
                         ayah: top?.ayah ?? curAyah,
                         word: top?.word,
                       });
+                      // Automatically transition into the next ayah (e.g. Al-Fatihah Ayah 1 -> Ayah 2)
+                      if (
+                        top &&
+                        top.surah === surahNumber &&
+                        top.ayah > curAyah &&
+                        top.ayah <= (totalAyahs ?? 286) &&
+                        onNavigateAyah
+                      ) {
+                        onNavigateAyah(top.ayah);
+                      }
                     }
                     const next = applyTilawaEvent(
                       tilawaTrackRef.current,
@@ -2501,7 +2511,11 @@ export function VoiceRecorder({
                       : Math.max(liveWordCount, settledWordCount);
                     const visibleWords = ayahWords.slice(0, Math.min(ayahWords.length, visibleCount));
                     if (visibleWords.length === 0) {
-                      return <span className="text-sm font-sans text-[#635E56]">Listening…</span>;
+                      return (
+                        <span className="text-sm font-sans text-[#635E56]">
+                          {isListening ? 'Listening…' : 'Ready — press Recite (R) to begin'}
+                        </span>
+                      );
                     }
                     return visibleWords.map((w, wi) => {
                       const comp = scoreByWord.get(wi);

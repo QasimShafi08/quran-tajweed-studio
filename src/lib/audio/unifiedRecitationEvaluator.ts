@@ -371,6 +371,28 @@ export interface LiveRecitedWordLike {
 export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
 
 /**
+ * Clamps an ayah number strictly to `[1, maxAyahCount]` so navigating between
+ * Surahs (e.g., Surah 2 Ayah 32 -> Surah 1) can never render `Ayah 32 / 7`.
+ */
+export function clampAyahToSurah(ayah: number, totalAyahsInSurah: number): number {
+  const maxAyah = Math.max(1, Math.floor(totalAyahsInSurah || 1));
+  if (!Number.isFinite(ayah) || ayah < 1) return 1;
+  return Math.min(maxAyah, Math.floor(ayah));
+}
+
+export function applyAtomicSurahAyahSelection(
+  surah: number,
+  ayah: number,
+  totalAyahsInSurah: number
+): { surah: number; ayah: number } {
+  const safeSurah = Math.max(1, Math.min(114, Math.floor(surah || 1)));
+  return {
+    surah: safeSurah,
+    ayah: clampAyahToSurah(ayah, totalAyahsInSurah),
+  };
+}
+
+/**
  * Splits an Uthmani ayah string into 1:1 word tokens matching Tanzil / Tilawa
  * `ref-v2.json` indices: strips opening Basmalah on Surahs 2–114 Ayah 1 and
  * attaches any standalone Waqf-only marks (`ۛ`, `ۗ`, `ۖ`, `ۙ`, `ۚ`, `ۘ`) to the

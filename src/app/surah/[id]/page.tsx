@@ -21,6 +21,7 @@ import { VoiceRecorder } from '@/components/voice/VoiceRecorder';
 import { Drawer } from '@/components/ui/Modal';
 import { useQuranStore } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
+import { clampAyahToSurah } from '@/lib/audio/unifiedRecitationEvaluator';
 import { cn } from '@/lib/utils';
 import {
   buildInitialFsrsDeck,
@@ -153,7 +154,12 @@ export default function SurahPage({ params }: PageProps) {
   );
   const drillRootsParam = surahComp.unlearnedTopRoots.map((r) => r.id).join(',');
 
-  const studioAyah = studioAyahOverride ?? playback.currentAyah ?? 1;
+  const totalAyahsInThisSurah = currentSurah?.numberOfAyahs || currentAyahs.length || 1;
+  const rawStudioAyah =
+    studioAyahOverride ??
+    (playback.currentSurah === surahNumber ? playback.currentAyah : 1) ??
+    1;
+  const studioAyah = clampAyahToSurah(rawStudioAyah, totalAyahsInThisSurah);
   const activeAyahObj = currentAyahs.find((a) => a.numberInSurah === studioAyah);
   const studioAyahText = activeAyahObj?.text ?? '';
 

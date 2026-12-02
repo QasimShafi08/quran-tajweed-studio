@@ -6,6 +6,8 @@ import {
   evaluateRecitationTake,
   getMushafWordHighlightState,
   splitUthmaniAyahWords,
+  clampAyahToSurah,
+  applyAtomicSurahAyahSelection,
 } from '../audio/unifiedRecitationEvaluator';
 
 test('applyTilawaEvent handles position events, word timeMs spans, and checker suspected -> confirmed -> resolved', () => {
@@ -332,4 +334,37 @@ test('splitUthmaniAyahWords strips opening Basmalah and attaches standalone Waqf
     'هُدًى',
     'لِّلْمُتَّقِينَ',
   ]);
+});
+
+test('clampAyahToSurah and applyAtomicSurahAyahSelection prevent Ayah 32 / 7 and update surah+ayah atomically', () => {
+  // Al-Fatihah (Surah 1) has 7 ayahs -> ayah 32 must clamp to 7 (never 32/7)
+  assert.equal(clampAyahToSurah(32, 7), 7);
+  assert.equal(clampAyahToSurah(0, 7), 1);
+  assert.equal(clampAyahToSurah(-3, 7), 1);
+
+  // Atomic selection from Recite-to-Find updates both surah and ayah together
+  const atomic = applyAtomicSurahAyahSelection(2, 32, 286);
+  assert.deepEqual(atomic, { surah: 2, ayah: 32 });
+});
+
+test('Al-Fatihah Ayah 1 (Bismillah) tracks words 1..4 and advances into Ayah 2', () => {
+  const ayah1Words = splitUthmaniAyahWords(1, 1, 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ');
+  assert.equal(ayah1Words.length, 4);
+
+  let state = createInitialTilawaTrackingState();
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 650, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 4 }, confidence: 0.94 }] },
+    ayah1Words
+  );
+  assert.equal(state.activeWordRef?.ayah, 1);
+  assert.equal(state.activeWordIndex0, 3);
+
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 920, state: 'locked', observed: [{ word: { surah: 1, ayah: 2, word: 1 }, confidence: 0.95 }] },
+    ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ']
+  );
+  assert.equal(state.activeWordRef?.ayah, 2);
+  assert.equal(state.activeWordIndex0, 0);
 });

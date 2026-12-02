@@ -98,7 +98,7 @@ export function OnnxAsrOptInCard({
           {downloading
             ? `Engine: Caching ${pct}%`
             : enabled
-            ? 'Engine: Hybrid DSP + Neural ASR'
+            ? 'Engine: Tilawa V2 + DSP'
             : 'Engine: Acoustic DSP'}
         </span>
       </button>

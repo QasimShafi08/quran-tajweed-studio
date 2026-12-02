@@ -56,11 +56,13 @@ export function evictLegacyAsrCaches(): void {
 }
 
 export function isOnnxAsrEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(ONNX_ASR_ENABLED_KEY) === '1';
+    const raw = window.localStorage.getItem(ONNX_ASR_ENABLED_KEY);
+    // Default ON when self-hosted /ort/ runtime is available; only explicit '0' disables.
+    return raw !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 

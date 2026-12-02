@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { useQuranStore } from '@/store/quranStore';
+import { useAudioStore } from '@/store/audioStore';
+import { applyAtomicSurahAyahSelection } from '@/lib/audio/unifiedRecitationEvaluator';
 import { fetchSurahList } from '@/lib/api/quran';
 import { QURANIC_ROOTS_LEXICON } from '@/data/quranicRoots';
 import { getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
@@ -393,7 +395,20 @@ export function CommandPalette({
                   <button
                     key={`${m.surah}:${m.ayah}`}
                     type="button"
-                    onClick={() => navigateTo(m.href)}
+                    onClick={() => {
+                      const totalAyahs =
+                        useQuranStore.getState().surahList.find((s) => s.number === m.surah)
+                          ?.numberOfAyahs ?? m.ayah;
+                      const target = applyAtomicSurahAyahSelection(m.surah, m.ayah, totalAyahs);
+                      useQuranStore.getState().updatePlayback({
+                        currentSurah: target.surah,
+                        currentAyah: target.ayah,
+                        currentTime: 0,
+                      });
+                      useQuranStore.getState().setSelectedAyah(target.ayah);
+                      useAudioStore.getState().setCurrentTrack(target.surah, target.ayah);
+                      navigateTo(`/surah/${target.surah}?ayah=${target.ayah}`);
+                    }}
                     className="text-left p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--accent-brass)] rounded-[4px] flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
