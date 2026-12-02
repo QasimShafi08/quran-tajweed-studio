@@ -1000,10 +1000,36 @@ export function VoiceRecorder({
                 void closeTilawaSession(tilawaSessionRef.current);
                 tilawaSessionRef.current = null;
               }
+              const tajweedFormerFlagsByWord: Record<number, {
+                wordFlagged?: boolean;
+                qalqalahFlagged?: boolean;
+                maddFlagged?: boolean;
+                reasons?: string[];
+              }> = {};
+              for (let wi = 0; wi < curWords.length; wi++) {
+                const wEng = result.words.find((w) => w.word === wi);
+                const reasons: string[] = [];
+                for (const [siteIdx, cls] of result.must_flag.strict) {
+                  const site = result.sites.find((s) => s.i === siteIdx);
+                  if (site && site.word === wi) {
+                    reasons.push(SITE_CLASS_LABELS[cls] ?? cls);
+                  }
+                }
+                const maddOnWord = result.madd.items.find((m) => result.path_word[m.i] === wi);
+                const qalOnWord = result.qalqalah.find((q) => result.path_word[q.i] === wi);
+                tajweedFormerFlagsByWord[wi] = {
+                  wordFlagged: Boolean(wEng?.flagged.strict),
+                  qalqalahFlagged: Boolean(qalOnWord?.flagged),
+                  maddFlagged: Boolean(maddOnWord?.flagged),
+                  reasons,
+                };
+              }
               evaluateRecitationTake({
                 expectedWords: curWords,
                 surahNumber,
                 ayahNumber: curAyah,
+                tilawaTrackingState: tilawaTrackRef.current,
+                tajweedFormerFlagsByWord,
               });
 
               const wordCount = Math.max(curWords.length, result.words.length);

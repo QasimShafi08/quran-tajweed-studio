@@ -163,3 +163,127 @@ test('getMushafWordHighlightState tracks active word, recited tint, errors, and 
   assert.equal(getMushafWordHighlightState(cursor2, 67, 2, 1), 'active');
   assert.equal(getMushafWordHighlightState(null, 67, 2, 1), 'idle');
 });
+
+test('cross-references Tilawa word spans & checker with TajweedFormer V4 into Lahn Jali vs Lahn Khafi', () => {
+  const expectedWords = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
+  let state = createInitialTilawaTrackingState();
+
+  // Tilawa locks word 0 (200..480ms), word 1 (500..820ms), word 3 (1350..1800ms)
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 200, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 1 }, confidence: 0.95 }] },
+    expectedWords
+  );
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 480, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 1 }, confidence: 0.96 }] },
+    expectedWords
+  );
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 500, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 2 }, confidence: 0.95 }] },
+    expectedWords
+  );
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 820, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 2 }, confidence: 0.95 }] },
+    expectedWords
+  );
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 1350, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 4 }, confidence: 0.97 }] },
+    expectedWords
+  );
+  state = applyTilawaEvent(
+    state,
+    { type: 'position', timeMs: 1800, state: 'locked', observed: [{ word: { surah: 1, ayah: 1, word: 4 }, confidence: 0.97 }] },
+    expectedWords
+  );
+
+  // Tilawa confirms wrong_word on word 2 (index 2: ر vs و)
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'chk-r-w',
+      timeMs: 1120,
+      state: 'confirmed',
+      errorClass: 'wrong_word',
+      location: { surah: 1, ayah: 1, word: 3 },
+      expected: 'ر',
+      observed: 'و',
+      confidence: 0.92,
+    },
+    expectedWords
+  );
+
+  // Timed 20ms TajweedFormer telemetry: word 1 has flat Tafkheem, word 3 has cut-short Madd
+  const timedTelemetrySamples = [
+    {
+      timeMs: 620,
+      telemetry: {
+        ghunnahProb: 0.2,
+        ghunnahPct: 20,
+        tafkheemProb: 0.25,
+        tafkheemPct: 25,
+        maddBeats: 1.8,
+        consonantClarityPct: 88,
+        makhrajHint: null,
+        ghunnahAssessment: 'neutral' as const,
+        tafkheemAssessment: 'too_light' as const,
+        maddAssessment: 'neutral' as const,
+        activeRule: null,
+        coachingMessage: null,
+        ema: { ghunnah: 0.2, tafkheem: 0.25 },
+      },
+    },
+    {
+      timeMs: 1550,
+      telemetry: {
+        ghunnahProb: 0.2,
+        ghunnahPct: 20,
+        tafkheemProb: 0.6,
+        tafkheemPct: 60,
+        maddBeats: 1.1,
+        consonantClarityPct: 90,
+        makhrajHint: null,
+        ghunnahAssessment: 'neutral' as const,
+        tafkheemAssessment: 'on_target' as const,
+        maddAssessment: 'cut_short' as const,
+        activeRule: null,
+        coachingMessage: null,
+        ema: { ghunnah: 0.2, tafkheem: 0.6 },
+      },
+    },
+  ];
+
+  const evalRes = evaluateRecitationTake({
+    expectedWords,
+    surahNumber: 1,
+    ayahNumber: 1,
+    tilawaTrackingState: state,
+    timedTelemetrySamples,
+    tajweedFormerFlagsByWord: {
+      2: {
+        wordFlagged: true,
+        reasons: ['Missing alveolar tap on ر'],
+      },
+    },
+  });
+
+  // Both Tilawa & TajweedFormer agree on word 2 -> high-confidence Lahn Jali
+  assert.equal(evalRes.lahnJaliFindings.length, 1);
+  assert.equal(evalRes.lahnJaliFindings[0].wordIndex, 2);
+  assert.equal(evalRes.lahnJaliFindings[0].highConfidence, true);
+  assert.equal(evalRes.lahnJaliFindings[0].reason, 'Expected ر · Heard و');
+
+  // Tilawa passed words 1 & 3 (locked), but TajweedFormer flagged Tafkheem & Madd -> Lahn Khafi notes
+  assert.equal(evalRes.lahnKhafiNotes.length, 2);
+  assert.deepEqual(
+    evalRes.lahnKhafiNotes.map((n) => n.wordIndex),
+    [1, 3]
+  );
+  assert.equal(evalRes.lahnKhafiNotes[0].tilawaStatus, 'locked');
+  assert.match(evalRes.lahnKhafiNotes[0].reason, /Lahn Khafi:.*Tafkheem/);
+  assert.match(evalRes.lahnKhafiNotes[1].reason, /Lahn Khafi:.*Madd/);
+});

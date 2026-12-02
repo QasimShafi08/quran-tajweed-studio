@@ -9,6 +9,7 @@ import {
   analyzeAyahTajweed,
   shouldShowIbtidaGuidance,
   type AyahTajweedAnalysis,
+  type FrameTelemetry,
   type IbtidaRecommendation,
 } from '../tajweedRules';
 import {
@@ -39,11 +40,41 @@ export interface LahnJaliLetterDiff {
   spokenChar: string;
 }
 
+export type CrossReferenceSeverity = 'lahn_jali' | 'lahn_khafi' | 'verified_ok';
+
+export interface CrossReferencedWordFinding {
+  wordIndex: number;
+  expectedWord: string;
+  severity: CrossReferenceSeverity;
+  tilawaStatus: 'locked' | 'mistake' | 'resolved' | 'untracked';
+  tajweedFormerFlagged: boolean;
+  highConfidence: boolean;
+  reason: string;
+  drillHref: string;
+  spanMs?: { startMs: number; endMs: number };
+}
+
+export interface TimedFrameTelemetrySample {
+  timeMs: number;
+  telemetry: FrameTelemetry;
+}
+
+export interface TajweedFormerWordFlags {
+  wordFlagged?: boolean;
+  qalqalahFlagged?: boolean;
+  maddFlagged?: boolean;
+  reasons?: string[];
+  telemetry?: FrameTelemetry | null;
+}
+
 export interface UnifiedRecitationEvaluation {
   analysis: AyahTajweedAnalysis;
   alignment: QuranWordAlignmentResult | null;
   nextDualModeState?: DualModeAlignerState;
   letterDiffs: LahnJaliLetterDiff[];
+  crossReferencedFindings: CrossReferencedWordFinding[];
+  lahnJaliFindings: CrossReferencedWordFinding[];
+  lahnKhafiNotes: CrossReferencedWordFinding[];
   mutashabihatAlert: MutashabihatJumpAlert | null;
   ibtidaGuidance: IbtidaRecommendation | null;
   flaggedWeakness: TajweedWeaknessAction | null;
@@ -86,6 +117,9 @@ export interface EvaluateRecitationTakeParams {
   pausedWordIndex?: number;
   resumedWordIndex?: number;
   mutashabihatEntries?: MutashabihatEntryLike[];
+  tilawaTrackingState?: TilawaSessionTrackingState;
+  timedTelemetrySamples?: TimedFrameTelemetrySample[];
+  tajweedFormerFlagsByWord?: Record<number, TajweedFormerWordFlags>;
 }
 
 export function extractFirstLahnJaliLetterDiff(
@@ -165,6 +199,15 @@ export function evaluateRecitationTake(
         )
       : null;
 
+  const crossReferencedFindings = crossReferenceTilawaAndTajweedFormer({
+    expectedWords: params.expectedWords,
+    tilawaState: params.tilawaTrackingState,
+    timedTelemetrySamples: params.timedTelemetrySamples,
+    tajweedFormerFlagsByWord: params.tajweedFormerFlagsByWord,
+  });
+  const lahnJaliFindings = crossReferencedFindings.filter((f) => f.severity === 'lahn_jali');
+  const lahnKhafiNotes = crossReferencedFindings.filter((f) => f.severity === 'lahn_khafi');
+
   let flaggedWeakness: TajweedWeaknessAction | null = null;
   if (letterDiffs.length > 0) {
     const firstDiff = letterDiffs[0];
@@ -174,6 +217,24 @@ export function evaluateRecitationTake(
       label: mapped.label,
       reason: `Expected ${firstDiff.expectedChar} · Heard ${firstDiff.spokenChar} (${firstDiff.expectedWord})`,
       drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
+    };
+  } else if (lahnJaliFindings.length > 0) {
+    const first = lahnJaliFindings[0];
+    const mapped = RULE_FAMILY_TO_LAB_ID.makhraj;
+    flaggedWeakness = {
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      reason: first.reason,
+      drillHref: first.drillHref,
+    };
+  } else if (lahnKhafiNotes.length > 0) {
+    const firstNote = lahnKhafiNotes[0];
+    const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
+    flaggedWeakness = {
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      reason: firstNote.reason,
+      drillHref: firstNote.drillHref,
     };
   } else if (typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
     const mapped = RULE_FAMILY_TO_LAB_ID.ghunnah;
@@ -214,6 +275,9 @@ export function evaluateRecitationTake(
     alignment,
     nextDualModeState,
     letterDiffs,
+    crossReferencedFindings,
+    lahnJaliFindings,
+    lahnKhafiNotes,
     mutashabihatAlert,
     ibtidaGuidance,
     flaggedWeakness,
@@ -413,4 +477,201 @@ export function applyTilawaEvent(
   }
 
   return prev;
+}
+
+export interface WindowedWordTelemetrySummary {
+  wordIndex: number;
+  spanMs: { startMs: number; endMs: number };
+  sampleCount: number;
+  avgGhunnahPct: number | null;
+  avgTafkheemPct: number | null;
+  avgMaddBeats: number | null;
+  minConsonantClarityPct: number | null;
+  ghunnahAssessment: FrameTelemetry['ghunnahAssessment'];
+  tafkheemAssessment: FrameTelemetry['tafkheemAssessment'];
+  maddAssessment: FrameTelemetry['maddAssessment'];
+  makhrajHints: string[];
+}
+
+/**
+ * Slices 20ms TajweedFormer V4 telemetry samples strictly inside each Tilawa
+ * `position` word `timeMs` span instead of uniform syllable splits.
+ */
+export function aggregateWindowedTelemetryFromTilawaSpans(
+  wordTimeSpansMs: Record<number, { startMs: number; endMs: number }>,
+  samples: TimedFrameTelemetrySample[]
+): Record<number, WindowedWordTelemetrySummary> {
+  const out: Record<number, WindowedWordTelemetrySummary> = {};
+  if (!samples || samples.length === 0) return out;
+
+  for (const [idxStr, span] of Object.entries(wordTimeSpansMs)) {
+    const wordIndex = Number(idxStr);
+    if (!Number.isFinite(wordIndex)) continue;
+    const inWindow = samples.filter(
+      (s) => s.timeMs >= span.startMs && s.timeMs <= Math.max(span.endMs, span.startMs + 20)
+    );
+    if (inWindow.length === 0) continue;
+
+    const ghunnahVals = inWindow.map((s) => s.telemetry.ghunnahPct).filter((v): v is number => v !== null);
+    const tafkheemVals = inWindow.map((s) => s.telemetry.tafkheemPct).filter((v): v is number => v !== null);
+    const maddVals = inWindow.map((s) => s.telemetry.maddBeats).filter((v): v is number => v !== null);
+    const clarityVals = inWindow
+      .map((s) => s.telemetry.consonantClarityPct)
+      .filter((v): v is number => v !== null);
+
+    const avg = (arr: number[]): number | null =>
+      arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+
+    const pickAssessment = <T extends string>(values: T[], neutral: T): T =>
+      values.find((v) => v !== neutral) ?? neutral;
+
+    out[wordIndex] = {
+      wordIndex,
+      spanMs: span,
+      sampleCount: inWindow.length,
+      avgGhunnahPct: avg(ghunnahVals),
+      avgTafkheemPct: avg(tafkheemVals),
+      avgMaddBeats: avg(maddVals),
+      minConsonantClarityPct: clarityVals.length > 0 ? Math.min(...clarityVals) : null,
+      ghunnahAssessment: pickAssessment(
+        inWindow.map((s) => s.telemetry.ghunnahAssessment),
+        'neutral'
+      ),
+      tafkheemAssessment: pickAssessment(
+        inWindow.map((s) => s.telemetry.tafkheemAssessment),
+        'neutral'
+      ),
+      maddAssessment: pickAssessment(
+        inWindow.map((s) => s.telemetry.maddAssessment),
+        'neutral'
+      ),
+      makhrajHints: Array.from(
+        new Set(
+          inWindow
+            .map((s) => s.telemetry.makhrajHint)
+            .filter((h): h is string => typeof h === 'string' && h.length > 0)
+        )
+      ),
+    };
+  }
+  return out;
+}
+
+function resolveTajweedDrillHref(
+  flags: TajweedFormerWordFlags | undefined,
+  windowed: WindowedWordTelemetrySummary | undefined
+): string {
+  if (flags?.qalqalahFlagged) return `/tajweed-test?rule=${RULE_FAMILY_TO_LAB_ID.qalqalah.ruleId}`;
+  if (flags?.maddFlagged || windowed?.maddAssessment === 'cut_short') {
+    return `/tajweed-test?rule=${RULE_FAMILY_TO_LAB_ID.madd.ruleId}`;
+  }
+  if (
+    windowed?.ghunnahAssessment === 'needs_nasal' ||
+    windowed?.ghunnahAssessment === 'excess_nasal' ||
+    flags?.telemetry?.ghunnahAssessment === 'needs_nasal'
+  ) {
+    return `/tajweed-test?rule=${RULE_FAMILY_TO_LAB_ID.ghunnah.ruleId}`;
+  }
+  return `/tajweed-test?rule=${RULE_FAMILY_TO_LAB_ID.tafkheem.ruleId}`;
+}
+
+function describeTajweedFormerIssue(
+  flags: TajweedFormerWordFlags | undefined,
+  windowed: WindowedWordTelemetrySummary | undefined
+): string | null {
+  const reasons: string[] = [...(flags?.reasons ?? [])];
+  if (flags?.qalqalahFlagged && reasons.length === 0) {
+    reasons.push('Weak or missing Qalqalah burst');
+  }
+  if (flags?.maddFlagged && reasons.length === 0) {
+    reasons.push('Madd elongation cut short');
+  }
+  const gh = windowed?.ghunnahAssessment ?? flags?.telemetry?.ghunnahAssessment;
+  if (gh === 'needs_nasal') reasons.push('Missing 2-beat Ghunnah nasal hold');
+  else if (gh === 'excess_nasal') reasons.push('Excess nasalization on clear letter');
+
+  const tf = windowed?.tafkheemAssessment ?? flags?.telemetry?.tafkheemAssessment;
+  if (tf === 'too_light') reasons.push('Flat Tafkheem (elevate tongue dorsum)');
+  else if (tf === 'too_heavy') reasons.push('Over-darkened Tarqeeq articulation');
+
+  const md = windowed?.maddAssessment ?? flags?.telemetry?.maddAssessment;
+  if (md === 'cut_short') reasons.push('Madd cut short in word window');
+
+  const hint = windowed?.makhrajHints[0] ?? flags?.telemetry?.makhrajHint;
+  if (hint) reasons.push(hint);
+
+  if (
+    reasons.length === 0 &&
+    ((windowed?.minConsonantClarityPct !== null &&
+      windowed?.minConsonantClarityPct !== undefined &&
+      windowed.minConsonantClarityPct < 65) ||
+      flags?.wordFlagged)
+  ) {
+    reasons.push('Consonant transient or Makhraj clarity drop');
+  }
+  return reasons.length > 0 ? reasons[0] : null;
+}
+
+/**
+ * Cross-references Tilawa V2 `position`/`checker` events with TajweedFormer V4
+ * acoustic detectors:
+ * - Both agree on mismatch -> high-confidence `lahn_jali` (`Expected X · Heard Y`)
+ * - Tilawa passes word (`locked`) but TajweedFormer flags articulation -> `lahn_khafi`
+ */
+export function crossReferenceTilawaAndTajweedFormer(params: {
+  expectedWords: string[];
+  tilawaState?: TilawaSessionTrackingState;
+  timedTelemetrySamples?: TimedFrameTelemetrySample[];
+  tajweedFormerFlagsByWord?: Record<number, TajweedFormerWordFlags>;
+}): CrossReferencedWordFinding[] {
+  const { expectedWords, tilawaState, timedTelemetrySamples, tajweedFormerFlagsByWord } = params;
+  if (!tilawaState && !tajweedFormerFlagsByWord) return [];
+
+  const windowedByWord =
+    tilawaState && timedTelemetrySamples
+      ? aggregateWindowedTelemetryFromTilawaSpans(tilawaState.wordTimeSpansMs, timedTelemetrySamples)
+      : {};
+
+  const findings: CrossReferencedWordFinding[] = [];
+  for (let wi = 0; wi < expectedWords.length; wi++) {
+    const expectedWord = expectedWords[wi] ?? '';
+    const confirmedMistake = tilawaState?.confirmedMistakes.find((m) => m.wordIndex0 === wi);
+    const isUnlocked = tilawaState?.unlockedWordIndices.includes(wi) ?? false;
+    const spanMs = tilawaState?.wordTimeSpansMs[wi];
+    const tfFlags = tajweedFormerFlagsByWord?.[wi];
+    const windowed = windowedByWord[wi];
+    const tfReason = describeTajweedFormerIssue(tfFlags, windowed);
+    const tajweedFormerFlagged = Boolean(tfReason);
+
+    if (confirmedMistake) {
+      const diff = confirmedMistake.letterDiff;
+      const reason = diff
+        ? `Expected ${diff.expectedChar} · Heard ${diff.spokenChar}`
+        : `${confirmedMistake.errorClass.replace(/_/g, ' ')} (${expectedWord})`;
+      findings.push({
+        wordIndex: wi,
+        expectedWord,
+        severity: 'lahn_jali',
+        tilawaStatus: 'mistake',
+        tajweedFormerFlagged,
+        highConfidence: tajweedFormerFlagged,
+        reason,
+        drillHref: `/tajweed-test?rule=${RULE_FAMILY_TO_LAB_ID.makhraj.ruleId}`,
+        spanMs,
+      });
+    } else if (tajweedFormerFlagged && tfReason) {
+      findings.push({
+        wordIndex: wi,
+        expectedWord,
+        severity: 'lahn_khafi',
+        tilawaStatus: isUnlocked ? 'locked' : 'untracked',
+        tajweedFormerFlagged: true,
+        highConfidence: isUnlocked,
+        reason: `Lahn Khafi: ${tfReason}`,
+        drillHref: resolveTajweedDrillHref(tfFlags, windowed),
+        spanMs,
+      });
+    }
+  }
+  return findings;
 }

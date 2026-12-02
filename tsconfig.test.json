@@ -51,6 +51,10 @@
     "src/lib/__tests__/recitationMechanics.test.ts",
     "src/lib/__tests__/qariAudioResolver.test.ts",
     "src/lib/__tests__/ayahTimingEstimator.test.ts",
-    "src/lib/__tests__/hifzReview.test.ts"
+    "src/lib/__tests__/hifzReview.test.ts",
+    "src/lib/audio/quranWordAligner.ts",
+    "src/lib/audio/unifiedRecitationEvaluator.ts",
+    "src/lib/__tests__/quranWordAligner.test.ts",
+    "src/lib/__tests__/unifiedRecitationEvaluator.test.ts"
   ]
 }
