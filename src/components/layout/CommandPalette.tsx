@@ -23,7 +23,11 @@ import { QURANIC_ROOTS_LEXICON } from '@/data/quranicRoots';
 import { getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
 import { formatMicErrorMessage, unlockWebAudio } from '@/lib/audio/iosUnlock';
 import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
-import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
+import {
+  isTilawaEnabled,
+  startTilawaFreeRecitation,
+  closeTilawaSession,
+} from '@/lib/audio/tilawaEngine';
 import {
   loadQuranSearchIndex,
   matchRecitedAyah,
@@ -115,32 +119,19 @@ export function CommandPalette({
       await unlockWebAudio();
       const indexEntries = await loadQuranSearchIndex();
 
-      // Opt-in browser-local Quran ONNX ASR path (3–6s snippet -> Whisper Quran ONNX -> jump)
-      if (isOnnxAsrEnabled()) {
+      // Opt-in @tilawa/core Free Recitation Discovery (3–5s spoken snippet -> jump directly)
+      if (isTilawaEnabled()) {
         const stream = await getFocusedVocalStream();
+        const tSession = await startTilawaFreeRecitation();
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
         const source = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(2048, 1, 1);
-        const chunks: Float32Array[] = [];
+        let jumped = false;
 
-        proc.onaudioprocess = (ev) => {
-          const raw = ev.inputBuffer.getChannelData(0);
-          const ratio = ctx.sampleRate / 16000;
-          const len = Math.max(1, Math.floor(raw.length / ratio));
-          const pcm = new Float32Array(len);
-          for (let i = 0; i < len; i++) pcm[i] = raw[Math.floor(i * ratio)] ?? 0;
-          chunks.push(pcm);
-        };
-
-        source.connect(proc);
-        proc.connect(ctx.destination);
-        setVoiceLoading(false);
-        setVoiceSearching(true);
-
-        const finishOnnxSnippet = async () => {
+        const finishTilawaDiscovery = async () => {
           if (timeoutRef.current) {
             clearTimeout(timeoutRef.current);
             timeoutRef.current = null;
@@ -149,38 +140,54 @@ export function CommandPalette({
           source.disconnect();
           stream.getTracks().forEach((t) => t.stop());
           if (ctx.state !== 'closed') await ctx.close().catch(() => {});
+          await closeTilawaSession(tSession);
           setVoiceSearching(false);
-          setVoiceLoading(true);
-          try {
-            let total = 0;
-            for (const c of chunks) total += c.length;
-            const merged = new Float32Array(total);
-            let offset = 0;
-            for (const c of chunks) {
-              merged.set(c, offset);
-              offset += c.length;
-            }
-            const rawText = await transcribeQuranPcm16k(merged);
-            const clean = normalizeArabicForSearch(rawText);
-            if (clean) setVoiceTranscript(clean);
-            const results = matchRecitedAyah(rawText, indexEntries, 5);
-            setVoiceMatches(results);
-            if (results.length === 0) {
-              setVoiceError('No clear match found. Try reciting 4–6 words clearly.');
-            } else if (results[0].confidencePct >= 72) {
-              navigateTo(results[0].href);
-            }
-          } finally {
-            setVoiceLoading(false);
-          }
+          setVoiceLoading(false);
         };
 
-        onnxStopRef.current = finishOnnxSnippet;
+        tSession.subscribe((ev) => {
+          if (jumped || ev.type !== 'position') return;
+          const top = ev.observed?.[0];
+          if (top?.word && (ev.state === 'locked' || top.confidence >= 0.65)) {
+            jumped = true;
+            const surahObj = surahList.find((s) => s.number === top.word.surah);
+            setVoiceMatches([
+              {
+                surah: top.word.surah,
+                ayah: top.word.ayah,
+                surahName: surahObj?.englishName ?? `Surah ${top.word.surah}`,
+                text: `${surahObj?.name ?? ''} (${top.word.surah}:${top.word.ayah})`,
+                confidencePct: Math.round(top.confidence * 100),
+                href: `/surah/${top.word.surah}?ayah=${top.word.ayah}&studio=1`,
+              },
+            ]);
+            void finishTilawaDiscovery().then(() => {
+              navigateTo(`/surah/${top.word.surah}?ayah=${top.word.ayah}&studio=1`);
+            });
+          }
+        });
+
+        proc.onaudioprocess = (ev) => {
+          if (jumped || tSession.state !== 'active') return;
+          const raw = ev.inputBuffer.getChannelData(0);
+          void tSession.pushAudio(raw, ctx.sampleRate).catch(() => {});
+        };
+
+        source.connect(proc);
+        proc.connect(ctx.destination);
+        setVoiceLoading(false);
+        setVoiceSearching(true);
+
+        onnxStopRef.current = finishTilawaDiscovery;
         timeoutRef.current = setTimeout(() => {
           if (onnxStopRef.current) {
             const fn = onnxStopRef.current;
             onnxStopRef.current = null;
-            void fn();
+            void fn().then(() => {
+              if (!jumped) {
+                setVoiceError('No clear match found. Try reciting 4–6 words clearly.');
+              }
+            });
           }
         }, 5500);
         return;

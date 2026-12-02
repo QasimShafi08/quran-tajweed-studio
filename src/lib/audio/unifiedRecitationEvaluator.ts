@@ -220,3 +220,170 @@ export function evaluateRecitationTake(
     overallIntegrityPct,
   };
 }
+
+// ============================================================================
+// Tilawa Position & Checker Event Reducer (Pure, Tested State Machine)
+// ============================================================================
+
+export type TilawaTrackerMode = 'acquiring' | 'locked' | 'ambiguous' | 'lost';
+export type TilawaCheckerState = 'suspected' | 'confirmed' | 'resolved' | 'uncertain';
+
+export interface TilawaWordRefLike {
+  surah: number;
+  ayah: number;
+  word: number; // 1-based
+}
+
+export interface TilawaPositionEventLike {
+  type: 'position';
+  timeMs: number;
+  observed: Array<{ word: TilawaWordRefLike; confidence: number }>;
+  state: TilawaTrackerMode;
+}
+
+export interface TilawaCheckerEventLike {
+  type: 'checker';
+  id: string;
+  timeMs: number;
+  state: TilawaCheckerState;
+  errorClass: string;
+  location: TilawaWordRefLike;
+  expected?: string;
+  observed?: string;
+  confidence: number;
+}
+
+export type TilawaEventLike = TilawaPositionEventLike | TilawaCheckerEventLike | { type: string };
+
+export interface TilawaTrackedMistake {
+  id: string;
+  state: TilawaCheckerState;
+  errorClass: string;
+  location: TilawaWordRefLike;
+  wordIndex0: number;
+  expected?: string;
+  observed?: string;
+  expectedWord: string;
+  letterDiff: LahnJaliLetterDiff | null;
+  timeMs: number;
+  confidence: number;
+}
+
+export interface TilawaSessionTrackingState {
+  trackerState: TilawaTrackerMode;
+  activeWordRef: TilawaWordRefLike | null;
+  activeWordIndex0: number | null;
+  unlockedWordIndices: number[];
+  wordTimeSpansMs: Record<number, { startMs: number; endMs: number }>;
+  mistakesById: Record<string, TilawaTrackedMistake>;
+  confirmedMistakes: TilawaTrackedMistake[];
+}
+
+export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
+  return {
+    trackerState: 'acquiring',
+    activeWordRef: null,
+    activeWordIndex0: null,
+    unlockedWordIndices: [],
+    wordTimeSpansMs: {},
+    mistakesById: {},
+    confirmedMistakes: [],
+  };
+}
+
+/**
+ * Pure reducer for Tilawa `position` and `checker` events:
+ * - `position`: updates activeWordIndex0 (from 1-based `e.observed[0].word`),
+ *   records word `timeMs` spans for TajweedFormer V4, and unlocks accurate words.
+ * - `checker`: tracks `e.id` across `suspected -> confirmed` (automatically
+ *   removing if `e.state === 'resolved'` on self-correction) and combines
+ *   `e.expected` / `e.observed` phonemes with consonantal skeleton Makhraj diff.
+ */
+export function applyTilawaEvent(
+  prev: TilawaSessionTrackingState,
+  event: TilawaEventLike,
+  expectedWords: string[] = []
+): TilawaSessionTrackingState {
+  if (!event || typeof event !== 'object') return prev;
+
+  if (event.type === 'position') {
+    const pos = event as TilawaPositionEventLike;
+    const top = pos.observed?.[0]?.word ?? null;
+    const idx0 = top ? Math.max(0, top.word - 1) : prev.activeWordIndex0;
+    const nextSpans = { ...prev.wordTimeSpansMs };
+
+    if (idx0 !== null) {
+      const existing = nextSpans[idx0];
+      nextSpans[idx0] = existing
+        ? { startMs: existing.startMs, endMs: Math.max(existing.endMs, pos.timeMs) }
+        : { startMs: pos.timeMs, endMs: pos.timeMs };
+    }
+
+    const unlockedSet = new Set(prev.unlockedWordIndices);
+    if (idx0 !== null && (pos.state === 'locked' || pos.state === 'acquiring')) {
+      unlockedSet.add(idx0);
+    }
+
+    return {
+      ...prev,
+      trackerState: pos.state,
+      activeWordRef: top ?? prev.activeWordRef,
+      activeWordIndex0: idx0,
+      unlockedWordIndices: Array.from(unlockedSet).sort((a, b) => a - b),
+      wordTimeSpansMs: nextSpans,
+    };
+  }
+
+  if (event.type === 'checker') {
+    const chk = event as TilawaCheckerEventLike;
+    const nextMistakes = { ...prev.mistakesById };
+
+    if (chk.state === 'resolved') {
+      // Reciter self-corrected: automatically unmark
+      delete nextMistakes[chk.id];
+    } else {
+      const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
+      const expectedWord = expectedWords[wordIndex0] ?? chk.expected ?? '';
+      let letterDiff: LahnJaliLetterDiff | null = null;
+
+      if (chk.errorClass === 'wrong_word' || (chk.expected && chk.observed)) {
+        const expChar = chk.expected ? normalizeArabicForMatching(chk.expected) || chk.expected : '';
+        const obsChar = chk.observed ? normalizeArabicForMatching(chk.observed) || chk.observed : '';
+        if (expChar && obsChar && expChar !== obsChar) {
+          letterDiff = {
+            expectedIndex: wordIndex0,
+            expectedWord,
+            spokenWord: chk.observed ?? '',
+            expectedChar: expChar[0] ?? expChar,
+            spokenChar: obsChar[0] ?? obsChar,
+          };
+        } else if (expectedWord && chk.observed) {
+          letterDiff = extractFirstLahnJaliLetterDiff(wordIndex0, expectedWord, chk.observed);
+        }
+      }
+
+      nextMistakes[chk.id] = {
+        id: chk.id,
+        state: chk.state,
+        errorClass: chk.errorClass,
+        location: chk.location,
+        wordIndex0,
+        expected: chk.expected,
+        observed: chk.observed,
+        expectedWord,
+        letterDiff,
+        timeMs: chk.timeMs,
+        confidence: chk.confidence,
+      };
+    }
+
+    const confirmedMistakes = Object.values(nextMistakes).filter((m) => m.state === 'confirmed');
+    return {
+      ...prev,
+      mistakesById: nextMistakes,
+      confirmedMistakes,
+    };
+  }
+
+  return prev;
+}

@@ -37,18 +37,23 @@ import {
 } from '@/lib/audio/micStreamManager';
 import { getTajweedModel } from '@/lib/quranlab/client';
 import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState } from '@/lib/tajweedRules';
-import { isOnnxAsrEnabled, transcribeQuranPcm16k } from '@/lib/audio/quranAsrClient';
+import {
+  isTilawaEnabled,
+  startTilawaMemorization,
+  closeTilawaSession,
+} from '@/lib/audio/tilawaEngine';
 import {
   alignSpokenWordsToTarget,
   detectMutashabihatJump,
-  stepDualModeQuranAligner,
-  sliceCursorAnchoredAudioWindow,
-  type DualModeAlignerState,
   type QuranWordAlignmentResult,
   type MutashabihatJumpAlert,
 } from '@/lib/audio/quranWordAligner';
 import {
   evaluateRecitationTake,
+  createInitialTilawaTrackingState,
+  applyTilawaEvent,
+  type TilawaSessionTrackingState,
+  type TilawaEventLike,
   type TajweedWeaknessAction,
 } from '@/lib/audio/unifiedRecitationEvaluator';
 import { MUTASHABIHAT_ENTRIES } from '@/data/mutashabihat';
@@ -124,7 +129,8 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const sessionRef = useRef<any>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pcmChunksRef = useRef<Float32Array[]>([]);
-  const onnxInFlightRef = useRef<boolean>(false);
+  const tilawaSessionRef = useRef<Awaited<ReturnType<typeof startTilawaMemorization>> | null>(null);
+  const tilawaTrackRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
   const takeAudioUrlRef = useRef<string | null>(null);
 
   const revokeTakeAudioUrl = useCallback(() => {
@@ -185,6 +191,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
       window.removeEventListener(HIFZ_UPDATED_EVENT, onUpdate);
       stopQariPlayback();
       revokeTakeAudioUrl();
+      if (tilawaSessionRef.current) {
+        void closeTilawaSession(tilawaSessionRef.current);
+        tilawaSessionRef.current = null;
+      }
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     };
   }, [revokeTakeAudioUrl]);
@@ -247,6 +257,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     } catch {
       // ignore
     }
+    if (tilawaSessionRef.current) {
+      void closeTilawaSession(tilawaSessionRef.current);
+      tilawaSessionRef.current = null;
+    }
     chainRef.current?.disconnect();
     chainRef.current = null;
     procRef.current?.disconnect();
@@ -281,15 +295,81 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     setMutashabihatAlert(null);
     setOnnxTranscript('');
     pcmChunksRef.current = [];
-    onnxInFlightRef.current = false;
+    tilawaTrackRef.current = createInitialTilawaTrackingState();
     stopQariPlayback();
     setIsPlayingQari(false);
 
-    const useOnnx = isOnnxAsrEnabled();
+    const useTilawa = isTilawaEnabled();
 
     try {
       const [model, stream] = await Promise.all([getTajweedModel(), getFocusedVocalStream()]);
       streamRef.current = stream;
+
+      if (useTilawa) {
+        try {
+          const tSession = await startTilawaMemorization({
+            surah: selectedSurah,
+            fromAyah: slicedRange.start,
+            toAyah: slicedRange.end,
+          });
+          tilawaSessionRef.current = tSession;
+          tSession.subscribe((ev) => {
+            const nextState = applyTilawaEvent(
+              tilawaTrackRef.current,
+              ev as unknown as TilawaEventLike,
+              words
+            );
+            tilawaTrackRef.current = nextState;
+            if (nextState.unlockedWordIndices.length > 0) {
+              setRevealedSet(new Set(nextState.unlockedWordIndices));
+            }
+            if (ev.type === 'checker') {
+              const tokens = words.map((w, idx) => {
+                const mistake = nextState.confirmedMistakes.find((m) => m.wordIndex0 === idx);
+                if (mistake) {
+                  return {
+                    expectedIndex: idx,
+                    expectedWord: w,
+                    spokenWord: mistake.observed ?? null,
+                    status: (mistake.errorClass === 'omitted_word' ? 'skipped' : 'substituted') as
+                      | 'skipped'
+                      | 'substituted',
+                    similarity: mistake.confidence,
+                  };
+                }
+                return {
+                  expectedIndex: idx,
+                  expectedWord: w,
+                  spokenWord: nextState.unlockedWordIndices.includes(idx) ? w : null,
+                  status: 'correct' as const,
+                  similarity: 1,
+                };
+              });
+              setAlignmentResult({
+                tokens,
+                matchedIndices: nextState.unlockedWordIndices,
+                substitutions: nextState.confirmedMistakes
+                  .filter((m) => m.errorClass !== 'omitted_word')
+                  .map((m) => ({
+                    expectedIndex: m.wordIndex0,
+                    expectedWord: m.expectedWord,
+                    spokenWord: m.observed ?? m.errorClass,
+                  })),
+                skippedIndices: nextState.confirmedMistakes
+                  .filter((m) => m.errorClass === 'omitted_word')
+                  .map((m) => m.wordIndex0),
+                repeatedSpokenWords: [],
+                extraSpokenWords: [],
+                accuracyPct: Math.round(
+                  (nextState.unlockedWordIndices.length / Math.max(1, words.length)) * 100
+                ),
+              });
+            }
+          });
+        } catch {
+          // Fallback cleanly to TajweedFormer syllable/VAD aligner
+        }
+      }
 
       const AudioCtx =
         window.AudioContext ||
@@ -307,67 +387,6 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       sessionRef.current = session;
 
       let localRevealed = new Set<number>();
-      const latestAlignmentRef: { current: QuranWordAlignmentResult | null } = { current: null };
-      let dualState: DualModeAlignerState = {
-        mode: 'tracking',
-        anchorIndex: 0,
-        consecutiveLowConfidence: 0,
-      };
-      let sampleCountSinceAsr = 0;
-
-      const runOnnxAlignmentPass = async (useSlidingWindow = true) => {
-        if (!useOnnx || onnxInFlightRef.current || pcmChunksRef.current.length === 0) return;
-        onnxInFlightRef.current = true;
-        try {
-          const merged = mergePcmChunks(pcmChunksRef.current);
-          const cursorWordIdx = localRevealed.size;
-          const { windowPcm } = useSlidingWindow
-            ? sliceCursorAnchoredAudioWindow(merged, cursorWordIdx, 16000, 4.5)
-            : { windowPcm: merged };
-          const text = await transcribeQuranPcm16k(windowPcm, {
-            cursorWordIndex: cursorWordIdx,
-            maxNewTokens: 20,
-          });
-          if (text) {
-            setOnnxTranscript(text);
-            if (useSlidingWindow && words.length > 25) {
-              const step = stepDualModeQuranAligner(dualState, text, words);
-              dualState = step.state;
-              const nextRev = new Set<number>(localRevealed);
-              for (const localIdx of step.alignment.matchedIndices) {
-                nextRev.add(step.segment.startIndex + localIdx);
-              }
-              localRevealed = nextRev;
-              setRevealedSet(nextRev);
-              latestAlignmentRef.current = step.alignment;
-            } else {
-              const aligned = alignSpokenWordsToTarget(text, words);
-              latestAlignmentRef.current = aligned;
-              setAlignmentResult(aligned);
-              const nextRev = new Set<number>(aligned.matchedIndices);
-              localRevealed = nextRev;
-              setRevealedSet(nextRev);
-            }
-
-            const jump = detectMutashabihatJump(
-              text,
-              selectedSurah,
-              slicedRange.start,
-              MUTASHABIHAT_ENTRIES
-            );
-            setMutashabihatAlert(jump);
-          }
-        } catch (onnxErr) {
-          // Graceful fallback to TajweedFormer syllable/VAD aligner
-          const msg =
-            onnxErr instanceof Error
-              ? onnxErr.message
-              : 'ONNX ASR unavailable — continuing with local syllable/VAD aligner.';
-          setErrorMsg(msg);
-        } finally {
-          onnxInFlightRef.current = false;
-        }
-      };
 
       const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
       const proc = ctx.createScriptProcessor(2048, 1, 1);
@@ -376,16 +395,9 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
         pcmChunksRef.current.push(new Float32Array(pcm16k));
 
-        if (useOnnx) {
-          let sumSq = 0;
-          for (let i = 0; i < pcm16k.length; i++) sumSq += pcm16k[i] * pcm16k[i];
-          const rms = Math.sqrt(sumSq / Math.max(1, pcm16k.length));
-          sampleCountSinceAsr += pcm16k.length;
-          // 400ms cadence (6,400 samples @ 16 kHz) when live mic RMS exceeds speech threshold
-          if (rms > 0.012 && sampleCountSinceAsr >= 6400 && !onnxInFlightRef.current) {
-            sampleCountSinceAsr = 0;
-            void runOnnxAlignmentPass(true);
-          }
+        // Push directly into the shared Tilawa session (single mic stream)
+        if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
+          void tilawaSessionRef.current.pushAudio(pcm16k, 16000).catch(() => {});
         }
         try {
           session.push(pcm16k);
@@ -416,7 +428,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         const decodedWords = chunk.decoded.words ?? [];
         if (decodedWords.length > lastWordCount) {
           lastWordCount = decodedWords.length;
-          if (!useOnnx || !latestAlignmentRef.current) {
+          if (!tilawaSessionRef.current) {
             const nextRev = new Set<number>();
             for (let i = 0; i < Math.min(words.length, decodedWords.length); i++) {
               nextRev.add(i);
@@ -435,8 +447,9 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       }
 
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      if (useOnnx && pcmChunksRef.current.length > 0) {
-        await runOnnxAlignmentPass(false);
+      if (tilawaSessionRef.current) {
+        await closeTilawaSession(tilawaSessionRef.current);
+        tilawaSessionRef.current = null;
       }
 
       if (pcmChunksRef.current.length > 0) {
@@ -466,9 +479,9 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       const finalScore = scoreHifzTake({
         totalWords: words.length,
-        revealedCount: localRevealed.size,
+        revealedCount: Math.max(localRevealed.size, tilawaTrackRef.current.unlockedWordIndices.length),
         peekCount: peekedSet.size,
-        swapCount: latestAlignmentRef.current ? latestAlignmentRef.current.substitutions.length : 0,
+        swapCount: tilawaTrackRef.current.confirmedMistakes.length,
         tajweedIntegrityPct: avgTajweed,
       });
       setLastScore(finalScore);

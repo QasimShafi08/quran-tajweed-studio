@@ -44,12 +44,29 @@ const withPWA = require('next-pwa')({
 });
 
 const nextConfig = {
+  swcMinify: false,
   webpack: (config) => {
     config.resolve.alias = {
       ...(config.resolve.alias || {}),
+      'onnxruntime-web$': path.resolve(
+        __dirname,
+        'node_modules/onnxruntime-web/dist/ort.wasm.min.js'
+      ),
+      'onnxruntime-web/wasm$': path.resolve(
+        __dirname,
+        'node_modules/onnxruntime-web/dist/ort.wasm.min.js'
+      ),
       sharp$: false,
       'onnxruntime-node$': false,
     };
+    if (Array.isArray(config.optimization?.minimizer)) {
+      for (const plugin of config.optimization.minimizer) {
+        if (plugin && plugin.constructor && plugin.constructor.name === 'TerserPlugin') {
+          plugin.options = plugin.options || {};
+          plugin.options.exclude = /ort\..*\.mjs$/;
+        }
+      }
+    }
     return config;
   },
   ...(isNativeExport ? { output: 'export' } : {}),

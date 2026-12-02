@@ -1,0 +1,117 @@
+'use client';
+
+// ============================================================================
+// lib/audio/tilawaEngine.ts — Singleton @tilawa/core/web Wrapper
+// Opt-in on-device word, phoneme-mistake & free-recitation engine (~68 MB full / ~25 MB lite)
+// Shares a single mic stream via session.pushAudio(samples, sampleRate).
+// ============================================================================
+
+import type { Tilawa, LoadProgress } from '@tilawa/core/web';
+
+export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
+export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
+export type TilawaEngineEvent = Parameters<Parameters<TilawaSessionHandle['subscribe']>[0]>[0];
+import {
+  isOnnxAsrEnabled,
+  isOnnxAsrCachedReady,
+  setOnnxAsrEnabled,
+  ONNX_ASR_READY_KEY,
+  ONNX_ASR_UPDATED_EVENT,
+} from './quranAsrClient';
+
+export type TilawaLoadProgress = LoadProgress;
+
+let tilawaPromise: Promise<Tilawa> | null = null;
+const progressListeners = new Set<(p: LoadProgress) => void>();
+
+export function isTilawaEnabled(): boolean {
+  return isOnnxAsrEnabled();
+}
+
+export function isTilawaCachedReady(): boolean {
+  return isOnnxAsrCachedReady();
+}
+
+export function setTilawaEnabled(enabled: boolean): void {
+  setOnnxAsrEnabled(enabled);
+}
+
+export function subscribeTilawaProgress(cb: (p: LoadProgress) => void): () => void {
+  progressListeners.add(cb);
+  return () => {
+    progressListeners.delete(cb);
+  };
+}
+
+export async function getTilawaInstance(): Promise<Tilawa> {
+  if (typeof window === 'undefined') {
+    throw new Error('Tilawa Web runtime requires a browser environment.');
+  }
+  if (!tilawaPromise) {
+    tilawaPromise = (async () => {
+      const { createTilawa } = await import('@tilawa/core/web');
+      const instance = await createTilawa({
+        tier: 'auto',
+        onProgress: (p) => {
+          progressListeners.forEach((cb) => cb(p));
+        },
+      });
+      try {
+        window.localStorage.setItem(ONNX_ASR_READY_KEY, '1');
+        window.dispatchEvent(new CustomEvent(ONNX_ASR_UPDATED_EVENT, { detail: { ready: true } }));
+      } catch {
+        // ignore
+      }
+      return instance;
+    })();
+  }
+  try {
+    return await tilawaPromise;
+  } catch (err) {
+    tilawaPromise = null;
+    throw err;
+  }
+}
+
+export async function preloadTilawaModel(
+  onProgress?: (p: LoadProgress) => void
+): Promise<Tilawa> {
+  setTilawaEnabled(true);
+  const unsub = onProgress ? subscribeTilawaProgress(onProgress) : null;
+  try {
+    return await getTilawaInstance();
+  } finally {
+    unsub?.();
+  }
+}
+
+export async function startTilawaMemorization(
+  passage: TilawaPassage
+): Promise<TilawaSessionHandle> {
+  const tilawa = await getTilawaInstance();
+  return tilawa.startMemorization(passage, {
+    confirm: { after: 'next-word' },
+  });
+}
+
+export async function startTilawaFreeRecitation(): Promise<TilawaSessionHandle> {
+  const tilawa = await getTilawaInstance();
+  return tilawa.startFreeRecitation();
+}
+
+export async function closeTilawaSession(session: TilawaSessionHandle | null): Promise<void> {
+  if (!session) return;
+  try {
+    if (session.state === 'active') {
+      await session.end();
+    }
+  } catch {
+    // ignore end errors
+  } finally {
+    try {
+      session.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+  }
+}

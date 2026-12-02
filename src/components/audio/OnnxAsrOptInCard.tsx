@@ -3,13 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, Download, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
-  isOnnxAsrEnabled,
-  isOnnxAsrCachedReady,
-  setOnnxAsrEnabled,
-  preloadQuranAsrModel,
-  ONNX_ASR_UPDATED_EVENT,
-  type OnnxAsrProgress,
-} from '@/lib/audio/quranAsrClient';
+  isTilawaEnabled,
+  isTilawaCachedReady,
+  setTilawaEnabled,
+  preloadTilawaModel,
+  type TilawaLoadProgress,
+} from '@/lib/audio/tilawaEngine';
+import { ONNX_ASR_UPDATED_EVENT } from '@/lib/audio/quranAsrClient';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
@@ -23,14 +23,14 @@ export function OnnxAsrOptInCard({
   const [enabled, setEnabled] = useState(false);
   const [ready, setReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<OnnxAsrProgress | null>(null);
+  const [progress, setProgress] = useState<TilawaLoadProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const sync = () => {
-      const en = isOnnxAsrEnabled();
+      const en = isTilawaEnabled();
       setEnabled(en);
-      setReady(isOnnxAsrCachedReady());
+      setReady(isTilawaCachedReady());
       useAudioStore.setState({ neuralAsrEnabled: en });
     };
     sync();
@@ -41,32 +41,35 @@ export function OnnxAsrOptInCard({
   const handleToggle = async () => {
     setErrorMsg(null);
     if (enabled) {
-      setOnnxAsrEnabled(false);
+      setTilawaEnabled(false);
       useAudioStore.setState({ neuralAsrEnabled: false });
       setEnabled(false);
       return;
     }
 
     setDownloading(true);
-    setProgress({ status: 'initializing', progress: 0 });
+    setProgress({ stage: 'model', loaded: 0, total: 100, fraction: 0, fromCache: false });
     try {
-      await preloadQuranAsrModel((p) => {
+      await preloadTilawaModel((p) => {
         setProgress(p);
       });
       useAudioStore.setState({ neuralAsrEnabled: true });
       setEnabled(true);
       setReady(true);
     } catch (err) {
-      setOnnxAsrEnabled(false);
+      setTilawaEnabled(false);
       useAudioStore.setState({ neuralAsrEnabled: false });
       setEnabled(false);
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to download ONNX ASR model.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to download Tilawa ONNX model.');
     } finally {
       setDownloading(false);
     }
   };
 
-  const pct = typeof progress?.progress === 'number' ? Math.max(0, Math.min(100, progress.progress)) : 0;
+  const pct =
+    typeof progress?.fraction === 'number'
+      ? Math.max(0, Math.min(100, Math.round(progress.fraction * 100)))
+      : 0;
 
   if (variant === 'pill') {
     return (
@@ -114,10 +117,10 @@ export function OnnxAsrOptInCard({
             <span>Global Recitation Engine</span>
           </div>
           <div className="text-xs font-medium text-[var(--ink-primary)]">
-            Neural Word &amp; Letter Tracker (Offline ~103 MB)
+            Neural Word &amp; Letter Tracker (Offline ~68 MB / ~25 MB mobile)
           </div>
           <p className="font-mono text-[10px] text-[var(--ink-secondary)] leading-relaxed">
-            Powers live word cursor, Mushaf recitation tracking, Lahn Jali letter checks, and Hifz recall.
+            Powers live word cursor, Mushaf recitation tracking, Lahn Jali letter checks, and Hifz recall via <span className="text-[var(--ink-primary)]">@tilawa/core</span>.
             {!enabled && ' Off by default — uses Acoustic DSP until enabled.'}
           </p>
         </div>
@@ -148,7 +151,7 @@ export function OnnxAsrOptInCard({
           ) : (
             <>
               <Download className="w-3.5 h-3.5" />
-              <span>Enable (~103 MB)</span>
+              <span>Enable (~68 MB)</span>
             </>
           )}
         </button>
@@ -163,7 +166,9 @@ export function OnnxAsrOptInCard({
             />
           </div>
           <div className="flex justify-between font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
-            <span className="truncate max-w-[240px]">{progress?.file || progress?.status || 'Preparing ONNX WASM…'}</span>
+            <span className="truncate max-w-[240px]">
+              {progress?.stage ? `Stage: ${progress.stage}` : 'Preparing Tilawa ONNX…'}
+            </span>
             <span>{pct}%</span>
           </div>
         </div>
