@@ -44,6 +44,7 @@ import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
+import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import {
   deleteMistakeSnippet,
@@ -721,6 +722,7 @@ export default function ComprehensiveTajweedTestPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0" dir="ltr">
+            <OnnxAsrOptInCard variant="pill" />
             <UstadhGuideBanner
               storageKey="tajweed_lab"
               pillarLabel="Tajweed Lab"

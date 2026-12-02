@@ -7,6 +7,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Reciter, MaqamMetadata, QiraatType } from '@/types/quran';
 import type { MaqamIdentificationResult } from '@/lib/audio/pitchEngine';
 import { RECITERS, MAQAM_METADATA } from '@/types/quran';
+import { isOnnxAsrEnabled, setOnnxAsrEnabled } from '@/lib/audio/quranAsrClient';
 
 export type LoopMode = 'none' | 'ayah' | 'surah';
 export type RepeatMode = 'off' | 'ayah' | 'surah';
@@ -19,6 +20,7 @@ export interface AudioState {
   isBuffering: boolean;
   autoplayBlocked: boolean;
   autoAdvance: boolean;
+  neuralAsrEnabled: boolean;
   repeatMode: RepeatMode;
   ayahRepeatTarget: AyahRepeatTarget;
   ayahRepeatRemaining: number;
@@ -48,6 +50,7 @@ export interface AudioState {
   setPlaybackSpeed: (speed: number) => void;
   setLoopMode: (mode: LoopMode) => void;
   setAutoAdvance: (autoAdvance: boolean) => void;
+  setNeuralAsrEnabled: (enabled: boolean) => void;
   setRepeatMode: (mode: RepeatMode) => void;
   setAyahRepeatTarget: (target: AyahRepeatTarget) => void;
   consumeAyahRepeat: () => boolean;
@@ -75,6 +78,7 @@ export const useAudioStore = create<AudioState>()(
       isBuffering: false,
       autoplayBlocked: false,
       autoAdvance: true,
+      neuralAsrEnabled: typeof window !== 'undefined' ? isOnnxAsrEnabled() : false,
       repeatMode: 'off',
       ayahRepeatTarget: 1,
       ayahRepeatRemaining: 0,
@@ -115,6 +119,10 @@ export const useAudioStore = create<AudioState>()(
           repeatMode: mode === 'none' ? 'off' : mode,
         }),
       setAutoAdvance: (autoAdvance) => set({ autoAdvance }),
+      setNeuralAsrEnabled: (enabled) => {
+        setOnnxAsrEnabled(enabled);
+        set({ neuralAsrEnabled: enabled });
+      },
       setRepeatMode: (repeatMode) =>
         set({
           repeatMode,

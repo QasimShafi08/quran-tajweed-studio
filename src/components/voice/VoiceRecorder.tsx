@@ -46,6 +46,7 @@ import {
   type MicSignalStatus,
 } from '@/lib/audio/micStreamManager';
 import { MicSignalMeter } from './MicSignalMeter';
+import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
 import {
   estimateAyahWordTimings,
@@ -1510,6 +1511,9 @@ export function VoiceRecorder({
                 Mushaf Page{activeMushafPageInfo ? ` (${activeMushafPageInfo.page})` : ' (1–604)'}
               </button>
             </div>
+
+            {/* Global Neural Word & Letter Tracker Engine Pill */}
+            <OnnxAsrOptInCard variant="pill" />
 
             {/* Reference Reciter Selector */}
             <select

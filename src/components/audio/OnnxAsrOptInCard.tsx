@@ -10,9 +10,16 @@ import {
   ONNX_ASR_UPDATED_EVENT,
   type OnnxAsrProgress,
 } from '@/lib/audio/quranAsrClient';
+import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
-export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
+export function OnnxAsrOptInCard({
+  compact = false,
+  variant = 'card',
+}: {
+  compact?: boolean;
+  variant?: 'card' | 'pill';
+}) {
   const [enabled, setEnabled] = useState(false);
   const [ready, setReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -21,8 +28,10 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     const sync = () => {
-      setEnabled(isOnnxAsrEnabled());
+      const en = isOnnxAsrEnabled();
+      setEnabled(en);
       setReady(isOnnxAsrCachedReady());
+      useAudioStore.setState({ neuralAsrEnabled: en });
     };
     sync();
     window.addEventListener(ONNX_ASR_UPDATED_EVENT, sync);
@@ -33,6 +42,7 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
     setErrorMsg(null);
     if (enabled) {
       setOnnxAsrEnabled(false);
+      useAudioStore.setState({ neuralAsrEnabled: false });
       setEnabled(false);
       return;
     }
@@ -43,10 +53,12 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
       await preloadQuranAsrModel((p) => {
         setProgress(p);
       });
+      useAudioStore.setState({ neuralAsrEnabled: true });
       setEnabled(true);
       setReady(true);
     } catch (err) {
       setOnnxAsrEnabled(false);
+      useAudioStore.setState({ neuralAsrEnabled: false });
       setEnabled(false);
       setErrorMsg(err instanceof Error ? err.message : 'Unable to download ONNX ASR model.');
     } finally {
@@ -55,6 +67,38 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
   };
 
   const pct = typeof progress?.progress === 'number' ? Math.max(0, Math.min(100, progress.progress)) : 0;
+
+  if (variant === 'pill') {
+    return (
+      <button
+        type="button"
+        onClick={handleToggle}
+        disabled={downloading}
+        title={
+          enabled
+            ? 'Hybrid DSP + Neural Word & Letter Tracker active — click to switch to Acoustic DSP only'
+            : 'Enable Neural Word & Letter Tracker (Offline ~103 MB) for live word cursor & Lahn Jali letter checks'
+        }
+        className={cn(
+          'px-2.5 py-1.5 border rounded-[3px] font-mono text-[10px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer',
+          enabled && ready
+            ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E] font-semibold'
+            : downloading
+            ? 'border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24]'
+            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:border-[#236B4E]'
+        )}
+      >
+        <Cpu className="w-3 h-3 shrink-0" />
+        <span>
+          {downloading
+            ? `Engine: Caching ${pct}%`
+            : enabled
+            ? 'Engine: Hybrid DSP + Neural ASR'
+            : 'Engine: Acoustic DSP'}
+        </span>
+      </button>
+    );
+  }
 
   return (
     <div
@@ -67,14 +111,14 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
         <div className="min-w-0 space-y-0.5">
           <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)]">
             <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span>Browser-Local Quran ONNX ASR</span>
+            <span>Global Recitation Engine</span>
           </div>
           <div className="text-xs font-medium text-[var(--ink-primary)]">
-            Enable AI Hifz &amp; Verse Finder (~82 MB offline cache)
+            Neural Word &amp; Letter Tracker (Offline ~103 MB)
           </div>
           <p className="font-mono text-[10px] text-[var(--ink-secondary)] leading-relaxed">
-            Runs <span className="text-[var(--ink-primary)]">tasme3-whisper-base-ar-quran-web</span> locally via WASM.
-            {!enabled && ' Off by default — uses syllable/VAD aligner until enabled.'}
+            Powers live word cursor, Mushaf recitation tracking, Lahn Jali letter checks, and Hifz recall.
+            {!enabled && ' Off by default — uses Acoustic DSP until enabled.'}
           </p>
         </div>
 
@@ -104,7 +148,7 @@ export function OnnxAsrOptInCard({ compact = false }: { compact?: boolean }) {
           ) : (
             <>
               <Download className="w-3.5 h-3.5" />
-              <span>Enable (~82 MB)</span>
+              <span>Enable (~103 MB)</span>
             </>
           )}
         </button>
