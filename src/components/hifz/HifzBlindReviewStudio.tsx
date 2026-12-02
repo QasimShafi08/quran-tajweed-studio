@@ -40,8 +40,11 @@ import { extract20msFrameTelemetry, analyzeAyahTajweed, type TelemetryEmaState }
 import {
   isTilawaEnabled,
   startTilawaMemorization,
+  startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  TilawaPcmBatcher,
+  LostStateRecoveryTracker,
 } from '@/lib/audio/tilawaEngine';
 import {
   alignSpokenWordsToTarget,
@@ -123,12 +126,17 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [isPlayingTake, setIsPlayingTake] = useState(false);
   const [verifiedAgainstQari, setVerifiedAgainstQari] = useState(false);
   const [liveMicDb, setLiveMicDb] = useState<number | null>(null);
+  const [tilawaFramesSent, setTilawaFramesSent] = useState(0);
   const [tilawaDiag, setTilawaDiag] = useState<{
     mode: string;
     backend: string;
     ayah?: number;
     word?: number;
   } | null>(null);
+  const tilawaBatcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
+  const tilawaLostTrackerRef = useRef<LostStateRecoveryTracker>(
+    new LostStateRecoveryTracker(2500, 5000)
+  );
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -315,15 +323,25 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       if (useTilawa) {
         try {
+          tilawaBatcherRef.current.reset();
+          tilawaLostTrackerRef.current.reset();
+          setTilawaFramesSent(0);
+          const expandedEndAyah = Math.min(
+            resolveSurahMeta(selectedSurah).numberOfAyahs,
+            slicedRange.end + 5
+          );
           const tSession = await startTilawaMemorization({
             surah: selectedSurah,
             fromAyah: slicedRange.start,
-            toAyah: slicedRange.end,
+            toAyah: expandedEndAyah,
           });
           tilawaSessionRef.current = tSession;
           const backendName = tSession.capabilities?.backend ?? 'wasm';
           setTilawaDiag({ mode: 'acquiring', backend: backendName });
           tSession.subscribe((ev) => {
+            if (ev.type === 'position') {
+              tilawaLostTrackerRef.current.observeState(ev.state);
+            }
             const nextState = applyTilawaEvent(
               tilawaTrackRef.current,
               ev as unknown as TilawaEventLike,
@@ -396,6 +414,9 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       ctxRef.current = ctx;
       const chain = createVocalFocusChain(ctx, stream);
       chainRef.current = chain;
@@ -409,16 +430,49 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
       let localRevealed = new Set<number>();
 
-      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
+      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.22, maxGain: 3.0 });
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
         pcmChunksRef.current.push(new Float32Array(pcm16k));
+        const sig = chain.readSignalLevel();
+        const db = sig.rms > 1e-6 ? Math.round(20 * Math.log10(sig.rms)) : -60;
+        setLiveMicDb(db);
 
-        // Push directly into the shared Tilawa session (single mic stream)
+        // Batch into 2,048-sample (128ms) continuous chunks without dropping low-RMS frames
         if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
-          void tilawaSessionRef.current.pushAudio(pcm16k, 16000).catch(() => {});
+          tilawaBatcherRef.current.push(pcm16k, (chunk) => {
+            const activeSession = tilawaSessionRef.current;
+            if (activeSession && activeSession.state === 'active') {
+              setTilawaFramesSent(tilawaBatcherRef.current.getFramesSent());
+              void activeSession.pushAudio(chunk, 16000).catch(() => {});
+            }
+          });
+          if (tilawaLostTrackerRef.current.shouldRecover(sig.rms)) {
+            const prev = tilawaSessionRef.current;
+            void closeTilawaSession(prev);
+            startTilawaFreeRecitation()
+              .then((fallbackSession) => {
+                tilawaSessionRef.current = fallbackSession;
+                fallbackSession.subscribe((tev) => {
+                  tilawaLostTrackerRef.current.observeState(
+                    (tev as { state?: string }).state ?? 'acquiring'
+                  );
+                  forwardTilawaPositionToStore(tev, []);
+                  if (tev.type === 'position' && tev.observed?.[0]?.word) {
+                    const w = tev.observed[0].word;
+                    setTilawaDiag({
+                      mode: tev.state,
+                      backend: 'wasm',
+                      ayah: w.ayah,
+                      word: w.word,
+                    });
+                  }
+                });
+              })
+              .catch(() => {});
+          }
         }
         try {
           session.push(pcm16k);
@@ -883,6 +937,9 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                   · Mic {liveMicDb} dBFS
                 </span>
               )}
+              <span className="text-[var(--ink-muted)] tabular-nums">
+                · Frames Sent: {tilawaFramesSent}
+              </span>
             </div>
             <span className="px-2 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] uppercase tracking-wider">
               {tilawaDiag?.ayah && tilawaDiag?.word

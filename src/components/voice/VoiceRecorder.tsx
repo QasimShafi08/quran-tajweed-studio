@@ -50,8 +50,11 @@ import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import {
   isTilawaEnabled,
   startTilawaMemorization,
+  startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  TilawaPcmBatcher,
+  LostStateRecoveryTracker,
 } from '@/lib/audio/tilawaEngine';
 import {
   evaluateRecitationTake,
@@ -319,6 +322,16 @@ export function VoiceRecorder({
   const [paceGhostEnabled, setPaceGhostEnabled] = useState<boolean>(true);
   const [micLevelPct, setMicLevelPct] = useState(0);
   const [micSignalStatus, setMicSignalStatus] = useState<MicSignalStatus>('Too Quiet');
+  const [tilawaFramesSent, setTilawaFramesSent] = useState(0);
+  const [tilawaLiveDiag, setTilawaLiveDiag] = useState<{
+    state: string;
+    ayah?: number;
+    word?: number;
+  } | null>(null);
+  const tilawaBatcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
+  const tilawaLostTrackerRef = useRef<LostStateRecoveryTracker>(
+    new LostStateRecoveryTracker(2500, 5000)
+  );
 
   // A/B Loop ear training state
   const [abLoopActive, setAbLoopActive] = useState(false);
@@ -637,6 +650,9 @@ export function VoiceRecorder({
 
   async function ensurePersistentMicCapture(): Promise<MediaStream | null> {
     if (mediaStreamRef.current && mediaStreamRef.current.active) {
+      if (pcmAudioCtxRef.current?.state === 'suspended') {
+        await pcmAudioCtxRef.current.resume().catch(() => {});
+      }
       return mediaStreamRef.current;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null;
@@ -649,10 +665,13 @@ export function VoiceRecorder({
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       pcmAudioCtxRef.current = ctx;
       const chain = createVocalFocusChain(ctx, stream);
       vocalChainRef.current = chain;
-      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.18, maxGain: 3.0 });
+      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.22, maxGain: 3.0 });
       const proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
@@ -663,7 +682,37 @@ export function VoiceRecorder({
         setMicSignalStatus(level.status);
         if (activePcmSessionRef.current) {
           if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
-            void tilawaSessionRef.current.pushAudio(pcm16k, 16000).catch(() => {});
+            // Batch into 2,048-sample (128ms) continuous chunks without dropping low-RMS frames
+            tilawaBatcherRef.current.push(pcm16k, (chunk) => {
+              const activeSession = tilawaSessionRef.current;
+              if (activeSession && activeSession.state === 'active') {
+                setTilawaFramesSent(tilawaBatcherRef.current.getFramesSent());
+                void activeSession.pushAudio(chunk, 16000).catch(() => {});
+              }
+            });
+            if (tilawaLostTrackerRef.current.shouldRecover(level.rms)) {
+              const prev = tilawaSessionRef.current;
+              void closeTilawaSession(prev);
+              startTilawaFreeRecitation()
+                .then((fallbackSession) => {
+                  tilawaSessionRef.current = fallbackSession;
+                  fallbackSession.subscribe((tev) => {
+                    tilawaLostTrackerRef.current.observeState(
+                      (tev as { state?: string }).state ?? 'acquiring'
+                    );
+                    forwardTilawaPositionToStore(tev, []);
+                    if (tev.type === 'position') {
+                      const top = tev.observed?.[0]?.word;
+                      setTilawaLiveDiag({
+                        state: tev.state,
+                        ayah: top?.ayah,
+                        word: top?.word,
+                      });
+                    }
+                  });
+                })
+                .catch(() => {});
+            }
           }
           try {
             activePcmSessionRef.current.push(pcm16k);
@@ -807,15 +856,32 @@ export function VoiceRecorder({
           sessionRef.current = session;
           if (!fromClip) {
             activePcmSessionRef.current = session;
+            tilawaBatcherRef.current.reset();
+            tilawaLostTrackerRef.current.reset();
+            setTilawaFramesSent(0);
             if (isTilawaEnabled()) {
+              const totalInSurah = useAudioStore.getState().totalAyahsInSurah || 286;
+              const expandedToAyah = continuousRunActiveRef.current
+                ? totalInSurah
+                : Math.min(totalInSurah, curAyah + 5);
               startTilawaMemorization({
                 surah: surahNumber,
                 fromAyah: curAyah,
-                toAyah: curAyah,
+                toAyah: expandedToAyah,
               })
                 .then((tSession) => {
                   tilawaSessionRef.current = tSession;
+                  setTilawaLiveDiag({ state: 'acquiring', ayah: curAyah, word: 1 });
                   tSession.subscribe((ev) => {
+                    if (ev.type === 'position') {
+                      tilawaLostTrackerRef.current.observeState(ev.state);
+                      const top = ev.observed?.[0]?.word;
+                      setTilawaLiveDiag({
+                        state: ev.state,
+                        ayah: top?.ayah ?? curAyah,
+                        word: top?.word,
+                      });
+                    }
                     const next = applyTilawaEvent(
                       tilawaTrackRef.current,
                       ev as unknown as TilawaEventLike,
@@ -2217,7 +2283,7 @@ export function VoiceRecorder({
               <span>{isPlayingRef ? 'Stop Ref' : 'Play Ref (P)'}</span>
             </button>
 
-            <div className="sm:col-span-2 flex items-center justify-between gap-2">
+            <div className="sm:col-span-2 flex flex-col gap-1.5">
               <MicSignalMeter
                 levelPct={micLevelPct}
                 status={micSignalStatus}
@@ -2226,6 +2292,17 @@ export function VoiceRecorder({
                   if (!isListening) releasePersistentMicCapture();
                 }}
               />
+              {isListening && tilawaLiveDiag && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px] font-mono text-[10px] text-[#635E56] dark:text-[#968E82] tabular-nums">
+                  <span>Frames Sent: {tilawaFramesSent} (128ms)</span>
+                  <span className="text-[#236B4E]">
+                    Tilawa: {tilawaLiveDiag.state}
+                    {tilawaLiveDiag.ayah && tilawaLiveDiag.word
+                      ? ` · Ayah ${tilawaLiveDiag.ayah}:Word ${tilawaLiveDiag.word}`
+                      : ''}
+                  </span>
+                </div>
+              )}
             </div>
 
             <button

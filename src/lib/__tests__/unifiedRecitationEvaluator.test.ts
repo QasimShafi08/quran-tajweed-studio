@@ -5,6 +5,7 @@ import {
   applyTilawaEvent,
   evaluateRecitationTake,
   getMushafWordHighlightState,
+  splitUthmaniAyahWords,
 } from '../audio/unifiedRecitationEvaluator';
 
 test('applyTilawaEvent handles position events, word timeMs spans, and checker suspected -> confirmed -> resolved', () => {
@@ -305,4 +306,30 @@ test('applyTilawaEvent unlocks acquiring words only when confidence >= 0.45', ()
     expectedWords
   );
   assert.deepEqual(state.unlockedWordIndices, [0]);
+});
+
+test('splitUthmaniAyahWords strips opening Basmalah and attaches standalone Waqf marks', () => {
+  const s33 = splitUthmaniAyahWords(
+    33,
+    1,
+    'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ يَا أَيُّهَا النَّبِيُّ اتَّقِ اللَّهَ وَلَا تُطِعِ الْكَافِرِينَ وَالْمُنَافِقِينَ ۗ إِنَّ اللَّهَ كَانَ عَلِيمًا حَكِيمًا'
+  );
+  assert.equal(s33[0], 'يَا');
+  assert.equal(s33[8], 'وَالْمُنَافِقِينَ ۗ');
+  assert.equal(s33.length, 14);
+
+  const s2 = splitUthmaniAyahWords(
+    2,
+    2,
+    'ذَٰلِكَ الْكِتَابُ لَا رَيْبَ ۛ فِيهِ ۛ هُدًى لِّلْمُتَّقِينَ'
+  );
+  assert.deepEqual(s2, [
+    'ذَٰلِكَ',
+    'الْكِتَابُ',
+    'لَا',
+    'رَيْبَ ۛ',
+    'فِيهِ ۛ',
+    'هُدًى',
+    'لِّلْمُتَّقِينَ',
+  ]);
 });

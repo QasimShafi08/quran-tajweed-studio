@@ -13,7 +13,7 @@ import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
-import { stripOpeningBasmalahFromAyah } from '@/lib/tajweedRules';
+import { splitUthmaniAyahWords } from '@/lib/audio/unifiedRecitationEvaluator';
 import type { QuranWord, Ayah } from '@/types/quran';
 import {
   buildInitialFsrsDeck,
@@ -175,20 +175,17 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     if (cached && cached.length > 0) {
       return cached;
     }
-    // Synthesize standard words (ensuring opening Basmalah is never merged into Ayah 1 of Surahs 2-114)
-    const cleanText = stripOpeningBasmalahFromAyah(
-      surahNumber,
-      ayah.numberInSurah,
-      ayah.textUthmani
+    // Synthesize standard words (ensuring opening Basmalah & standalone Waqf marks never shift word indices)
+    return splitUthmaniAyahWords(surahNumber, ayah.numberInSurah, ayah.textUthmani).map(
+      (glyph, index) => ({
+        position: index + 1,
+        arabic: glyph,
+        transliteration: '',
+        translation: '',
+        tajweedRules: [],
+        charTypeName: 'word',
+      })
     );
-    return cleanText.split(/\s+/).filter(Boolean).map((glyph, index) => ({
-      position: index + 1,
-      arabic: glyph,
-      transliteration: '',
-      translation: '',
-      tajweedRules: [],
-      charTypeName: 'word',
-    }));
   };
 
   const handleSelectAyah = (ayahNum: number) => {

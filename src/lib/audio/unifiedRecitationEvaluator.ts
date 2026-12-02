@@ -8,6 +8,7 @@
 import {
   analyzeAyahTajweed,
   shouldShowIbtidaGuidance,
+  stripOpeningBasmalahFromAyah,
   type AyahTajweedAnalysis,
   type FrameTelemetry,
   type IbtidaRecommendation,
@@ -368,6 +369,30 @@ export interface LiveRecitedWordLike {
 }
 
 export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
+
+/**
+ * Splits an Uthmani ayah string into 1:1 word tokens matching Tanzil / Tilawa
+ * `ref-v2.json` indices: strips opening Basmalah on Surahs 2–114 Ayah 1 and
+ * attaches any standalone Waqf-only marks (`ۛ`, `ۗ`, `ۖ`, `ۙ`, `ۚ`, `ۘ`) to the
+ * preceding word so they never shift word indices.
+ */
+export function splitUthmaniAyahWords(
+  surahNumber: number,
+  ayahNumber: number,
+  textUthmani: string
+): string[] {
+  const cleanText = stripOpeningBasmalahFromAyah(surahNumber, ayahNumber, textUthmani);
+  const rawTokens = cleanText.split(/\s+/).filter(Boolean);
+  const merged: string[] = [];
+  for (const tok of rawTokens) {
+    if (/^[\u06D6-\u06ED]+$/.test(tok) && merged.length > 0) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${tok}`;
+    } else {
+      merged.push(tok);
+    }
+  }
+  return merged;
+}
 
 export function getMushafWordHighlightState(
   liveRecitedWord: LiveRecitedWordLike | null,

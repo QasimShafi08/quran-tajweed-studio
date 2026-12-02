@@ -153,3 +153,87 @@ export function forwardTilawaPositionToStore(
     flaggedErrorIndices,
   });
 }
+
+/**
+ * Accumulates variable-size resampled 16 kHz PCM callbacks into exact 2,048-sample
+ * (128ms) chunks so `tilawaSession.pushAudio` never experiences backpressure or
+ * tiny hardware callback flooding. Continuous low-RMS frames are preserved.
+ */
+export class TilawaPcmBatcher {
+  private readonly chunkSize: number;
+  private buffer: number[] = [];
+  private framesSent = 0;
+
+  constructor(chunkSize = 2048) {
+    this.chunkSize = Math.max(512, chunkSize);
+  }
+
+  push(samples: Float32Array, onChunk: (chunk: Float32Array) => void): void {
+    for (let i = 0; i < samples.length; i++) {
+      this.buffer.push(samples[i]);
+    }
+    while (this.buffer.length >= this.chunkSize) {
+      const slice = new Float32Array(this.buffer.slice(0, this.chunkSize));
+      this.buffer = this.buffer.slice(this.chunkSize);
+      this.framesSent += 1;
+      onChunk(slice);
+    }
+  }
+
+  flush(onChunk: (chunk: Float32Array) => void): void {
+    if (this.buffer.length === 0) return;
+    const slice = new Float32Array(this.buffer);
+    this.buffer = [];
+    this.framesSent += 1;
+    onChunk(slice);
+  }
+
+  getFramesSent(): number {
+    return this.framesSent;
+  }
+
+  reset(): void {
+    this.buffer = [];
+    this.framesSent = 0;
+  }
+}
+
+/**
+ * Detects when Tilawa remains in `"lost"` for >2.5s while the user is actively
+ * speaking (`rms > 0.015`) and triggers a one-shot re-anchor recovery callback.
+ */
+export class LostStateRecoveryTracker {
+  private lostSinceMs: number | null = null;
+  private lastRecoveryAtMs = 0;
+  private readonly lostThresholdMs: number;
+  private readonly cooldownMs: number;
+
+  constructor(lostThresholdMs = 2500, cooldownMs = 5000) {
+    this.lostThresholdMs = lostThresholdMs;
+    this.cooldownMs = cooldownMs;
+  }
+
+  observeState(state: string): void {
+    if (state === 'lost') {
+      if (this.lostSinceMs === null) {
+        this.lostSinceMs = Date.now();
+      }
+    } else {
+      this.lostSinceMs = null;
+    }
+  }
+
+  shouldRecover(rms: number, nowMs = Date.now()): boolean {
+    if (this.lostSinceMs === null || rms <= 0.015) return false;
+    if (nowMs - this.lostSinceMs < this.lostThresholdMs) return false;
+    if (nowMs - this.lastRecoveryAtMs < this.cooldownMs) return false;
+    this.lastRecoveryAtMs = nowMs;
+    this.lostSinceMs = null;
+    return true;
+  }
+
+  reset(): void {
+    this.lostSinceMs = null;
+    this.lastRecoveryAtMs = 0;
+  }
+}
