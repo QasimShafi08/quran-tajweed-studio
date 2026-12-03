@@ -17,7 +17,7 @@ import {
   loadHifzSrsQueue,
   getDueHifzReviews,
   saveHifzReviewResult,
-  scoreHifzTake,
+  computeHifzTilawaRecallScore,
   HIFZ_UPDATED_EVENT,
   type BlindnessLevel,
   type HifzSrsEntry,
@@ -146,9 +146,12 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const sessionRef = useRef<any>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finalWordCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const tilawaSessionRef = useRef<Awaited<ReturnType<typeof startTilawaMemorization>> | null>(null);
   const tilawaTrackRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
+  const tilawaRevealedSetRef = useRef<Set<number>>(new Set());
+  const peekedSetRef = useRef<Set<number>>(new Set());
   const takeAudioUrlRef = useRef<string | null>(null);
 
   const revokeTakeAudioUrl = useCallback(() => {
@@ -168,6 +171,8 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const resetMaskState = useCallback(() => {
     setRevealedSet(new Set());
     setPeekedSet(new Set());
+    peekedSetRef.current = new Set();
+    tilawaRevealedSetRef.current = new Set();
     setLastScore(null);
     setErrorMsg(null);
     setAlignmentResult(null);
@@ -262,7 +267,11 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     for (let i = 0; i < words.length; i++) {
       if (!revealedSet.has(i) && !peekedSet.has(i)) {
         if (level === 'first_word' && i === 0) continue;
-        setPeekedSet((prev) => new Set(prev).add(i));
+        setPeekedSet((prev) => {
+          const next = new Set(prev).add(i);
+          peekedSetRef.current = next;
+          return next;
+        });
         break;
       }
     }
@@ -281,6 +290,10 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
 
   const stopBlindTake = useCallback(async () => {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    if (finalWordCommitTimerRef.current) {
+      clearTimeout(finalWordCommitTimerRef.current);
+      finalWordCommitTimerRef.current = null;
+    }
     useDevConsoleStore.getState().updateIntegrity({ isRecording: false });
     try {
       sessionRef.current?.finish?.();
@@ -322,6 +335,8 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     setLastScore(null);
     setRevealedSet(new Set());
     setPeekedSet(new Set());
+    peekedSetRef.current = new Set();
+    tilawaRevealedSetRef.current = new Set();
     setAlignmentResult(null);
     setMutashabihatAlert(null);
     setOnnxTranscript('');
@@ -381,20 +396,49 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             const errIndices = nextState.confirmedMistakes.map((m) => m.wordIndex0);
             forwardTilawaPositionToStore(ev, errIndices);
             if (ev.type === 'position') {
+              if (finalWordCommitTimerRef.current) {
+                clearTimeout(finalWordCommitTimerRef.current);
+                finalWordCommitTimerRef.current = null;
+              }
               const obsWord = ev.observed?.[0]?.word;
               const expWord = (ev as { expected?: { surah?: number; ayah?: number; word?: number } }).expected;
+              const topConfidence = ev.observed?.[0]?.confidence ?? 0;
               const maxWord1 = Math.max(obsWord?.word ?? 0, expWord?.word ?? 0);
-              if (
-                (ev.state === 'acquiring' || ev.state === 'locked' || ev.state === 'ambiguous') &&
-                maxWord1 > 0
-              ) {
+              const isQualifiedReveal =
+                ev.state === 'locked' ||
+                ev.state === 'ambiguous' ||
+                (ev.state === 'acquiring' && (topConfidence >= 0.45 || maxWord1 > 1));
+              if (isQualifiedReveal && maxWord1 > 0) {
+                const limit = Math.min(words.length, maxWord1);
+                for (let i = 0; i < limit; i++) {
+                  tilawaRevealedSetRef.current.add(i);
+                }
                 setRevealedSet((prev) => {
                   const nextRev = new Set(prev);
-                  for (let i = 0; i < Math.min(words.length, maxWord1); i++) {
+                  for (let i = 0; i < limit; i++) {
                     nextRev.add(i);
                   }
                   return nextRev;
                 });
+                // Auto-commit the final word of the passage after 450ms trailing silence
+                // when @tilawa/core leaves it in ambiguous/acquiring due to no next word.
+                if (
+                  limit >= words.length &&
+                  (ev.state === 'ambiguous' || ev.state === 'acquiring')
+                ) {
+                  const finalAyah = obsWord?.ayah ?? slicedRange.end;
+                  finalWordCommitTimerRef.current = setTimeout(() => {
+                    finalWordCommitTimerRef.current = null;
+                    tilawaRevealedSetRef.current.add(words.length - 1);
+                    setRevealedSet((prev) => new Set(prev).add(words.length - 1));
+                    setTilawaDiag({
+                      mode: 'locked',
+                      backend: backendName,
+                      ayah: finalAyah,
+                      word: words.length,
+                    });
+                  }, 450);
+                }
               }
               if (obsWord) {
                 setTilawaDiag({
@@ -406,6 +450,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               }
             }
             if (nextState.unlockedWordIndices.length > 0) {
+              nextState.unlockedWordIndices.forEach((idx) => tilawaRevealedSetRef.current.add(idx));
               setRevealedSet((prev) => {
                 const merged = new Set(prev);
                 nextState.unlockedWordIndices.forEach((idx) => merged.add(idx));
@@ -586,6 +631,14 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       }
 
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      if (finalWordCommitTimerRef.current) {
+        clearTimeout(finalWordCommitTimerRef.current);
+        finalWordCommitTimerRef.current = null;
+        if (words.length > 0) {
+          tilawaRevealedSetRef.current.add(words.length - 1);
+          setRevealedSet((prev) => new Set(prev).add(words.length - 1));
+        }
+      }
       if (tilawaSessionRef.current) {
         await closeTilawaSession(tilawaSessionRef.current);
         tilawaSessionRef.current = null;
@@ -624,11 +677,15 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         await closeTilawaSession(active);
       }
 
-      const finalScore = scoreHifzTake({
+      const finalScore = computeHifzTilawaRecallScore({
         totalWords: words.length,
-        revealedCount: Math.max(localRevealed.size, tilawaTrackRef.current.unlockedWordIndices.length),
-        peekCount: peekedSet.size,
-        swapCount: tilawaTrackRef.current.confirmedMistakes.length,
+        tilawaUnlockedIndices: new Set([
+          ...tilawaTrackRef.current.unlockedWordIndices,
+          ...tilawaRevealedSetRef.current,
+        ]),
+        localRevealedIndices: localRevealed,
+        confirmedMistakes: tilawaTrackRef.current.confirmedMistakes,
+        peekedIndices: peekedSetRef.current,
         tajweedIntegrityPct: avgTajweed,
       });
       setLastScore(finalScore);
@@ -1196,11 +1253,11 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             <button
               type="button"
               onClick={() => {
-                const speeds: Array<0.75 | 1 | 1.25> = [0.75, 1, 1.25];
+                const speeds: Array<1 | 1.25 | 0.75> = [1, 1.25, 0.75];
                 setQariSpeed(speeds[(speeds.indexOf(qariSpeed) + 1) % speeds.length]);
               }}
               className="min-h-[44px] px-2.5 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[11px] tabular-nums text-[var(--ink-secondary)]"
-              title="Qari playback speed"
+              title="Qari playback speed (1x → 1.25x → 0.75x)"
             >
               {qariSpeed}x
             </button>
@@ -1216,7 +1273,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               )}
               title="Loop Qari 1x, 3x, or ∞"
             >
-              {qariLoopCount === 999 ? '∞' : `${qariLoopCount}x`}
+              {qariLoopCount === 999 ? 'Loop: ∞' : `Loop: ${qariLoopCount}x`}
             </button>
 
             {takeAudioUrl && !isListening && (

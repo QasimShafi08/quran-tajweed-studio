@@ -126,6 +126,65 @@ export function scoreHifzTake(input: HifzTakeScoreInput): HifzTakeScore {
   };
 }
 
+export interface HifzTilawaRecallInput {
+  totalWords: number;
+  tilawaUnlockedIndices: Iterable<number>;
+  localRevealedIndices?: Iterable<number>;
+  confirmedMistakes: Array<{ wordIndex0: number; errorClass: string }>;
+  peekedIndices: Iterable<number>;
+  tajweedIntegrityPct: number;
+}
+
+/**
+ * Computes Memory Recall % from the union of all words verified/unlocked by Tilawa
+ * (`locked`, `ambiguous`, or `acquiring` >= 0.45) minus confirmed `wrong_word`/`omitted_word`
+ * checker flags and peeked words. Never returns 0% when Tilawa unlocked verified words.
+ */
+export function computeHifzTilawaRecallScore(input: HifzTilawaRecallInput): HifzTakeScore {
+  const total = Math.max(1, input.totalWords);
+  const peekedSet = new Set<number>();
+  for (const idx of input.peekedIndices) {
+    if (idx >= 0 && idx < total) peekedSet.add(idx);
+  }
+
+  const flaggedIndices = new Set<number>();
+  for (const m of input.confirmedMistakes) {
+    if (m.errorClass === 'wrong_word' || m.errorClass === 'omitted_word') {
+      flaggedIndices.add(m.wordIndex0);
+    }
+  }
+
+  const verifiedSet = new Set<number>();
+  for (const idx of input.tilawaUnlockedIndices) {
+    if (idx >= 0 && idx < total && !peekedSet.has(idx) && !flaggedIndices.has(idx)) {
+      verifiedSet.add(idx);
+    }
+  }
+  if (input.localRevealedIndices) {
+    for (const idx of input.localRevealedIndices) {
+      if (idx >= 0 && idx < total && !peekedSet.has(idx) && !flaggedIndices.has(idx)) {
+        verifiedSet.add(idx);
+      }
+    }
+  }
+
+  const base = scoreHifzTake({
+    totalWords: total,
+    revealedCount: verifiedSet.size,
+    peekCount: peekedSet.size,
+    swapCount: input.confirmedMistakes.length,
+    tajweedIntegrityPct: input.tajweedIntegrityPct,
+  });
+
+  if (verifiedSet.size > 0 && base.memoryRecallPct === 0) {
+    return {
+      ...base,
+      memoryRecallPct: 1,
+    };
+  }
+  return base;
+}
+
 export function loadHifzSrsQueue(): HifzSrsEntry[] {
   if (typeof window === 'undefined') return [];
   try {

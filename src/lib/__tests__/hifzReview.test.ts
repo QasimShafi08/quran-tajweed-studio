@@ -7,6 +7,7 @@ import {
   sliceAyahRangeForHifz,
   formatWordForBlindMode,
   scoreHifzTake,
+  computeHifzTilawaRecallScore,
 } from '../hifz/hifzReviewEngine';
 import {
   TAJWEED_RULE_AUDIO_EXAMPLES,
@@ -15,7 +16,11 @@ import {
 import { sliceCursorAnchoredAudioWindow } from '../audio/quranWordAligner';
 import { getAyahAudioCandidateUrls } from '../audio/qariAudioResolver';
 import { encodePCMToWavBlob } from '../audio/pitchEngine';
-import { evaluateRecitationTake } from '../audio/unifiedRecitationEvaluator';
+import {
+  evaluateRecitationTake,
+  createInitialTilawaTrackingState,
+  applyTilawaEvent,
+} from '../audio/unifiedRecitationEvaluator';
 
 test('formatWordForBlindMode handles First-Word Anchor, First-Letter Cue, Pure Blind & live reveal', () => {
   const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
@@ -211,4 +216,64 @@ test('scoringMode hifz_recall suppresses minor Tajweed warnings and supports eve
   assert.equal(res.lahnKhafiNotes.length, 0);
   assert.equal(res.postTakePronunciationReport, null);
   assert.equal(res.flaggedWeakness, null);
+});
+
+test('Surah 1:2 4-word ayah ending in ambiguous at WORD 4 evaluates MEMORY RECALL % to 100% (not 0%)', () => {
+  const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
+  let state = createInitialTilawaTrackingState();
+
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 250,
+      state: 'locked',
+      observed: [{ word: { surah: 1, ayah: 2, word: 1 }, confidence: 0.92 }],
+    },
+    words
+  );
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 520,
+      state: 'locked',
+      observed: [{ word: { surah: 1, ayah: 2, word: 2 }, confidence: 0.91 }],
+    },
+    words
+  );
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 790,
+      state: 'locked',
+      observed: [{ word: { surah: 1, ayah: 2, word: 3 }, confidence: 0.9 }],
+    },
+    words
+  );
+  // Final word ends in ambiguous when there is no subsequent word in a single-ayah range
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 1150,
+      state: 'ambiguous',
+      observed: [{ word: { surah: 1, ayah: 2, word: 4 }, confidence: 0.78 }],
+    },
+    words
+  );
+
+  assert.deepEqual(state.unlockedWordIndices, [0, 1, 2, 3]);
+
+  const score = computeHifzTilawaRecallScore({
+    totalWords: words.length,
+    tilawaUnlockedIndices: state.unlockedWordIndices,
+    confirmedMistakes: state.confirmedMistakes,
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 92,
+  });
+
+  assert.equal(score.memoryRecallPct, 100);
+  assert.equal(score.status, 'mastered');
 });

@@ -498,7 +498,12 @@ export function applyTilawaEvent(
 
     const unlockedSet = new Set(prev.unlockedWordIndices);
     const topConfidence = pos.observed?.[0]?.confidence ?? 0;
-    if (idx0 !== null && (pos.state === 'locked' || (pos.state === 'acquiring' && topConfidence >= 0.45))) {
+    if (
+      idx0 !== null &&
+      (pos.state === 'locked' ||
+        pos.state === 'ambiguous' ||
+        (pos.state === 'acquiring' && topConfidence >= 0.45))
+    ) {
       unlockedSet.add(idx0);
     }
 
