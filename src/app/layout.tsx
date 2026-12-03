@@ -1,56 +1,60 @@
 import React, { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
-import {
-  Cormorant_Garamond,
-  Inter,
-  IBM_Plex_Mono,
-  Noto_Naskh_Arabic,
-  Amiri,
-  Scheherazade_New,
-} from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { Providers } from './providers';
 import { AppShell } from '@/components/layout/AppShell';
 import { Toaster } from 'react-hot-toast';
 import { SampleClipRunner } from '@/components/quranlab/SampleClipRunner';
 
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const cormorant = localFont({
+  src: '../../public/fonts/cormorant-latin-variable.woff2',
+  weight: '400 700',
   variable: '--font-serif',
   display: 'swap',
 });
 
-const inter = Inter({
-  subsets: ['latin'],
+const inter = localFont({
+  src: '../../public/fonts/inter-latin-variable.woff2',
+  weight: '400 700',
   variable: '--font-ui',
   display: 'swap',
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
+const ibmPlexMono = localFont({
+  src: [
+    { path: '../../public/fonts/ibm-plex-mono-latin-400.woff2', weight: '400', style: 'normal' },
+    { path: '../../public/fonts/ibm-plex-mono-latin-500.woff2', weight: '500', style: 'normal' },
+    { path: '../../public/fonts/ibm-plex-mono-latin-600.woff2', weight: '600', style: 'normal' },
+  ],
   variable: '--font-mono',
   display: 'swap',
 });
 
-const notoNaskh = Noto_Naskh_Arabic({
-  subsets: ['arabic'],
-  weight: ['400', '600', '700'],
+const notoNaskh = localFont({
+  src: '../../public/fonts/noto-naskh-arabic-variable.woff2',
+  weight: '400 700',
   variable: '--font-naskh',
   display: 'swap',
 });
 
-const amiri = Amiri({
-  subsets: ['arabic', 'latin'],
-  weight: ['400', '700'],
+const amiri = localFont({
+  src: [
+    { path: '../../public/fonts/amiri-arabic-400.woff2', weight: '400', style: 'normal' },
+    { path: '../../public/fonts/amiri-latin-400.woff2', weight: '400', style: 'normal' },
+    { path: '../../public/fonts/amiri-arabic-700.woff2', weight: '700', style: 'normal' },
+    { path: '../../public/fonts/amiri-latin-700.woff2', weight: '700', style: 'normal' },
+  ],
   variable: '--font-amiri',
   display: 'swap',
 });
 
-const scheherazade = Scheherazade_New({
-  subsets: ['arabic'],
-  weight: ['400', '600', '700'],
+const scheherazade = localFont({
+  src: [
+    { path: '../../public/fonts/scheherazade-new-arabic-400.woff2', weight: '400', style: 'normal' },
+    { path: '../../public/fonts/scheherazade-new-arabic-600.woff2', weight: '600', style: 'normal' },
+    { path: '../../public/fonts/scheherazade-new-arabic-700.woff2', weight: '700', style: 'normal' },
+  ],
   variable: '--font-scheherazade',
   display: 'swap',
 });
