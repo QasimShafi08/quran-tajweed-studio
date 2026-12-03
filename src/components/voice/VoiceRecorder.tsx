@@ -969,9 +969,16 @@ export function VoiceRecorder({
                           observedWord: m.observed,
                           errorClass: m.errorClass,
                           state: m.state,
+                          letterDiff: m.letterDiff,
                         }))
                       );
                       if (next.activeWordIndex0 !== null) {
+                        const charMap: Record<number, number> = {};
+                        for (const m of next.confirmedMistakes) {
+                          if (m.letterDiff?.charIndexInWord !== undefined && m.letterDiff.charIndexInWord >= 0) {
+                            charMap[m.wordIndex0] = m.letterDiff.charIndexInWord;
+                          }
+                        }
                         audioState.setLiveRecitedWord({
                           surah: surahNumber,
                           ayah: curAyah,
@@ -981,6 +988,7 @@ export function VoiceRecorder({
                           suspectedErrorIndices: suspectedIndices,
                           resolvedWordIndices: resolvedIndices,
                           haltedWordIndex: next.haltedAtWordIndex0,
+                          flaggedCharIndicesByWord: charMap,
                         });
                       }
                     }

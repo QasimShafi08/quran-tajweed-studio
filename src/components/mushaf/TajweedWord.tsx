@@ -49,6 +49,12 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
     ayahNumber,
     wordIndex
   );
+  const flaggedCharIdx =
+    liveRecitedWord &&
+    liveRecitedWord.surah === surahNumber &&
+    liveRecitedWord.ayah === ayahNumber
+      ? liveRecitedWord.flaggedCharIndicesByWord?.[wordIndex]
+      : undefined;
 
   const detectedRules = useMemo(
     () =>
@@ -119,7 +125,20 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
             className="inline-block w-1.5 h-1.5 rounded-full bg-[#236B4E] mr-1 align-middle"
           />
         )}
-        {showTajweed && segments.length > 0 ? (
+        {flaggedCharIdx !== undefined && flaggedCharIdx >= 0 ? (
+          Array.from(word.arabic).map((ch, cIdx) => (
+            <span
+              key={cIdx}
+              className={
+                cIdx === flaggedCharIdx
+                  ? 'bg-[#A8382B]/25 text-[#A8382B] underline decoration-[#D97706] decoration-2 rounded-[2px] px-0.5'
+                  : undefined
+              }
+            >
+              {ch}
+            </span>
+          ))
+        ) : showTajweed && segments.length > 0 ? (
           segments.map((seg, sIdx) => (
             <span
               key={sIdx}

@@ -10,6 +10,9 @@ import {
   computeCompositeWordScore,
   detectWaqfMarksInAyah,
   computeIbtidaResumptionIndex,
+  lookupMakhrajSubstitutionTip,
+  detectAcousticMakhrajSlip,
+  findCharIndexInArabicWord,
 } from '../tajweedRules';
 import {
   normalizeArabicForSearch,
@@ -412,4 +415,48 @@ test('Voice Search normalization and fuzzy trigram + Levenshtein matching across
   assert.ok(fatihahMatches.length > 0);
   assert.equal(fatihahMatches[0].surah, 1);
   assert.equal(fatihahMatches[0].ayah, 5);
+});
+
+test('Makhraj letter substitution rules cover Isti-la, Halq, Lathawiyyah & acoustic F2 thinning', () => {
+  // 1. Emphatic-to-plain (ص->س, ق->ك, ط->ت)
+  const sadRule = lookupMakhrajSubstitutionTip('ص', 'س');
+  assert.ok(sadRule);
+  assert.equal(sadRule.group, 'isti_la');
+  assert.match(sadRule.tip, /Tafkheem/i);
+
+  const qafRule = lookupMakhrajSubstitutionTip('ق', 'ك');
+  assert.ok(qafRule);
+  assert.match(qafRule.tip, /soft palate/i);
+
+  const taaRule = lookupMakhrajSubstitutionTip('ط', 'ت');
+  assert.ok(taaRule);
+  assert.match(taaRule.tip, /Itbaq|Tafkheem/i);
+
+  // Acoustic F2 > 1450 Hz on emphatic word flags Isti'la thinning
+  const acousticSlip = detectAcousticMakhrajSlip('الصِّرَاطَ', { f1Hz: 480, f2Hz: 1620 });
+  assert.ok(acousticSlip);
+  assert.equal(acousticSlip.expectedChar, 'ص');
+  assert.equal(acousticSlip.inferredHeardChar, 'س');
+
+  // 2. Throat letters (ح->هـ, ع->أ)
+  const haaRule = lookupMakhrajSubstitutionTip('ح', 'هـ');
+  assert.ok(haaRule);
+  assert.equal(haaRule.group, 'halq');
+
+  const aynRule = lookupMakhrajSubstitutionTip('ع', 'أ');
+  assert.ok(aynRule);
+  assert.equal(aynRule.group, 'halq');
+
+  // 3. Interdental swaps (ث->س, ذ->ز)
+  const thaRule = lookupMakhrajSubstitutionTip('ث', 'س');
+  assert.ok(thaRule);
+  assert.equal(thaRule.group, 'lathawiyyah');
+
+  const dhalRule = lookupMakhrajSubstitutionTip('ذ', 'ز');
+  assert.ok(dhalRule);
+  assert.equal(dhalRule.group, 'lathawiyyah');
+
+  // 4. Exact character index lookup inside Uthmani word
+  assert.equal(findCharIndexInArabicWord('صِرَاطَ', 'ص'), 0);
+  assert.equal(findCharIndexInArabicWord('الْمُسْتَقِيمَ', 'ق'), 9);
 });

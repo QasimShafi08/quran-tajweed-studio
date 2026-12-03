@@ -1943,3 +1943,229 @@ export function resolvePhraseAnchoredWordIndex(
   }
   return rawIdx;
 }
+
+// ============================================================================
+// Letter Mispronunciation & Phoneme Substitution Checker (Makhraj / Lahn Jali)
+// ============================================================================
+
+export type MakhrajLetterGroup =
+  | 'isti_la'
+  | 'halq'
+  | 'lathawiyyah'
+  | 'alveolar_tap'
+  | 'labial';
+
+export interface MakhrajSubstitutionRule {
+  expectedChar: string;
+  confusedWith: string[];
+  group: MakhrajLetterGroup;
+  makhrajName: string;
+  sifahNote: string;
+  tip: string;
+}
+
+export const MAKHRAJ_SUBSTITUTION_RULES: MakhrajSubstitutionRule[] = [
+  // 1. Emphatic vs. Plain Pairs (Isti'la vs. Istifal)
+  {
+    expectedChar: 'ص',
+    confusedWith: ['س', 'ز'],
+    group: 'isti_la',
+    makhrajName: 'Tip of tongue + lower incisors (Isti‘la + Safir)',
+    sifahNote: 'Tafkheem (back-tongue elevation) & Itbaq',
+    tip: 'Raise the back of the tongue (Tafkheem) for ص so it does not thin into س.',
+  },
+  {
+    expectedChar: 'ض',
+    confusedWith: ['د', 'ذ', 'ظ'],
+    group: 'isti_la',
+    makhrajName: 'Lateral tongue edge against upper molars (Istitalah)',
+    sifahNote: 'Tafkheem + Istitalah (lengthened lateral contact)',
+    tip: 'Press the lateral tongue edge against the upper molars for ض instead of thinning into د.',
+  },
+  {
+    expectedChar: 'ط',
+    confusedWith: ['ت', 'د'],
+    group: 'isti_la',
+    makhrajName: 'Tongue tip against upper gum ridge (Itbaq + Qalqalah)',
+    sifahNote: 'Strong Tafkheem + Jahr (no breathiness)',
+    tip: 'Elevate the back of the tongue (Itbaq/Tafkheem) for ط so it does not soften into ت.',
+  },
+  {
+    expectedChar: 'ظ',
+    confusedWith: ['ذ', 'ز'],
+    group: 'isti_la',
+    makhrajName: 'Tongue tip between upper & lower incisors (Lathawiyyah + Tafkheem)',
+    sifahNote: 'Interdental placement + Tafkheem',
+    tip: 'Place the tongue tip between the teeth with Tafkheem depth for ظ instead of ذ or ز.',
+  },
+  {
+    expectedChar: 'ق',
+    confusedWith: ['ك'],
+    group: 'isti_la',
+    makhrajName: 'Deep back of tongue against soft palate (Aqsa al-Lisan)',
+    sifahNote: 'Tafkheem + Qalqalah when sakin',
+    tip: 'Makhraj: Back of tongue against soft palate — add Tafkheem depth so ق does not shift forward into ك.',
+  },
+  // 2. Throat Letters (Halq)
+  {
+    expectedChar: 'ح',
+    confusedWith: ['ه', 'هـ', 'خ'],
+    group: 'halq',
+    makhrajName: 'Mid-throat constriction (Wasat al-Halq)',
+    sifahNote: 'Crisp voiceless pharyngeal friction (Hams)',
+    tip: 'Constrict the mid-throat cleanly for ح instead of dropping to lower-throat هـ.',
+  },
+  {
+    expectedChar: 'ع',
+    confusedWith: ['أ', 'ء', 'ا', 'إ', 'آ'],
+    group: 'halq',
+    makhrajName: 'Mid-throat voiced pharyngeal (Wasat al-Halq)',
+    sifahNote: 'Tawassut (moderate flow, not a sharp glottal stop)',
+    tip: 'Engage mid-throat voiced pharyngeal constriction for ع instead of a glottal stop أ/ء.',
+  },
+  {
+    expectedChar: 'غ',
+    confusedWith: ['خ', 'ر'],
+    group: 'halq',
+    makhrajName: 'Upper throat / uvular (Adna al-Halq)',
+    sifahNote: 'Voiced uvular-throat friction (Jahr + Tafkheem)',
+    tip: 'Articulate voiced uvular-throat friction at Adna al-Halq for غ without hardening into خ or tapping ر.',
+  },
+  // 3. Interdental vs. Sibilant / Dental Pairs (Lathawiyyah)
+  {
+    expectedChar: 'ث',
+    confusedWith: ['س', 'ت'],
+    group: 'lathawiyyah',
+    makhrajName: 'Tongue tip between front teeth (Lathawiyyah)',
+    sifahNote: 'Soft interdental Hams',
+    tip: 'Place the tongue tip gently between the front teeth for ث instead of sibilant س or dental ت.',
+  },
+  {
+    expectedChar: 'ذ',
+    confusedWith: ['ز', 'د'],
+    group: 'lathawiyyah',
+    makhrajName: 'Tongue tip between front teeth (Lathawiyyah)',
+    sifahNote: 'Voiced interdental (no whistling Safir)',
+    tip: 'Place the voiced tongue tip between the front teeth for ذ instead of buzzing ز or stopping د.',
+  },
+  // 4. Alveolar Tap / Trill & Nasal/Labial Clarity
+  {
+    expectedChar: 'ر',
+    confusedWith: ['و', 'ل'],
+    group: 'alveolar_tap',
+    makhrajName: 'Alveolar gum ridge tap (Taraf al-Lisan)',
+    sifahNote: 'Single light tap without lip rounding or lateralizing',
+    tip: 'Use a single light alveolar tap against the upper gum ridge for ر instead of rounding into و or lateralizing into ل.',
+  },
+  {
+    expectedChar: 'ف',
+    confusedWith: ['ب'],
+    group: 'labial',
+    makhrajName: 'Upper incisors on inner lower lip (Shafawiyyah)',
+    sifahNote: 'Continuous labiodental Hams',
+    tip: 'Rest upper front teeth lightly on the inner lower lip for ف instead of closing both lips into ب.',
+  },
+  {
+    expectedChar: 'م',
+    confusedWith: ['ب'],
+    group: 'labial',
+    makhrajName: 'Closed lips + nasal passage (Khayshum)',
+    sifahNote: 'Ghunnah nasal resonance',
+    tip: 'Release nasal resonance (Ghunnah) through the nose with closed lips for م instead of oral plosive ب.',
+  },
+];
+
+function normalizeLookupArabicChar(ch: string): string {
+  const clean = ch.replace(/[\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
+  if (clean === 'هـ') return 'ه';
+  if (clean === 'أ' || clean === 'إ' || clean === 'آ' || clean === 'ٱ') return 'ا';
+  return clean[0] ?? ch;
+}
+
+export function lookupMakhrajSubstitutionTip(
+  expectedChar: string,
+  observedChar?: string
+): MakhrajSubstitutionRule | null {
+  const exp = normalizeLookupArabicChar(expectedChar);
+  const obs = observedChar ? normalizeLookupArabicChar(observedChar) : '';
+
+  const exact = MAKHRAJ_SUBSTITUTION_RULES.find((r) => {
+    if (r.expectedChar !== exp) return false;
+    if (!obs) return true;
+    return r.confusedWith.some((c) => normalizeLookupArabicChar(c) === obs);
+  });
+  if (exact) return exact;
+
+  return MAKHRAJ_SUBSTITUTION_RULES.find((r) => r.expectedChar === exp) ?? null;
+}
+
+/**
+ * Finds the 0-based character index of `targetChar` inside raw Uthmani `arabicWord`
+ * so the UI can highlight the exact mispronounced letter inline.
+ */
+export function findCharIndexInArabicWord(arabicWord: string, targetChar: string): number {
+  const target = normalizeLookupArabicChar(targetChar);
+  if (!target || target === '∅' || target === '—') return -1;
+  for (let i = 0; i < arabicWord.length; i++) {
+    const ch = arabicWord[i];
+    if (/[\u064B-\u065F\u0670\u06D6-\u06ED]/.test(ch)) continue;
+    if (normalizeLookupArabicChar(ch) === target) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Combines word letters with TajweedFormer V4's 20ms LPC formant & spectral features
+ * to detect weakened Makhraj articulations (e.g., thinned Isti'la F2 > 1450 Hz).
+ */
+export function detectAcousticMakhrajSlip(
+  arabicWord: string,
+  formants: {
+    f1Hz: number | null;
+    f2Hz: number | null;
+    spectralCentroidHz?: number | null;
+    tapModulation?: boolean;
+  }
+): { expectedChar: string; inferredHeardChar: string; rule: MakhrajSubstitutionRule } | null {
+  const clean = arabicWord.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
+
+  // Isti'la vs. Istifal (F2 pharyngealization check: emphatic letters drop F2 < 1250 Hz)
+  if (formants.f2Hz !== null && formants.f2Hz > 1450) {
+    const istiLaMap: Record<string, string> = {
+      ص: 'س',
+      ض: 'د',
+      ط: 'ت',
+      ظ: 'ذ',
+      ق: 'ك',
+    };
+    for (const ch of clean) {
+      const heard = istiLaMap[ch];
+      if (heard) {
+        const rule = lookupMakhrajSubstitutionTip(ch, heard);
+        if (rule) return { expectedChar: ch, inferredHeardChar: heard, rule };
+      }
+    }
+  }
+
+  // Throat letters (Halq: weakened pharyngeal constriction / high centroid drift)
+  if (formants.spectralCentroidHz !== undefined && formants.spectralCentroidHz !== null) {
+    if (clean.includes('ح') && formants.spectralCentroidHz < 1100) {
+      const rule = lookupMakhrajSubstitutionTip('ح', 'ه');
+      if (rule) return { expectedChar: 'ح', inferredHeardChar: 'هـ', rule };
+    }
+    if (clean.includes('ع') && formants.f1Hz !== null && formants.f1Hz < 420) {
+      const rule = lookupMakhrajSubstitutionTip('ع', 'أ');
+      if (rule) return { expectedChar: 'ع', inferredHeardChar: 'أ', rule };
+    }
+  }
+
+  // Alveolar tap modulation check for ر
+  if (formants.tapModulation === false && clean.includes('ر')) {
+    const rule = lookupMakhrajSubstitutionTip('ر', 'و');
+    if (rule) return { expectedChar: 'ر', inferredHeardChar: 'و', rule };
+  }
+
+  return null;
+}

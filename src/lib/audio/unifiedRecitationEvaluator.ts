@@ -9,6 +9,8 @@ import {
   analyzeAyahTajweed,
   shouldShowIbtidaGuidance,
   stripOpeningBasmalahFromAyah,
+  lookupMakhrajSubstitutionTip,
+  findCharIndexInArabicWord,
   type AyahTajweedAnalysis,
   type FrameTelemetry,
   type IbtidaRecommendation,
@@ -45,6 +47,10 @@ export interface LahnJaliLetterDiff {
   spokenWord: string;
   expectedChar: string;
   spokenChar: string;
+  charIndexInWord?: number;
+  category?: 'letter_makhraj';
+  badge?: 'LETTER SWAP' | 'MAKHRAJ SLIP';
+  makhrajTip?: string;
 }
 
 export type CrossReferenceSeverity = 'lahn_jali' | 'lahn_khafi' | 'verified_ok';
@@ -149,16 +155,101 @@ export function extractFirstLahnJaliLetterDiff(
     const ec = eNorm[i] ?? '∅';
     const sc = sNorm[i] ?? '∅';
     if (ec !== sc) {
-      return { expectedIndex, expectedWord, spokenWord, expectedChar: ec, spokenChar: sc };
+      const rule = lookupMakhrajSubstitutionTip(ec, sc);
+      return {
+        expectedIndex,
+        expectedWord,
+        spokenWord,
+        expectedChar: ec,
+        spokenChar: sc,
+        charIndexInWord: findCharIndexInArabicWord(expectedWord, ec),
+        category: 'letter_makhraj',
+        badge: sc === '∅' || ec === '∅' ? 'MAKHRAJ SLIP' : 'LETTER SWAP',
+        makhrajTip:
+          rule?.tip ??
+          `Articulate ${ec} from its exact Makhraj rather than ${sc}.`,
+      };
     }
   }
+  const fallbackExp = eNorm[0] ?? expectedWord[0] ?? '—';
+  const fallbackSpk = sNorm[0] ?? spokenWord[0] ?? '—';
+  const rule = lookupMakhrajSubstitutionTip(fallbackExp, fallbackSpk);
   return {
     expectedIndex,
     expectedWord,
     spokenWord,
-    expectedChar: eNorm[0] ?? expectedWord[0] ?? '—',
-    spokenChar: sNorm[0] ?? spokenWord[0] ?? '—',
+    expectedChar: fallbackExp,
+    spokenChar: fallbackSpk,
+    charIndexInWord: findCharIndexInArabicWord(expectedWord, fallbackExp),
+    category: 'letter_makhraj',
+    badge: 'MAKHRAJ SLIP',
+    makhrajTip:
+      rule?.tip ??
+      `Articulate ${fallbackExp} cleanly from its exact Makhraj.`,
   };
+}
+
+export interface TajweedLetterFinding {
+  id: string;
+  category: 'letter_makhraj';
+  badge: 'LETTER SWAP' | 'MAKHRAJ SLIP';
+  wordIndex0: number;
+  expectedWord: string;
+  expectedChar: string;
+  heardChar: string;
+  charIndexInWord: number;
+  makhrajTip: string;
+}
+
+/**
+ * Builds structured `category: 'letter_makhraj'` coaching findings for the Tajweed Checker UI
+ * from confirmed Tilawa letter diffs and optional post-take acoustic Makhraj slips.
+ */
+export function buildTajweedLetterFindings(
+  confirmedMistakes: TilawaTrackedMistake[],
+  pronunciationReport?: PostTakePronunciationReport | null
+): TajweedLetterFinding[] {
+  const out: TajweedLetterFinding[] = [];
+  const coveredWords = new Set<number>();
+
+  for (const m of confirmedMistakes) {
+    const diff = m.letterDiff;
+    if (!diff) continue;
+    coveredWords.add(m.wordIndex0);
+    out.push({
+      id: m.id,
+      category: 'letter_makhraj',
+      badge: diff.badge ?? 'LETTER SWAP',
+      wordIndex0: m.wordIndex0,
+      expectedWord: m.expectedWord,
+      expectedChar: diff.expectedChar,
+      heardChar: diff.spokenChar,
+      charIndexInWord: diff.charIndexInWord ?? findCharIndexInArabicWord(m.expectedWord, diff.expectedChar),
+      makhrajTip:
+        diff.makhrajTip ??
+        lookupMakhrajSubstitutionTip(diff.expectedChar, diff.spokenChar)?.tip ??
+        `Articulate ${diff.expectedChar} from its exact Makhraj.`,
+    });
+  }
+
+  if (pronunciationReport) {
+    for (const w of pronunciationReport.flaggedWords) {
+      if (coveredWords.has(w.wordIndex) || !w.makhrajSlip) continue;
+      out.push({
+        id: `makhraj-${w.wordIndex}`,
+        category: 'letter_makhraj',
+        badge: 'MAKHRAJ SLIP',
+        wordIndex0: w.wordIndex,
+        expectedWord: w.arabicWord,
+        expectedChar: w.makhrajSlip.expectedChar,
+        heardChar: w.makhrajSlip.inferredHeardChar,
+        charIndexInWord: w.makhrajSlip.charIndex,
+        makhrajTip: w.makhrajSlip.rule.tip,
+      });
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -592,15 +683,20 @@ export function applyTilawaEvent(
       let letterDiff: LahnJaliLetterDiff | null = null;
 
       if (chk.errorClass === 'wrong_word' || (chk.expected && chk.observed)) {
-        const expChar = chk.expected ? normalizeArabicForMatching(chk.expected) || chk.expected : '';
-        const obsChar = chk.observed ? normalizeArabicForMatching(chk.observed) || chk.observed : '';
-        if (expChar && obsChar && expChar !== obsChar) {
+        const expNorm = chk.expected ? normalizeArabicForMatching(chk.expected) || chk.expected : '';
+        const obsNorm = chk.observed ? normalizeArabicForMatching(chk.observed) || chk.observed : '';
+        if (expNorm.length === 1 && obsNorm.length === 1 && expNorm !== obsNorm) {
+          const rule = lookupMakhrajSubstitutionTip(expNorm, obsNorm);
           letterDiff = {
             expectedIndex: wordIndex0,
             expectedWord,
             spokenWord: chk.observed ?? '',
-            expectedChar: expChar[0] ?? expChar,
-            spokenChar: obsChar[0] ?? obsChar,
+            expectedChar: expNorm,
+            spokenChar: obsNorm,
+            charIndexInWord: findCharIndexInArabicWord(expectedWord, expNorm),
+            category: 'letter_makhraj',
+            badge: 'LETTER SWAP',
+            makhrajTip: rule?.tip ?? `Articulate ${expNorm} from its exact Makhraj rather than ${obsNorm}.`,
           };
         } else if (expectedWord && chk.observed) {
           letterDiff = extractFirstLahnJaliLetterDiff(wordIndex0, expectedWord, chk.observed);

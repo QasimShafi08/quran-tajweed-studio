@@ -19,6 +19,7 @@ import { reverifyFullTakeAudio } from '@/lib/audio/tilawaEngine';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
 import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
+import { playQariAyahSync } from '@/lib/audio/qariPlaybackController';
 import type { QuranWord, Ayah } from '@/types/quran';
 import {
   buildInitialFsrsDeck,
@@ -530,47 +531,78 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
             )}
 
             {sessionMistakes.length > 0 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col gap-2">
                 {sessionMistakes.map((m) => {
                   const span = reverifyResult?.trackingState.wordTimeSpansMs[m.wordIndex0];
                   const sliceStartSec = span ? Math.max(0, span.startMs / 1000 - 0.3) : 0;
+                  const diff = m.letterDiff;
                   return (
                     <div
                       key={m.id}
-                      className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#F6F3EC] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
+                      className="p-2.5 border border-[#A8382B]/40 bg-[#F6F3EC] dark:bg-[#1A1816] rounded-[3px] font-mono text-[11px] space-y-1.5"
                     >
-                      <span className="text-[#A8382B] font-semibold">
-                        {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
-                      </span>
-                      <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
-                        Expected {m.expectedWord} · Heard {m.observedWord || m.errorClass}
-                      </span>
-                      {mushafTakeUrl && (
-                        <button
-                          type="button"
-                          onClick={() => handlePlayMushafTakeSlice(sliceStartSec)}
-                          className="px-1.5 py-0.5 border border-[#236B4E]/40 rounded-[2px] text-[10px] text-[#236B4E] cursor-pointer"
-                        >
-                          Play Slice ▸
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-1.5 py-0.5 bg-[#A8382B] text-[#FAF8F2] rounded-[2px] text-[9px] font-bold uppercase tracking-wider">
+                            {diff?.badge ?? 'LETTER SWAP'}
+                          </span>
+                          <span className="text-[#A8382B] font-semibold">
+                            {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
+                          </span>
+                          <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
+                            {diff
+                              ? `Expected ${diff.expectedChar} · Heard ${diff.spokenChar} (${m.expectedWord})`
+                              : `Expected ${m.expectedWord} · Heard ${m.observedWord || m.errorClass}`}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {mushafTakeUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handlePlayMushafTakeSlice(sliceStartSec)}
+                              className="px-1.5 py-0.5 border border-[#236B4E]/40 rounded-[2px] text-[10px] text-[#236B4E] cursor-pointer"
+                            >
+                              Your Pronunciation ▸
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const reciter = useAudioStore.getState().activeReciter;
+                              void playQariAyahSync({
+                                reciterIdOrSlug: reciter.id,
+                                surah: m.surah,
+                                ayah: m.ayah,
+                              });
+                            }}
+                            className="px-1.5 py-0.5 border border-[#B57C24]/50 rounded-[2px] text-[10px] text-[#B57C24] cursor-pointer"
+                          >
+                            Qari Reference ▸
+                          </button>
+                          {lastTakePcm16k && (
+                            <button
+                              type="button"
+                              disabled={isReverifyingTake}
+                              onClick={() => handleReverifyMushafTake(false)}
+                              className="px-1.5 py-0.5 border border-[#B57C24]/50 rounded-[2px] text-[10px] text-[#B57C24] cursor-pointer disabled:opacity-50"
+                            >
+                              Re-Check Full Clip
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => dismissSessionMistake(m.id)}
+                            className="px-1.5 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] cursor-pointer"
+                          >
+                            Dismiss False Positive
+                          </button>
+                        </div>
+                      </div>
+                      {diff?.makhrajTip && (
+                        <div className="text-[10px] text-[#635E56] dark:text-[#968E82]">
+                          Makhraj Tip: {diff.makhrajTip}
+                        </div>
                       )}
-                      {lastTakePcm16k && (
-                        <button
-                          type="button"
-                          disabled={isReverifyingTake}
-                          onClick={() => handleReverifyMushafTake(false)}
-                          className="px-1.5 py-0.5 border border-[#B57C24]/50 rounded-[2px] text-[10px] text-[#B57C24] cursor-pointer disabled:opacity-50"
-                        >
-                          Re-Check Full Clip
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => dismissSessionMistake(m.id)}
-                        className="px-1.5 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] cursor-pointer"
-                      >
-                        Dismiss False Positive
-                      </button>
                     </div>
                   );
                 })}

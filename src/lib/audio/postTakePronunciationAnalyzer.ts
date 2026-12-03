@@ -7,7 +7,12 @@
 
 import { extractLPCFormantsFromPCM, type FormantFrame } from './pitchEngine';
 import { normalizeArabicForMatching } from './quranWordAligner';
-import type { FrameTelemetry } from '../tajweedRules';
+import {
+  detectAcousticMakhrajSlip,
+  findCharIndexInArabicWord,
+  type FrameTelemetry,
+  type MakhrajSubstitutionRule,
+} from '../tajweedRules';
 
 export type HarakahType = 'fathah' | 'kasrah' | 'dammah' | 'sukun' | 'shaddah' | 'tanwin' | 'madd';
 
@@ -37,6 +42,12 @@ export interface PostTakeWordPronunciationFinding {
   f2Hz: number | null;
   shaddahDurationMs: number | null;
   isImalahException: boolean;
+  makhrajSlip?: {
+    expectedChar: string;
+    inferredHeardChar: string;
+    charIndex: number;
+    rule: MakhrajSubstitutionRule;
+  } | null;
 }
 
 export interface PostTakePronunciationReport {
@@ -403,8 +414,8 @@ export function analyzePostTakePronunciation(
     f2MeanHz: f2Vals.length > 0 ? f2Vals.reduce((a, b) => a + b, 0) / f2Vals.length : 1550,
   };
 
-  const allWords: PostTakeWordPronunciationFinding[] = expectedWords.map((arabicWord, wi) =>
-    classifyWordHarakahAndArticulation({
+  const allWords: PostTakeWordPronunciationFinding[] = expectedWords.map((arabicWord, wi) => {
+    const base = classifyWordHarakahAndArticulation({
       wordIndex: wi,
       arabicWord,
       surahNumber,
@@ -413,8 +424,25 @@ export function analyzePostTakePronunciation(
       speakerBaseline,
       telemetry: telemetryByWord?.[wi],
       tajweedFormerFlags: tajweedFormerFlagsByWord?.[wi],
-    })
-  );
+    });
+    const acousticSlip = detectAcousticMakhrajSlip(arabicWord, wordProfiles[wi]);
+    if (acousticSlip) {
+      const charIndex = findCharIndexInArabicWord(arabicWord, acousticSlip.expectedChar);
+      return {
+        ...base,
+        status: base.status === 'clean' ? 'makhraj_soft' : base.status,
+        tip: base.status === 'clean' ? acousticSlip.rule.tip : base.tip,
+        summaryLabel: base.status === 'clean' ? 'Makhraj Slip' : base.summaryLabel,
+        makhrajSlip: {
+          expectedChar: acousticSlip.expectedChar,
+          inferredHeardChar: acousticSlip.inferredHeardChar,
+          charIndex,
+          rule: acousticSlip.rule,
+        },
+      };
+    }
+    return base;
+  });
 
   const flaggedWords = allWords.filter((w) => w.status !== 'clean');
 

@@ -5,6 +5,7 @@ import {
   applyTilawaEvent,
   dismissTilawaMistake,
   runReverifyReplaySession,
+  buildTajweedLetterFindings,
   evaluateRecitationTake,
   getMushafWordHighlightState,
   splitUthmaniAyahWords,
@@ -670,4 +671,33 @@ test('TakePcm16kRetainer caps buffer and runReverifyReplaySession overturns tran
   assert.equal(result.overturnedCount, 1);
   assert.equal(result.overturnedAll, true);
   assert.equal(result.avgPhonemeConfidence, 0.94);
+});
+
+test('buildTajweedLetterFindings emits category letter_makhraj, exact charIndexInWord & Makhraj tip', () => {
+  const words = ['اهْدِنَا', 'الصِّرَاطَ', 'الْمُسْتَقِيمَ'];
+  let state = createInitialTilawaTrackingState();
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'makhraj-1',
+      timeMs: 420,
+      state: 'confirmed',
+      errorClass: 'wrong_word',
+      location: { surah: 1, ayah: 6, word: 2 },
+      expected: 'الصراط',
+      observed: 'السراط',
+      confidence: 0.9,
+    },
+    words
+  );
+
+  const findings = buildTajweedLetterFindings(state.confirmedMistakes);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].category, 'letter_makhraj');
+  assert.equal(findings[0].badge, 'LETTER SWAP');
+  assert.equal(findings[0].expectedChar, 'ص');
+  assert.equal(findings[0].heardChar, 'س');
+  assert.equal(findings[0].charIndexInWord, 2); // 'ا' (0), 'ل' (1), 'ص' (2) in 'الصِّرَاطَ'
+  assert.match(findings[0].makhrajTip, /Tafkheem/i);
 });

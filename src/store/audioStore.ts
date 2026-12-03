@@ -6,7 +6,10 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Reciter, MaqamMetadata, QiraatType } from '@/types/quran';
 import type { MaqamIdentificationResult } from '@/lib/audio/pitchEngine';
-import type { ReverifyFullTakeResult } from '@/lib/audio/unifiedRecitationEvaluator';
+import type {
+  LahnJaliLetterDiff,
+  ReverifyFullTakeResult,
+} from '@/lib/audio/unifiedRecitationEvaluator';
 import { RECITERS, MAQAM_METADATA } from '@/types/quran';
 import { isOnnxAsrEnabled, setOnnxAsrEnabled } from '@/lib/audio/quranAsrClient';
 
@@ -23,6 +26,7 @@ export interface LiveRecitedWord {
   suspectedErrorIndices?: number[];
   resolvedWordIndices?: number[];
   haltedWordIndex?: number | null;
+  flaggedCharIndicesByWord?: Record<number, number>;
 }
 
 export interface SessionMistakeEntry {
@@ -34,6 +38,7 @@ export interface SessionMistakeEntry {
   observedWord?: string;
   errorClass: string;
   state: 'suspected' | 'confirmed' | 'resolved' | 'uncertain';
+  letterDiff?: LahnJaliLetterDiff | null;
 }
 
 export type MushafWordHighlightState = 'active' | 'recited' | 'suspected' | 'error' | 'resolved' | 'idle';

@@ -1351,7 +1351,24 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                         className="inline-block w-1.5 h-1.5 rounded-full bg-[#236B4E] mr-1 align-middle"
                       />
                     )}
-                    {liveConfirmed || isErrorAfterTake || verifiedAgainstQari ? w : disp.displayText}
+                    {liveConfirmed &&
+                    liveConfirmed.letterDiff?.charIndexInWord !== undefined &&
+                    liveConfirmed.letterDiff.charIndexInWord >= 0
+                      ? Array.from(w).map((ch, cIdx) => (
+                          <span
+                            key={cIdx}
+                            className={
+                              cIdx === liveConfirmed.letterDiff?.charIndexInWord
+                                ? 'bg-[#A8382B]/25 text-[#A8382B] underline decoration-[#D97706] decoration-2 rounded-[2px] px-0.5'
+                                : undefined
+                            }
+                          >
+                            {ch}
+                          </span>
+                        ))
+                      : liveConfirmed || isErrorAfterTake || verifiedAgainstQari
+                      ? w
+                      : disp.displayText}
                   </button>
                   {liveConfirmed && (
                     <span dir="ltr" className="font-mono text-[9px] px-1.5 py-0.5 bg-[#A8382B]/10 text-[#A8382B] rounded-[2px]">
@@ -1410,6 +1427,11 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                     <span dir="rtl" lang="ar">
                       Expected {m.expectedWord} · Heard {m.observed ?? m.errorClass}
                     </span>
+                    {(strictTajweedOverlay || instantMistakeMode) && m.letterDiff?.makhrajTip && (
+                      <span className="text-[10px] text-[var(--ink-secondary)]">
+                        · {m.letterDiff.makhrajTip}
+                      </span>
+                    )}
                     {takeAudioUrl && (
                       <button
                         type="button"

@@ -1329,16 +1329,28 @@ export default function ComprehensiveTajweedTestPage() {
                     </span>
                   </div>
                   {tilawaTracking.confirmedMistakes.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                    <div className="mt-2 flex flex-col gap-1.5">
                       {tilawaTracking.confirmedMistakes.map((m) => (
-                        <span
+                        <div
                           key={m.id}
-                          className="px-2 py-0.5 border border-[#A8382B] bg-[#A8382B]/10 text-[#A8382B] rounded-[2px] font-mono text-[10px]"
+                          className="px-2.5 py-1.5 border border-[#A8382B]/60 bg-[#A8382B]/10 text-[#A8382B] rounded-[2px] font-mono text-[10px] space-y-0.5"
                         >
-                          {m.letterDiff
-                            ? `Expected ${m.letterDiff.expectedChar} · Heard ${m.letterDiff.spokenChar} (${m.expectedWord})`
-                            : `${m.errorClass.replace('_', ' ')}: ${m.expectedWord}`}
-                        </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-1.5 py-0.5 bg-[#A8382B] text-[#FAF8F2] rounded-[2px] text-[9px] font-bold uppercase">
+                              {m.letterDiff?.badge ?? 'LETTER SWAP'}
+                            </span>
+                            <span className="font-semibold">
+                              {m.letterDiff
+                                ? `Expected ${m.letterDiff.expectedChar} · Heard ${m.letterDiff.spokenChar} (${m.expectedWord})`
+                                : `${m.errorClass.replace('_', ' ')}: ${m.expectedWord}`}
+                            </span>
+                          </div>
+                          {m.letterDiff?.makhrajTip && (
+                            <div className="text-[#635E56] dark:text-[#968E82]">
+                              Makhraj Tip: {m.letterDiff.makhrajTip}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}
