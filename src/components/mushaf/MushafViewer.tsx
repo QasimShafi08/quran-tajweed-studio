@@ -14,8 +14,9 @@ import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
-import { splitUthmaniAyahWords } from '@/lib/audio/unifiedRecitationEvaluator';
+import { splitUthmaniAyahWords, shouldAutoReverifyTake } from '@/lib/audio/unifiedRecitationEvaluator';
 import { reverifyFullTakeAudio } from '@/lib/audio/tilawaEngine';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
 import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
 import type { QuranWord, Ayah } from '@/types/quran';
@@ -96,6 +97,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
 
   const [isReverifyingTake, setIsReverifyingTake] = useState(false);
   const [mushafTakeUrl, setMushafTakeUrl] = useState<string | null>(null);
+  const autoReverifiedBufferRef = useRef<Float32Array | null>(null);
 
   useEffect(() => {
     if (!lastTakePcm16k || lastTakePcm16k.length === 0) {
@@ -124,9 +126,10 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     void el.play().catch(() => {});
   };
 
-  const handleReverifyMushafTake = async () => {
+  const handleReverifyMushafTake = async (isAuto = false) => {
     if (!lastTakePcm16k || !lastTakeBounds || isReverifyingTake) return;
     setIsReverifyingTake(true);
+    const liveCountBefore = sessionMistakes.length;
     try {
       const res = await reverifyFullTakeAudio({
         pcm16k: lastTakePcm16k,
@@ -134,9 +137,16 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
         fromAyah: lastTakeBounds.ayah,
         toAyah: lastTakeBounds.ayah,
         expectedWords: lastTakeBounds.expectedWords,
-        liveMistakesCount: sessionMistakes.length,
+        liveMistakesCount: liveCountBefore,
       });
       setReverifyResult(res);
+      useDevConsoleStore
+        .getState()
+        .logEvent(
+          'TILAWA',
+          'tilawaV2',
+          `${isAuto ? 'autoReverifyOnStop' : 'manualReverify'} (Mushaf ${lastTakeBounds.surah}:${lastTakeBounds.ayah}): ${liveCountBefore} -> ${res.replayMistakesCount} mistakes in ${res.durationMs}ms`
+        );
       setSessionMistakes(
         res.replayMistakes.map((m) => ({
           id: m.id,
@@ -166,6 +176,21 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
       setIsReverifyingTake(false);
     }
   };
+
+  useEffect(() => {
+    if (!lastTakePcm16k || !lastTakeBounds || reverifyResult) return;
+    if (autoReverifiedBufferRef.current === lastTakePcm16k) return;
+    if (
+      shouldAutoReverifyTake(
+        lastTakePcm16k.length,
+        useEngineSettingsStore.getState().autoReverifyOnStop
+      )
+    ) {
+      autoReverifiedBufferRef.current = lastTakePcm16k;
+      void handleReverifyMushafTake(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastTakePcm16k, lastTakeBounds, reverifyResult]);
 
   const {
     instantMistakeMode,
@@ -471,18 +496,24 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
                   <button
                     type="button"
                     disabled={isReverifyingTake}
-                    onClick={handleReverifyMushafTake}
+                    onClick={() => handleReverifyMushafTake(false)}
                     className="px-2.5 py-1 border border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] rounded-[2px] text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {isReverifyingTake
-                      ? 'Re-analyzing full take...'
+                      ? 'Auto-verifying full take...'
                       : 'Re-Check Full Clip · I Said It Right'}
                   </button>
                 )}
               </div>
             </div>
 
-            {reverifyResult && (
+            {isReverifyingTake && (
+              <div className="p-2 border border-[#B57C24]/50 bg-[#B57C24]/10 text-[#B57C24] rounded-[2px] font-mono text-[11px]">
+                Auto-verifying full take...
+              </div>
+            )}
+
+            {reverifyResult && !isReverifyingTake && (
               <div
                 className={`p-2 border rounded-[2px] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2 ${
                   reverifyResult.overturnedAll
@@ -492,8 +523,8 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
               >
                 <span>
                   {reverifyResult.overturnedAll
-                    ? `Verified on Full-Clip Review (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
-                    : `Full-Clip Verdict: ${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed (${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`}
+                    ? `Verified on Full Clip (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
+                    : `${reverifyResult.replayMistakesCount} discrepancy confirmed (${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`}
                 </span>
               </div>
             )}
@@ -527,7 +558,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
                         <button
                           type="button"
                           disabled={isReverifyingTake}
-                          onClick={handleReverifyMushafTake}
+                          onClick={() => handleReverifyMushafTake(false)}
                           className="px-1.5 py-0.5 border border-[#B57C24]/50 rounded-[2px] text-[10px] text-[#B57C24] cursor-pointer disabled:opacity-50"
                         >
                           Re-Check Full Clip

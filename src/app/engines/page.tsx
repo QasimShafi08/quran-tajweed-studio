@@ -40,6 +40,12 @@ const BONUS_SWITCHES: Array<{
   subtitle: string;
 }> = [
   {
+    key: 'autoReverifyOnStop',
+    title: 'Auto Re-Verify Full Clip on Stop',
+    subtitle:
+      'Automatically runs a full-context offline pass (reverifyFullTakeAudio) across your complete 16 kHz take immediately after Stop to resolve streaming boundary slips and refine MEMORY RECALL %.',
+  },
+  {
     key: 'postTakeHarakahEnabled',
     title: 'Post-Take Deep Harakah & Makhraj Analyzer',
     subtitle: 'Runs after Stop (0ms live lag) for Fathah, Kasrah, Dammah, Sukun & Shaddah grading.',

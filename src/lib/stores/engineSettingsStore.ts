@@ -19,6 +19,7 @@ export interface EngineSettingsFlags {
   hifzSyllableFallbackEnabled: boolean;
   instantMistakeMode: boolean;
   haltOnMistake: boolean;
+  autoReverifyOnStop: boolean;
 }
 
 export type EngineSettingKey = keyof EngineSettingsFlags;
@@ -34,6 +35,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettingsFlags = {
   hifzSyllableFallbackEnabled: true,
   instantMistakeMode: false,
   haltOnMistake: false,
+  autoReverifyOnStop: true,
 };
 
 export function loadEngineSettingsFromStorage(): EngineSettingsFlags {
@@ -78,6 +80,7 @@ function pickFlags(state: EngineSettingsFlags): EngineSettingsFlags {
     hifzSyllableFallbackEnabled: state.hifzSyllableFallbackEnabled,
     instantMistakeMode: state.instantMistakeMode,
     haltOnMistake: state.haltOnMistake,
+    autoReverifyOnStop: state.autoReverifyOnStop,
   };
 }
 

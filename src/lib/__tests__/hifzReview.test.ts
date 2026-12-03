@@ -21,6 +21,7 @@ import {
   createInitialTilawaTrackingState,
   applyTilawaEvent,
   runReverifyReplaySession,
+  shouldAutoReverifyTake,
 } from '../audio/unifiedRecitationEvaluator';
 
 test('formatWordForBlindMode handles First-Word Anchor, First-Letter Cue, Pure Blind & live reveal', () => {
@@ -342,4 +343,58 @@ test('reverifyFullTakeAudio overturns live false positive and recalculates MEMOR
   assert.equal(replay.overturnedAll, true);
   assert.equal(afterScore.memoryRecallPct, 100);
   assert.equal(afterScore.status, 'mastered');
+});
+
+test('autoReverifyOnStop gates on > 0.3s (4,800 samples) and reconciles Hifz score on Stop', async () => {
+  assert.equal(shouldAutoReverifyTake(3200, true), false); // <= 0.3s skipped
+  assert.equal(shouldAutoReverifyTake(8000, false), false); // disabled skipped
+  assert.equal(shouldAutoReverifyTake(8000, true), true); // > 0.3s + enabled runs
+
+  const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
+  const listeners: Array<(ev: any) => void> = [];
+  const replay = await runReverifyReplaySession({
+    session: {
+      subscribe(fn) {
+        listeners.push(fn);
+        return () => {};
+      },
+      async pushAudio() {
+        return [];
+      },
+      async end() {
+        for (let w = 1; w <= 4; w++) {
+          for (const fn of listeners) {
+            fn({
+              type: 'position',
+              timeMs: w * 200,
+              state: 'locked',
+              observed: [{ word: { surah: 1, ayah: 2, word: w }, confidence: 0.91 }],
+            });
+          }
+        }
+        return [];
+      },
+      dispose() {},
+      mistakes() {
+        return [];
+      },
+      evidence() {
+        return [{ confidence: 0.91 }];
+      },
+    },
+    pcm16k: new Float32Array(8000),
+    expectedWords: words,
+    surah: 1,
+    fromAyah: 2,
+    liveMistakesCount: 1,
+  });
+
+  const reconciled = computeHifzTilawaRecallScore({
+    totalWords: words.length,
+    tilawaUnlockedIndices: replay.trackingState.unlockedWordIndices,
+    confirmedMistakes: replay.replayMistakes,
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 90,
+  });
+  assert.equal(reconciled.memoryRecallPct, 100);
 });

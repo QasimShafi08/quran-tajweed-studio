@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_ENGINE_SETTINGS,
+  ENGINE_SETTINGS_STORAGE_KEY,
   getEngineSettingsSnapshot,
+  loadEngineSettingsFromStorage,
   useEngineSettingsStore,
 } from '../stores/engineSettingsStore';
 import {
@@ -67,4 +69,44 @@ test('engineSettingsStore defaults all 8 engines ON and gates evaluator & retrac
   store.resetEngineSettings();
   assert.equal(getEngineSettingsSnapshot().postTakeHarakahEnabled, true);
   assert.equal(getEngineSettingsSnapshot().selfCorrectionRetractionEnabled, true);
+});
+
+test('autoReverifyOnStop defaults to true and persists across localStorage', () => {
+  const mem = new Map<string, string>();
+  const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+  (globalThis as unknown as { window: { localStorage: Storage } }).window = {
+    localStorage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+      removeItem: (k: string) => {
+        mem.delete(k);
+      },
+      clear: () => mem.clear(),
+      key: () => null,
+      length: 0,
+    },
+  };
+
+  try {
+    const store = useEngineSettingsStore.getState();
+    store.resetEngineSettings();
+    assert.equal(getEngineSettingsSnapshot().autoReverifyOnStop, true);
+
+    store.setEngineSetting('autoReverifyOnStop', false);
+    assert.equal(getEngineSettingsSnapshot().autoReverifyOnStop, false);
+    const loaded = loadEngineSettingsFromStorage();
+    assert.equal(loaded.autoReverifyOnStop, false);
+    assert.ok(mem.get(ENGINE_SETTINGS_STORAGE_KEY)?.includes('"autoReverifyOnStop":false'));
+
+    store.resetEngineSettings();
+    assert.equal(getEngineSettingsSnapshot().autoReverifyOnStop, true);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    } else {
+      (globalThis as unknown as { window: unknown }).window = prevWindow;
+    }
+  }
 });

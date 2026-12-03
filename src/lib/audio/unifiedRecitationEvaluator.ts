@@ -838,6 +838,17 @@ export async function runReverifyReplaySession(params: {
   }
 }
 
+/**
+ * Returns true when `autoReverifyOnStop` is enabled and the retained 16 kHz PCM
+ * take buffer exceeds 0.3s (4,800 samples @ 16 kHz).
+ */
+export function shouldAutoReverifyTake(
+  pcm16kLength: number,
+  autoReverifyOnStop: boolean
+): boolean {
+  return Boolean(autoReverifyOnStop) && pcm16kLength > 4800;
+}
+
 export interface WindowedWordTelemetrySummary {
   wordIndex: number;
   spanMs: { startMs: number; endMs: number };

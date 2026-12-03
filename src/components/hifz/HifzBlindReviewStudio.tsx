@@ -63,6 +63,7 @@ import {
   createInitialTilawaTrackingState,
   applyTilawaEvent,
   dismissTilawaMistake,
+  shouldAutoReverifyTake,
   type TilawaSessionTrackingState,
   type TilawaTrackedMistake,
   type TilawaEventLike,
@@ -361,6 +362,79 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
   }
   return out;
 }
+
+  const runHifzFullClipReverify = useCallback(
+    async (
+      tajweedPctOverride?: number,
+      beforeRecallPct?: number,
+      isAuto = false
+    ) => {
+      if (isReverifyingTake || takePcmRetainerRef.current.getTotalSamples() <= 4800) return;
+      setIsReverifyingTake(true);
+      try {
+        const res = await reverifyFullTakeAudio({
+          pcm16k: takePcmRetainerRef.current.merge(),
+          surah: selectedSurah,
+          fromAyah: slicedRange.start,
+          toAyah: slicedRange.end,
+          expectedWords: words,
+          maxAyahCount: activeSurahMeta.numberOfAyahs,
+          liveMistakesCount: tilawaTrackRef.current.confirmedMistakes.length,
+          strictTajweed: strictTajweedOverlay,
+        });
+        setReverifyResult(res);
+        tilawaTrackRef.current = res.trackingState;
+        setLiveConfirmedMistakes(res.replayMistakes);
+        setLiveSuspectedIndices([]);
+        setHaltedWordIndex0(null);
+        const mergedUnlocked = new Set([
+          ...res.trackingState.unlockedWordIndices,
+          ...tilawaRevealedSetRef.current,
+        ]);
+        setRevealedSet(mergedUnlocked);
+        const updatedScore = computeHifzTilawaRecallScore({
+          totalWords: words.length,
+          tilawaUnlockedIndices: mergedUnlocked,
+          confirmedMistakes: res.replayMistakes,
+          peekedIndices: peekedSetRef.current,
+          tajweedIntegrityPct: tajweedPctOverride ?? lastScore?.tajweedIntegrityPct ?? 92,
+        });
+        setLastScore(updatedScore);
+        setSrsQueue(
+          saveHifzReviewResult({
+            surah: selectedSurah,
+            ayahStart: slicedRange.start,
+            ayahEnd: slicedRange.end,
+            level,
+            memoryRecallPct: updatedScore.memoryRecallPct,
+            tajweedIntegrityPct: updatedScore.tajweedIntegrityPct,
+          })
+        );
+        const prevRecall = beforeRecallPct ?? lastScore?.memoryRecallPct ?? updatedScore.memoryRecallPct;
+        useDevConsoleStore
+          .getState()
+          .logEvent(
+            'TILAWA',
+            'tilawaV2',
+            `${isAuto ? 'autoReverifyOnStop' : 'manualReverify'} (Hifz ${selectedSurah}:${slicedRange.start}-${slicedRange.end}): recall ${prevRecall}% -> ${updatedScore.memoryRecallPct}%, mistakes ${res.liveMistakesCount} -> ${res.replayMistakesCount} in ${res.durationMs}ms`
+          );
+      } finally {
+        setIsReverifyingTake(false);
+      }
+    },
+    [
+      activeSurahMeta.numberOfAyahs,
+      isReverifyingTake,
+      lastScore?.memoryRecallPct,
+      lastScore?.tajweedIntegrityPct,
+      level,
+      selectedSurah,
+      slicedRange.end,
+      slicedRange.start,
+      strictTajweedOverlay,
+      words,
+    ]
+  );
 
   const startBlindTake = useCallback(async () => {
     setErrorMsg(null);
@@ -763,6 +837,14 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           tajweedIntegrityPct: finalScore.tajweedIntegrityPct,
         })
       );
+      if (
+        shouldAutoReverifyTake(
+          takePcmRetainerRef.current.getTotalSamples(),
+          getEngineSettingsSnapshot().autoReverifyOnStop
+        )
+      ) {
+        await runHifzFullClipReverify(avgTajweed, finalScore.memoryRecallPct, true);
+      }
       stopBlindTake();
     } catch (err) {
       setErrorMsg(formatMicErrorMessage(err));
@@ -774,6 +856,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     handlePeekNextWord,
     level,
     peekedSet.size,
+    runHifzFullClipReverify,
     selectedSurah,
     slicedRange.end,
     slicedRange.start,
@@ -1287,20 +1370,26 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           </div>
 
           {/* Before vs After Full-Clip Verdict */}
-          {reverifyResult && (
+          {(isReverifyingTake || reverifyResult) && (
             <div
               dir="ltr"
               className={cn(
                 'p-2.5 border rounded-[3px] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2',
-                reverifyResult.overturnedAll
+                isReverifyingTake
+                  ? 'border-[#B57C24]/50 bg-[#B57C24]/10 text-[#B57C24]'
+                  : reverifyResult?.overturnedAll
                   ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
                   : 'border-[#A8382B]/50 bg-[#A8382B]/10 text-[#A8382B]'
               )}
             >
               <span>
-                {reverifyResult.overturnedAll
-                  ? `Verified on Full-Clip Review (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
-                  : `Full-Clip Verdict: ${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed (${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`}
+                {isReverifyingTake
+                  ? 'Auto-verifying full take...'
+                  : reverifyResult?.overturnedAll
+                  ? `Verified on Full Clip (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
+                  : reverifyResult
+                  ? `${reverifyResult.replayMistakesCount} discrepancy confirmed (${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`
+                  : null}
               </span>
             </div>
           )}
@@ -1460,57 +1549,12 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                 <button
                   type="button"
                   disabled={isReverifyingTake}
-                  onClick={async () => {
-                    if (isReverifyingTake || takePcmRetainerRef.current.getTotalSamples() < 1600) return;
-                    setIsReverifyingTake(true);
-                    try {
-                      const res = await reverifyFullTakeAudio({
-                        pcm16k: takePcmRetainerRef.current.merge(),
-                        surah: selectedSurah,
-                        fromAyah: slicedRange.start,
-                        toAyah: slicedRange.end,
-                        expectedWords: words,
-                        maxAyahCount: activeSurahMeta.numberOfAyahs,
-                        liveMistakesCount: tilawaTrackRef.current.confirmedMistakes.length,
-                        strictTajweed: strictTajweedOverlay,
-                      });
-                      setReverifyResult(res);
-                      tilawaTrackRef.current = res.trackingState;
-                      setLiveConfirmedMistakes(res.replayMistakes);
-                      setLiveSuspectedIndices([]);
-                      setHaltedWordIndex0(null);
-                      const mergedUnlocked = new Set([
-                        ...res.trackingState.unlockedWordIndices,
-                        ...tilawaRevealedSetRef.current,
-                      ]);
-                      setRevealedSet(mergedUnlocked);
-                      const updatedScore = computeHifzTilawaRecallScore({
-                        totalWords: words.length,
-                        tilawaUnlockedIndices: mergedUnlocked,
-                        confirmedMistakes: res.replayMistakes,
-                        peekedIndices: peekedSetRef.current,
-                        tajweedIntegrityPct: lastScore?.tajweedIntegrityPct ?? 92,
-                      });
-                      setLastScore(updatedScore);
-                      setSrsQueue(
-                        saveHifzReviewResult({
-                          surah: selectedSurah,
-                          ayahStart: slicedRange.start,
-                          ayahEnd: slicedRange.end,
-                          level,
-                          memoryRecallPct: updatedScore.memoryRecallPct,
-                          tajweedIntegrityPct: updatedScore.tajweedIntegrityPct,
-                        })
-                      );
-                    } finally {
-                      setIsReverifyingTake(false);
-                    }
-                  }}
+                  onClick={() => void runHifzFullClipReverify(undefined, undefined, false)}
                   className="min-h-[44px] px-3 py-2 border border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs font-semibold disabled:opacity-50"
                 >
                   <span>
                     {isReverifyingTake
-                      ? 'Re-analyzing full take...'
+                      ? 'Auto-verifying full take...'
                       : 'Re-Check Full Clip · I Said It Right'}
                   </span>
                 </button>
