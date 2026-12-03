@@ -14,8 +14,16 @@ import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
-import { splitUthmaniAyahWords, shouldAutoReverifyTake } from '@/lib/audio/unifiedRecitationEvaluator';
-import { reverifyFullTakeAudio } from '@/lib/audio/tilawaEngine';
+import {
+  splitUthmaniAyahWords,
+  shouldAutoReverifyTake,
+  formatMistakeLabel,
+} from '@/lib/audio/unifiedRecitationEvaluator';
+import {
+  reverifyFullTakeAudio,
+  warmUpMicPreRoll,
+  stopWarmMicPreRoll,
+} from '@/lib/audio/tilawaEngine';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
 import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
@@ -209,6 +217,11 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     const onUpdated = () => setFsrsDeck(loadFsrsDeck());
     window.addEventListener(FSRS_UPDATED_EVENT, onUpdated);
     return () => window.removeEventListener(FSRS_UPDATED_EVENT, onUpdated);
+  }, []);
+
+  useEffect(() => {
+    void warmUpMicPreRoll();
+    return () => stopWarmMicPreRoll();
   }, []);
 
   // Fetch Surah verses and translations
@@ -550,9 +563,12 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
                             {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
                           </span>
                           <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
-                            {diff
-                              ? `Expected ${diff.expectedChar} · Heard ${diff.spokenChar} (${m.expectedWord})`
-                              : `Expected ${m.expectedWord} · Heard ${m.observedWord || m.errorClass}`}
+                            {formatMistakeLabel({
+                              errorClass: m.errorClass,
+                              expectedWord: m.expectedWord,
+                              observedWord: m.observedWord,
+                              letterDiff: m.letterDiff,
+                            })}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">

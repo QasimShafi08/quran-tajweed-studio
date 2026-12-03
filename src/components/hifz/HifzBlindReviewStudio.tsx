@@ -18,6 +18,8 @@ import {
   getDueHifzReviews,
   saveHifzReviewResult,
   computeHifzTilawaRecallScore,
+  resolveFlattenedPassageWordIndex,
+  mapTilawaRefsToFlattenedIndices,
   HIFZ_UPDATED_EVENT,
   type BlindnessLevel,
   type HifzSrsEntry,
@@ -48,6 +50,8 @@ import {
   primeTilawaSessionWithPreRoll,
   recordWarmPreRoll16k,
   reverifyFullTakeAudio,
+  warmUpMicPreRoll,
+  stopWarmMicPreRoll,
   triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
@@ -64,6 +68,7 @@ import {
   applyTilawaEvent,
   dismissTilawaMistake,
   shouldAutoReverifyTake,
+  formatMistakeLabel,
   type TilawaSessionTrackingState,
   type TilawaTrackedMistake,
   type TilawaEventLike,
@@ -363,6 +368,11 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
   return out;
 }
 
+  useEffect(() => {
+    void warmUpMicPreRoll();
+    return () => stopWarmMicPreRoll();
+  }, []);
+
   const runHifzFullClipReverify = useCallback(
     async (
       tajweedPctOverride?: number,
@@ -387,10 +397,16 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
         setLiveConfirmedMistakes(res.replayMistakes);
         setLiveSuspectedIndices([]);
         setHaltedWordIndex0(null);
+        const flattenedReplayIndices = mapTilawaRefsToFlattenedIndices(
+          slicedRange.ayahs,
+          res.trackingState.unlockedWordRefs
+        );
         const mergedUnlocked = new Set([
           ...res.trackingState.unlockedWordIndices,
+          ...flattenedReplayIndices,
           ...tilawaRevealedSetRef.current,
         ]);
+        tilawaRevealedSetRef.current = new Set(mergedUnlocked);
         setRevealedSet(mergedUnlocked);
         const updatedScore = computeHifzTilawaRecallScore({
           totalWords: words.length,
@@ -429,6 +445,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       lastScore?.tajweedIntegrityPct,
       level,
       selectedSurah,
+      slicedRange.ayahs,
       slicedRange.end,
       slicedRange.start,
       strictTajweedOverlay,
@@ -437,6 +454,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
   );
 
   const startBlindTake = useCallback(async () => {
+    stopWarmMicPreRoll();
     setErrorMsg(null);
     setLastScore(null);
     setRevealedSet(new Set());
@@ -537,11 +555,18 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               const obsWord = ev.observed?.[0]?.word;
               const expWord = (ev as { expected?: { surah?: number; ayah?: number; word?: number } }).expected;
               const topConfidence = ev.observed?.[0]?.confidence ?? 0;
-              const maxWord1 = Math.max(obsWord?.word ?? 0, expWord?.word ?? 0);
+              const obsFlattened1 = obsWord
+                ? resolveFlattenedPassageWordIndex(slicedRange.ayahs, obsWord.ayah, obsWord.word) + 1
+                : 0;
+              const expFlattened1 =
+                expWord?.ayah !== undefined && expWord?.word !== undefined
+                  ? resolveFlattenedPassageWordIndex(slicedRange.ayahs, expWord.ayah, expWord.word) + 1
+                  : expWord?.word ?? 0;
+              const maxWord1 = Math.max(obsFlattened1, expFlattened1);
               const isQualifiedReveal =
                 ev.state === 'locked' ||
                 ev.state === 'ambiguous' ||
-                (ev.state === 'acquiring' && (topConfidence >= 0.45 || maxWord1 > 1));
+                (ev.state === 'acquiring' && (topConfidence >= 0.38 || maxWord1 > 1));
               if (isQualifiedReveal && maxWord1 > 0) {
                 const limit = Math.min(words.length, maxWord1);
                 for (let i = 0; i < limit; i++) {
@@ -583,11 +608,17 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                 });
               }
             }
-            if (nextState.unlockedWordIndices.length > 0) {
+            const flattenedRefs = mapTilawaRefsToFlattenedIndices(
+              slicedRange.ayahs,
+              nextState.unlockedWordRefs
+            );
+            if (nextState.unlockedWordIndices.length > 0 || flattenedRefs.length > 0) {
               nextState.unlockedWordIndices.forEach((idx) => tilawaRevealedSetRef.current.add(idx));
+              flattenedRefs.forEach((idx) => tilawaRevealedSetRef.current.add(idx));
               setRevealedSet((prev) => {
                 const merged = new Set(prev);
                 nextState.unlockedWordIndices.forEach((idx) => merged.add(idx));
+                flattenedRefs.forEach((idx) => merged.add(idx));
                 return merged;
               });
             }
@@ -1372,7 +1403,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                   </button>
                   {liveConfirmed && (
                     <span dir="ltr" className="font-mono text-[9px] px-1.5 py-0.5 bg-[#A8382B]/10 text-[#A8382B] rounded-[2px]">
-                      Expected {liveConfirmed.expectedWord} · Heard {liveConfirmed.observed ?? liveConfirmed.errorClass}
+                      {formatMistakeLabel(liveConfirmed)}
                     </span>
                   )}
                   {!liveConfirmed && isErrorAfterTake && (
@@ -1425,7 +1456,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                   >
                     <span className="text-[#A8382B] font-semibold">W{m.wordIndex0 + 1}</span>
                     <span dir="rtl" lang="ar">
-                      Expected {m.expectedWord} · Heard {m.observed ?? m.errorClass}
+                      {formatMistakeLabel(m)}
                     </span>
                     {(strictTajweedOverlay || instantMistakeMode) && m.letterDiff?.makhrajTip && (
                       <span className="text-[10px] text-[var(--ink-secondary)]">

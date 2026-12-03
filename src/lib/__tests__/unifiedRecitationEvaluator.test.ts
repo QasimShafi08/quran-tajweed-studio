@@ -6,6 +6,7 @@ import {
   dismissTilawaMistake,
   runReverifyReplaySession,
   buildTajweedLetterFindings,
+  formatMistakeLabel,
   evaluateRecitationTake,
   getMushafWordHighlightState,
   splitUthmaniAyahWords,
@@ -700,4 +701,64 @@ test('buildTajweedLetterFindings emits category letter_makhraj, exact charIndexI
   assert.equal(findings[0].heardChar, 'س');
   assert.equal(findings[0].charIndexInWord, 2); // 'ا' (0), 'ل' (1), 'ص' (2) in 'الصِّرَاطَ'
   assert.match(findings[0].makhrajTip, /Tafkheem/i);
+});
+
+test('Word-1 omitted_word is suppressed when Word 2 locks <= 1100ms on Surah 78:1 & formatMistakeLabel never renders raw enums', () => {
+  const words = ['عَمَّ', 'يَتَسَاءَلُونَ'];
+  let state = createInitialTilawaTrackingState();
+
+  // Cold-start omitted_word on Word 1 (عَمَّ) at 180ms
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'w1-cold-omit',
+      timeMs: 180,
+      state: 'confirmed',
+      errorClass: 'omitted_word',
+      location: { surah: 78, ayah: 1, word: 1 },
+      expected: 'عَمَّ',
+      confidence: 0.7,
+    },
+    words
+  );
+  assert.equal(state.confirmedMistakes.length, 1);
+
+  // Word 2 (يَتَسَاءَلُونَ) locks cleanly at 720ms (<= 1100ms from speech onset)
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 720,
+      state: 'locked',
+      observed: [{ word: { surah: 78, ayah: 1, word: 2 }, confidence: 0.92 }],
+    },
+    words
+  );
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.ok(state.unlockedWordIndices.includes(0));
+  assert.ok(state.unlockedWordIndices.includes(1));
+
+  // Human-readable mistake formatting never exposes raw enum keys
+  const omittedLabel = formatMistakeLabel({
+    errorClass: 'omitted_word',
+    expectedWord: 'عَمَّ',
+    observedWord: 'omitted_word',
+  });
+  assert.equal(omittedLabel, 'Missed / Skipped Word');
+  assert.ok(!omittedLabel.includes('omitted_word'));
+  assert.ok(!omittedLabel.includes('Heard'));
+
+  const addedLabel = formatMistakeLabel({
+    errorClass: 'added_word',
+    expectedWord: 'عَمَّ',
+  });
+  assert.equal(addedLabel, 'Extra Word Inserted');
+
+  const wrongLabel = formatMistakeLabel({
+    errorClass: 'wrong_word',
+    expectedWord: 'صِرَاطَ',
+    observedWord: 'سراط',
+  });
+  assert.equal(wrongLabel, 'Expected صِرَاطَ · Heard سراط');
 });

@@ -13,8 +13,10 @@ import { getEngineSettingsSnapshot, useEngineSettingsStore } from '@/lib/stores/
 import {
   PcmPreRollRingBuffer,
   TilawaPcmBatcher,
+  getFocusedVocalStream,
   primeTilawaSessionWithPreRoll as primeWithPreRollBase,
 } from './micStreamManager';
+import { downsampleMonoPCM } from './pitchEngine';
 import {
   runReverifyReplaySession,
   type ReverifyFullTakeResult,
@@ -257,6 +259,64 @@ export function getWarmPreRollSnapshot(): Float32Array {
 
 export function clearWarmPreRoll(): void {
   warmPreRollBuffer.clear();
+}
+
+let warmMicStream: MediaStream | null = null;
+let warmMicCtx: AudioContext | null = null;
+let warmMicProc: ScriptProcessorNode | null = null;
+
+/**
+ * Keeps `micStreamManager` pre-warmed whenever Hifz or Mushaf studio mounts (when
+ * microphone permission is already granted) so the 320ms pre-roll ring buffer
+ * already holds real audio frames before the user presses RECITE.
+ */
+export async function warmUpMicPreRoll(): Promise<void> {
+  if (typeof window === 'undefined' || warmMicStream) return;
+  try {
+    if (navigator.permissions?.query) {
+      const status = await navigator.permissions.query({
+        name: 'microphone' as PermissionName,
+      });
+      if (status.state !== 'granted') return;
+    } else {
+      return;
+    }
+    const stream = await getFocusedVocalStream();
+    warmMicStream = stream;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    warmMicCtx = ctx;
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    warmMicProc = proc;
+    proc.onaudioprocess = (ev) => {
+      const raw = ev.inputBuffer.getChannelData(0);
+      const pcm16k = downsampleMonoPCM(raw, ctx.sampleRate, 16000);
+      warmPreRollBuffer.write(pcm16k);
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+  } catch {
+    stopWarmMicPreRoll();
+  }
+}
+
+export function stopWarmMicPreRoll(): void {
+  try {
+    warmMicProc?.disconnect();
+  } catch {
+    // ignore
+  }
+  warmMicProc = null;
+  if (warmMicCtx && warmMicCtx.state !== 'closed') {
+    warmMicCtx.close().catch(() => {});
+  }
+  warmMicCtx = null;
+  warmMicStream?.getTracks().forEach((t) => t.stop());
+  warmMicStream = null;
 }
 
 export async function primeTilawaSessionWithPreRoll(

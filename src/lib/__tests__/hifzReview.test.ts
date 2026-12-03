@@ -8,6 +8,7 @@ import {
   formatWordForBlindMode,
   scoreHifzTake,
   computeHifzTilawaRecallScore,
+  mapTilawaRefsToFlattenedIndices,
 } from '../hifz/hifzReviewEngine';
 import {
   TAJWEED_RULE_AUDIO_EXAMPLES,
@@ -397,4 +398,75 @@ test('autoReverifyOnStop gates on > 0.3s (4,800 samples) and reconciles Hifz sco
     tajweedIntegrityPct: 90,
   });
   assert.equal(reconciled.memoryRecallPct, 100);
+});
+
+test('Full-clip replay unlocks trailing words (فِيهِ مُخْتَلِفُونَ) across multi-ayah Surah 78:1-3', async () => {
+  const ayahs = [
+    { numberInSurah: 1, text: 'عَمَّ يَتَسَاءَلُونَ' },
+    { numberInSurah: 2, text: 'عَنِ النَّبَإِ الْعَظِيمِ' },
+    { numberInSurah: 3, text: 'الَّذِي هُمْ فِيهِ مُخْتَلِفُونَ' },
+  ];
+  const sliced = sliceAyahRangeForHifz(ayahs, 1, 3);
+  assert.equal(sliced.words.length, 9);
+
+  const listeners: Array<(ev: any) => void> = [];
+  const replay = await runReverifyReplaySession({
+    session: {
+      subscribe(fn) {
+        listeners.push(fn);
+        return () => {};
+      },
+      async pushAudio() {
+        return [];
+      },
+      async end() {
+        const refs = [
+          { ayah: 1, word: 1 },
+          { ayah: 1, word: 2 },
+          { ayah: 2, word: 1 },
+          { ayah: 2, word: 3 },
+          { ayah: 3, word: 3 },
+          { ayah: 3, word: 4 }, // مُخْتَلِفُونَ
+        ];
+        refs.forEach((r, idx) => {
+          for (const fn of listeners) {
+            fn({
+              type: 'position',
+              timeMs: (idx + 1) * 300,
+              state: 'locked',
+              observed: [{ word: { surah: 78, ayah: r.ayah, word: r.word }, confidence: 0.92 }],
+            });
+          }
+        });
+        return [];
+      },
+      dispose() {},
+      mistakes() {
+        return [];
+      },
+      evidence() {
+        return [{ confidence: 0.92 }];
+      },
+    },
+    pcm16k: new Float32Array(8000),
+    expectedWords: sliced.words,
+    surah: 78,
+    fromAyah: 1,
+    liveMistakesCount: 1,
+  });
+
+  const flattened = mapTilawaRefsToFlattenedIndices(
+    sliced.ayahs,
+    replay.trackingState.unlockedWordRefs
+  );
+  assert.deepEqual(flattened, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+  const score = computeHifzTilawaRecallScore({
+    totalWords: sliced.words.length,
+    tilawaUnlockedIndices: flattened,
+    confirmedMistakes: replay.replayMistakes,
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 92,
+  });
+  assert.equal(score.memoryRecallPct, 100);
 });

@@ -405,3 +405,51 @@ export function sliceAyahRangeForHifz<T extends { numberInSurah?: number; number
     combinedArabic: words.join(' '),
   };
 }
+
+/**
+ * Maps a `(ayahNumber, word1)` reference from Tilawa into the 0-based flattened
+ * word index inside `sliceAyahRangeForHifz(...).words` for multi-ayah passages
+ * (e.g. Surah 78:1-3).
+ */
+export function resolveFlattenedPassageWordIndex<
+  T extends { numberInSurah?: number; number?: number; text: string }
+>(ayahs: T[], ayahNumber: number, word1: number): number {
+  let offset = 0;
+  for (let i = 0; i < ayahs.length; i++) {
+    const num = ayahs[i].numberInSurah ?? ayahs[i].number ?? i + 1;
+    const ayahWords = ayahs[i].text.split(/\s+/).filter(Boolean);
+    if (num === ayahNumber) {
+      return offset + Math.max(0, Math.min(Math.max(0, ayahWords.length - 1), word1 - 1));
+    }
+    offset += ayahWords.length;
+  }
+  return Math.max(0, word1 - 1);
+}
+
+/**
+ * Maps all Tilawa `(ayah, word)` refs unlocked during a live or full-clip pass
+ * into flattened 0-based indices across the full passage.
+ */
+export function mapTilawaRefsToFlattenedIndices<
+  T extends { numberInSurah?: number; number?: number; text: string }
+>(ayahs: T[], refs: Array<{ ayah: number; word: number }>): number[] {
+  if (refs.length === 0) return [];
+  const totalWords = ayahs.reduce(
+    (sum, a) => sum + a.text.split(/\s+/).filter(Boolean).length,
+    0
+  );
+  const out = new Set<number>();
+  let maxFlattened = -1;
+  for (const r of refs) {
+    const idx = resolveFlattenedPassageWordIndex(ayahs, r.ayah, r.word);
+    if (idx >= 0 && idx < totalWords) {
+      out.add(idx);
+      if (idx > maxFlattened) maxFlattened = idx;
+    }
+  }
+  // Fill contiguous prefix up to maxFlattened when no mistake blocks it
+  for (let i = 0; i <= maxFlattened && i < totalWords; i++) {
+    out.add(i);
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}

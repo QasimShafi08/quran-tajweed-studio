@@ -547,6 +547,7 @@ export interface TilawaSessionTrackingState {
   activeWordRef: TilawaWordRefLike | null;
   activeWordIndex0: number | null;
   unlockedWordIndices: number[];
+  unlockedWordRefs: TilawaWordRefLike[];
   wordTimeSpansMs: Record<number, { startMs: number; endMs: number }>;
   mistakesById: Record<string, TilawaTrackedMistake>;
   suspectedMistakes: TilawaTrackedMistake[];
@@ -555,6 +556,7 @@ export interface TilawaSessionTrackingState {
   haltedAtWordIndex0: number | null;
   dismissedMistakeIds: string[];
   lastPositionAtMs: number | null;
+  speechOnsetAtMs: number | null;
 }
 
 export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
@@ -563,6 +565,7 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
     activeWordRef: null,
     activeWordIndex0: null,
     unlockedWordIndices: [],
+    unlockedWordRefs: [],
     wordTimeSpansMs: {},
     mistakesById: {},
     suspectedMistakes: [],
@@ -571,6 +574,7 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
     haltedAtWordIndex0: null,
     dismissedMistakeIds: [],
     lastPositionAtMs: null,
+    speechOnsetAtMs: null,
   };
 }
 
@@ -627,6 +631,12 @@ export function applyTilawaEvent(
     }
 
     const unlockedSet = new Set(prev.unlockedWordIndices);
+    const unlockedRefs = [...prev.unlockedWordRefs];
+    const addUnlockedRef = (ref: TilawaWordRefLike) => {
+      if (!unlockedRefs.some((r) => r.surah === ref.surah && r.ayah === ref.ayah && r.word === ref.word)) {
+        unlockedRefs.push(ref);
+      }
+    };
     const topConfidence = pos.observed?.[0]?.confidence ?? (expectedWord ? 0.5 : 0);
     if (
       idx0 !== null &&
@@ -636,6 +646,53 @@ export function applyTilawaEvent(
         (pos.state === 'acquiring' && topConfidence >= 0.38))
     ) {
       unlockedSet.add(idx0);
+      if (top) {
+        addUnlockedRef({ surah: top.surah, ayah: top.ayah, word: idx0 + 1 });
+      }
+    }
+
+    const speechOnsetAtMs = prev.speechOnsetAtMs ?? pos.timeMs;
+
+    // Eliminate Word-1 cold-start omitted_word false positives:
+    // If Word 2 locks cleanly within <= 1,100ms of speech onset without an intervening wrong_word
+    // on Word 1, automatically suppress any omitted_word flag on Word 1 and mark Word 1 verified.
+    let nextMistakes = prev.mistakesById;
+    let nextSuspected = prev.suspectedMistakes;
+    let nextConfirmed = prev.confirmedMistakes;
+    let nextDismissed = prev.dismissedMistakeIds;
+    let nextHalted = prev.haltedAtWordIndex0;
+    const resolvedSet = new Set(prev.resolvedMistakeIndices);
+
+    if (
+      top &&
+      top.word === 2 &&
+      (pos.state === 'locked' || (pos.state === 'acquiring' && topConfidence >= 0.38)) &&
+      pos.timeMs - speechOnsetAtMs <= 1100
+    ) {
+      const hasWord1Wrong = Object.values(prev.mistakesById).some(
+        (m) => m.wordIndex0 === 0 && m.errorClass === 'wrong_word'
+      );
+      if (!hasWord1Wrong) {
+        const word1Omitted = Object.values(prev.mistakesById).filter(
+          (m) => m.wordIndex0 === 0 && m.errorClass === 'omitted_word'
+        );
+        if (word1Omitted.length > 0) {
+          nextMistakes = { ...prev.mistakesById };
+          const dismissedSet = new Set(prev.dismissedMistakeIds);
+          for (const om of word1Omitted) {
+            delete nextMistakes[om.id];
+            dismissedSet.add(om.id);
+          }
+          nextDismissed = Array.from(dismissedSet);
+          const allM = Object.values(nextMistakes);
+          nextSuspected = allM.filter((m) => m.state === 'suspected');
+          nextConfirmed = allM.filter((m) => m.state === 'confirmed');
+          if (nextHalted === 0) nextHalted = null;
+        }
+        unlockedSet.add(0);
+        addUnlockedRef({ surah: top.surah, ayah: top.ayah, word: 1 });
+        resolvedSet.add(0);
+      }
     }
 
     const steppedRef =
@@ -649,8 +706,16 @@ export function applyTilawaEvent(
       activeWordRef: isHalted ? prev.activeWordRef : steppedRef,
       activeWordIndex0: idx0,
       unlockedWordIndices: Array.from(unlockedSet).sort((a, b) => a - b),
+      unlockedWordRefs: unlockedRefs,
       wordTimeSpansMs: nextSpans,
+      mistakesById: nextMistakes,
+      suspectedMistakes: nextSuspected,
+      confirmedMistakes: nextConfirmed,
+      resolvedMistakeIndices: Array.from(resolvedSet).sort((a, b) => a - b),
+      haltedAtWordIndex0: haltOnMistake ? nextHalted : null,
+      dismissedMistakeIds: nextDismissed,
       lastPositionAtMs: pos.timeMs,
+      speechOnsetAtMs,
     };
   }
 
@@ -660,9 +725,41 @@ export function applyTilawaEvent(
       return prev;
     }
 
+    const speechOnsetAtMs = prev.speechOnsetAtMs ?? chk.timeMs;
+    const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
+
+    // Symmetrically suppress delayed Word-1 omitted_word if Word 2 already locked within <= 1,100ms
+    if (
+      chk.errorClass === 'omitted_word' &&
+      wordIndex0 === 0 &&
+      prev.unlockedWordIndices.includes(1) &&
+      chk.timeMs - speechOnsetAtMs <= 1100
+    ) {
+      const hasWord1Wrong = Object.values(prev.mistakesById).some(
+        (m) => m.wordIndex0 === 0 && m.errorClass === 'wrong_word'
+      );
+      if (!hasWord1Wrong) {
+        const unlockedSet = new Set(prev.unlockedWordIndices);
+        unlockedSet.add(0);
+        const unlockedRefs = [...prev.unlockedWordRefs];
+        if (chk.location) {
+          const w1Ref = { surah: chk.location.surah, ayah: chk.location.ayah, word: 1 };
+          if (!unlockedRefs.some((r) => r.surah === w1Ref.surah && r.ayah === w1Ref.ayah && r.word === 1)) {
+            unlockedRefs.push(w1Ref);
+          }
+        }
+        return {
+          ...prev,
+          unlockedWordIndices: Array.from(unlockedSet).sort((a, b) => a - b),
+          unlockedWordRefs: unlockedRefs,
+          dismissedMistakeIds: [...prev.dismissedMistakeIds, chk.id],
+          speechOnsetAtMs,
+        };
+      }
+    }
+
     const nextMistakes = { ...prev.mistakesById };
     const resolvedSet = new Set(prev.resolvedMistakeIndices);
-    const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
     let nextHalted = prev.haltedAtWordIndex0;
 
     if (chk.state === 'resolved') {
@@ -943,6 +1040,45 @@ export function shouldAutoReverifyTake(
   autoReverifyOnStop: boolean
 ): boolean {
   return Boolean(autoReverifyOnStop) && pcm16kLength > 4800;
+}
+
+const RAW_ENUM_TOKENS = new Set([
+  'omitted_word',
+  'added_word',
+  'wrong_word',
+  'skipped_passage',
+  'uncertain',
+]);
+
+/**
+ * Formats Tilawa checker mistakes into clean human-readable labels, never
+ * exposing raw enum strings like `omitted_word` or `added_word` in UI copy.
+ */
+export function formatMistakeLabel(mistake: {
+  errorClass: string;
+  expectedWord?: string;
+  observedWord?: string | null;
+  observed?: string | null;
+  letterDiff?: LahnJaliLetterDiff | null;
+}): string {
+  if (mistake.errorClass === 'omitted_word') {
+    return 'Missed / Skipped Word';
+  }
+  if (mistake.errorClass === 'added_word') {
+    return 'Extra Word Inserted';
+  }
+  const rawObs = (mistake.observedWord ?? mistake.observed ?? '').trim();
+  const isArabicToken =
+    rawObs.length > 0 && !RAW_ENUM_TOKENS.has(rawObs) && /[\u0600-\u06FF]/.test(rawObs);
+  const expected = mistake.expectedWord?.trim() || 'Target Word';
+
+  if (mistake.letterDiff && isArabicToken) {
+    return `Expected ${mistake.letterDiff.expectedChar} · Heard ${mistake.letterDiff.spokenChar} (${expected})`;
+  }
+  if (isArabicToken) {
+    return `Expected ${expected} · Heard ${rawObs}`;
+  }
+  return `Mispronounced Word (${expected})`;
 }
 
 export interface WindowedWordTelemetrySummary {
