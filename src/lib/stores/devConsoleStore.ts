@@ -43,7 +43,25 @@ export function loadXrayUnlockedFromSession(): boolean {
 }
 
 export type PipelineStageKey = 'micPcm' | 'batch16k' | 'tilawaV2' | 'tajweedDsp' | 'uiCursor';
-export type DevEventCategory = 'TILAWA' | 'AUDIO' | 'STATE' | 'ERRORS';
+export type DevEventCategory = 'TILAWA' | 'TAJWEED' | 'AUDIO' | 'STATE' | 'ERRORS';
+
+export interface TajweedMetricsSnapshot {
+  f1Hz: number;
+  f2Hz: number;
+  barkZ2MinusZ1: number;
+  tafkheemDetected: boolean;
+  a1P0NasalRatioDb: number;
+  ghunnahActive: boolean;
+  calibratedHarakahMs: number;
+  activeMaddBeatsHeld: number;
+  targetMaddBeats: 0 | 2 | 4 | 6;
+  lastMakhrajAlert: {
+    expectedLetter: string;
+    heardLetter: string;
+    rule: string;
+    timestampMs: number;
+  } | null;
+}
 
 export interface DevTelemetryEvent {
   id: number;
@@ -148,6 +166,7 @@ export interface DevConsoleStoreState {
   isXrayUnlocked: boolean;
   events: DevTelemetryEvent[];
   pipelinePulse: PipelinePulseState;
+  tajweedMetrics: TajweedMetricsSnapshot;
   integrity: ReaderIntegrityState;
   anomalies: StateAnomaly[];
   setOpen: (open: boolean) => void;
@@ -168,6 +187,10 @@ export interface DevConsoleStoreState {
   pulseBatch16k: (data: { chunksSent: number; lastChunkMs?: number | null }) => void;
   pulseTilawaV2: (partial: Partial<PipelinePulseState['tilawaV2']>) => void;
   pulseTajweedDsp: (data: { lastFormantMs?: number | null; activeRule?: string | null }) => void;
+  pulseTajweedMetrics: (
+    partial: Partial<TajweedMetricsSnapshot>,
+    options?: { throttleMs?: number; nowMs?: number }
+  ) => boolean;
   pulseUiCursor: (data: { surah: number | null; ayah: number | null; wordIndex: number | null }) => void;
   updateIntegrity: (partial: Partial<ReaderIntegrityState>) => void;
   clearEvents: () => void;
@@ -201,6 +224,19 @@ const INITIAL_PULSE: PipelinePulseState = {
   uiCursor: { lastSeenAtMs: null, surah: null, ayah: null, wordIndex: null },
 };
 
+const INITIAL_TAJWEED_METRICS: TajweedMetricsSnapshot = {
+  f1Hz: 0,
+  f2Hz: 0,
+  barkZ2MinusZ1: 0,
+  tafkheemDetected: false,
+  a1P0NasalRatioDb: 0,
+  ghunnahActive: false,
+  calibratedHarakahMs: 155,
+  activeMaddBeatsHeld: 0,
+  targetMaddBeats: 0,
+  lastMakhrajAlert: null,
+};
+
 const INITIAL_INTEGRITY: ReaderIntegrityState = {
   selectedSurah: 1,
   surahAyahCount: 7,
@@ -209,11 +245,14 @@ const INITIAL_INTEGRITY: ReaderIntegrityState = {
   isRecording: false,
 };
 
+let lastTajweedMetricsPulseMs = 0;
+
 export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   isOpen: false,
   isXrayUnlocked: loadXrayUnlockedFromSession(),
   events: [],
   pipelinePulse: INITIAL_PULSE,
+  tajweedMetrics: INITIAL_TAJWEED_METRICS,
   integrity: INITIAL_INTEGRITY,
   anomalies: [],
 
@@ -321,6 +360,23 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
         },
       },
     }));
+  },
+
+  pulseTajweedMetrics: (partial, options) => {
+    const now = options?.nowMs ?? Date.now();
+    const throttleMs = options?.throttleMs ?? 100;
+    const hasAlert = Boolean(partial.lastMakhrajAlert);
+    if (!hasAlert && now - lastTajweedMetricsPulseMs < throttleMs) {
+      return false;
+    }
+    lastTajweedMetricsPulseMs = now;
+    set((s) => ({
+      tajweedMetrics: {
+        ...s.tajweedMetrics,
+        ...partial,
+      },
+    }));
+    return true;
   },
 
   pulseUiCursor: (data) => {
@@ -457,6 +513,7 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
           ? `${st.pipelinePulse.tilawaV2.firstWordLockMs}ms`
           : '—'
       }`,
+      `- TajweedFormer V4 Metrics: F1=${st.tajweedMetrics.f1Hz}Hz F2=${st.tajweedMetrics.f2Hz}Hz Bark(Z2-Z1)=${st.tajweedMetrics.barkZ2MinusZ1.toFixed(2)} Tafkheem=${st.tajweedMetrics.tafkheemDetected ? 'ON' : 'OFF'} | Nasal(A1-P0)=${st.tajweedMetrics.a1P0NasalRatioDb.toFixed(1)}dB Ghunnah=${st.tajweedMetrics.ghunnahActive ? 'ACTIVE' : 'OFF'} | Harakah=${st.tajweedMetrics.calibratedHarakahMs}ms Madd=${st.tajweedMetrics.activeMaddBeatsHeld.toFixed(1)}/${st.tajweedMetrics.targetMaddBeats}`,
       `- Anomalies: ${
         st.anomalies.length > 0
           ? st.anomalies.map((a) => `[${a.code}] ${a.message}`).join('; ')

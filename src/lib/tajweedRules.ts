@@ -5,6 +5,7 @@ import {
   matchWordTajweedException,
   type TajweedExceptionEntry,
 } from '../data/tajweedExceptions';
+import { useDevConsoleStore } from './stores/devConsoleStore';
 
 export type TajweedRuleKind =
   | 'istiadhah_basmalah'
@@ -1525,6 +1526,46 @@ export function extract20msFrameTelemetry(
     coachingMessage = makhrajHint;
   }
 
+  const devStore = useDevConsoleStore.getState();
+  const nowMs = Date.now();
+  const targetBeatsRaw = maddRule?.targetBeats ?? 0;
+  const targetMaddBeats: 0 | 2 | 4 | 6 =
+    targetBeatsRaw === 2 || targetBeatsRaw === 4 || targetBeatsRaw === 6 ? targetBeatsRaw : 0;
+  const a1P0NasalRatioDb =
+    smoothedGhunnah !== null ? Math.round((1 - smoothedGhunnah * 2) * 35) / 10 : 0;
+  const ghunnahActive =
+    ghunnahAssessment === 'on_target' || (smoothedGhunnah !== null && smoothedGhunnah >= 0.4);
+  const tafkheemDetected =
+    tafkheemAssessment === 'on_target' || tafkheemAssessment === 'too_heavy';
+
+  devStore.pulseTajweedDsp({
+    lastFormantMs: nowMs,
+    activeRule: activeRule?.kind ?? null,
+  });
+  devStore.pulseTajweedMetrics({
+    a1P0NasalRatioDb,
+    ghunnahActive,
+    tafkheemDetected,
+    activeMaddBeatsHeld: maddBeats ?? 0,
+    targetMaddBeats,
+  });
+
+  if (tafkheemAssessment === 'too_light') {
+    devStore.logEvent(
+      'TAJWEED',
+      'tajweedDsp',
+      `Tafkheem slip detected (${Math.round((smoothedTafkheem ?? 0) * 100)}% depth)`
+    );
+  } else if (maddAssessment === 'cut_short' && maddRule) {
+    devStore.logEvent(
+      'TAJWEED',
+      'tajweedDsp',
+      `Short Madd beat count (${maddBeats ?? 0} / ${maddRule.targetBeats ?? 2} beats)`
+    );
+  } else if (makhrajHint) {
+    devStore.logEvent('TAJWEED', 'tajweedDsp', `Makhraj alert: ${makhrajHint}`);
+  }
+
   return {
     ghunnahProb: smoothedGhunnah,
     ghunnahPct: smoothedGhunnah !== null ? Math.round(smoothedGhunnah * 100) : null,
@@ -2219,6 +2260,60 @@ export function assessBarkNormalizedTafkheem(
   }
 
   return { z1, z2, z3, z2MinusZ1, z3MinusZ2, classification };
+}
+
+/**
+ * Publishes 20ms LPC formant frames (F1, F2, Bark Z2 - Z1) and any detected
+ * Makhraj slip into `devConsoleStore` (throttled to 10 Hz inside the store).
+ */
+export function publishLpcFrameTelemetryToDevConsole(params: {
+  f1Hz: number;
+  f2Hz: number;
+  arabicWord: string;
+  calibratedHarakahMs?: number;
+}): BarkFormantAssessment | null {
+  const bark = assessBarkNormalizedTafkheem(params.arabicWord, {
+    f1Hz: params.f1Hz,
+    f2Hz: params.f2Hz,
+  });
+  if (!bark) return null;
+
+  const devStore = useDevConsoleStore.getState();
+  const slip = detectAcousticMakhrajSlip(params.arabicWord, {
+    f1Hz: params.f1Hz,
+    f2Hz: params.f2Hz,
+  });
+
+  devStore.pulseTajweedMetrics({
+    f1Hz: Math.round(params.f1Hz),
+    f2Hz: Math.round(params.f2Hz),
+    barkZ2MinusZ1: bark.z2MinusZ1,
+    tafkheemDetected: bark.z2MinusZ1 <= 4.3,
+    ...(params.calibratedHarakahMs !== undefined
+      ? { calibratedHarakahMs: clampHarakahMs(params.calibratedHarakahMs) }
+      : {}),
+    ...(slip
+      ? {
+          lastMakhrajAlert: {
+            expectedLetter: slip.expectedChar,
+            heardLetter: slip.inferredHeardChar,
+            rule: slip.rule.group,
+            timestampMs: Date.now(),
+          },
+        }
+      : {}),
+  });
+
+  if (slip) {
+    devStore.logEvent(
+      'TAJWEED',
+      'tajweedDsp',
+      `Makhraj slip: Expected ${slip.expectedChar} · Heard ${slip.inferredHeardChar}`,
+      slip.rule.tip
+    );
+  }
+
+  return bark;
 }
 
 export function clampHarakahMs(ms: number): number {

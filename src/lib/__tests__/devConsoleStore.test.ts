@@ -87,3 +87,59 @@ test('verifyXrayPasscode, unlockXray/lockXray & formatAiDebugReportMarkdown work
   store.lockXray();
   assert.equal(useDevConsoleStore.getState().isXrayUnlocked, false);
 });
+
+test('tajweedMetrics throttles at 10 Hz, filters TAJWEED events, and includes metrics in Markdown debug report', () => {
+  const store = useDevConsoleStore.getState();
+  store.clearEvents();
+
+  // First pulse at t=1000 succeeds
+  const first = store.pulseTajweedMetrics(
+    {
+      f1Hz: 520,
+      f2Hz: 1080,
+      barkZ2MinusZ1: 2.45,
+      tafkheemDetected: true,
+      a1P0NasalRatioDb: -1.8,
+      ghunnahActive: true,
+      calibratedHarakahMs: 148,
+      activeMaddBeatsHeld: 3.8,
+      targetMaddBeats: 4,
+    },
+    { throttleMs: 100, nowMs: 1000 }
+  );
+  assert.equal(first, true);
+
+  // Second pulse 20ms later (t=1020) is throttled (skipped)
+  const throttled = store.pulseTajweedMetrics(
+    { barkZ2MinusZ1: 9.99 },
+    { throttleMs: 100, nowMs: 1020 }
+  );
+  assert.equal(throttled, false);
+  assert.equal(useDevConsoleStore.getState().tajweedMetrics.barkZ2MinusZ1, 2.45);
+
+  // Pulse after 100ms (t=1120) succeeds
+  const after100 = store.pulseTajweedMetrics(
+    { activeMaddBeatsHeld: 4.0 },
+    { throttleMs: 100, nowMs: 1120 }
+  );
+  assert.equal(after100, true);
+  assert.equal(useDevConsoleStore.getState().tajweedMetrics.activeMaddBeatsHeld, 4.0);
+
+  // TAJWEED event logging & filtering
+  store.logEvent('TAJWEED', 'tajweedDsp', 'Tafkheem slip detected');
+  store.logEvent('AUDIO', 'micPcm', 'Mic frame');
+  const tajweedOnly = useDevConsoleStore
+    .getState()
+    .events.filter((e) => e.category === 'TAJWEED');
+  assert.equal(tajweedOnly.length, 1);
+  assert.equal(tajweedOnly[0].message, 'Tafkheem slip detected');
+
+  // Markdown debug report includes TajweedFormer V4 Metrics
+  const md = useDevConsoleStore.getState().formatAiDebugReportMarkdown({
+    pathname: '/tajweed',
+  });
+  assert.match(md, /TajweedFormer V4 Metrics:/);
+  assert.match(md, /Bark\(Z2-Z1\)=2\.45/);
+  assert.match(md, /Nasal\(A1-P0\)=-1\.8dB/);
+  assert.match(md, /Harakah=148ms/);
+});

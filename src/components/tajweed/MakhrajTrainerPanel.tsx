@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, Play, Square, Target } from 'lucide-react';
 import {
   MAKHRAJ_MINIMAL_PAIR_DRILLS,
-  assessBarkNormalizedTafkheem,
+  publishLpcFrameTelemetryToDevConsole,
   type MakhrajLetterGroup,
   type MakhrajMinimalPairDrill,
 } from '@/lib/tajweedRules';
@@ -81,9 +81,10 @@ export const MakhrajTrainerPanel: React.FC = () => {
         const formants = extractLPCFormantsFromPCM(pcm16k, 16000);
         if (!formants.f1MeanHz || !formants.f2MeanHz) return;
 
-        const bark = assessBarkNormalizedTafkheem(drill.targetWord, {
+        const bark = publishLpcFrameTelemetryToDevConsole({
           f1Hz: formants.f1MeanHz,
           f2Hz: formants.f2MeanHz,
+          arabicWord: drill.targetWord,
         });
         if (!bark) return;
         setLiveBarkReadout({

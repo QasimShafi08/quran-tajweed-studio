@@ -46,6 +46,7 @@ export function DevTelemetryDrawer() {
     lockXray,
     events,
     pipelinePulse,
+    tajweedMetrics,
     integrity,
     anomalies,
     clearEvents,
@@ -400,10 +401,28 @@ export function DevTelemetryDrawer() {
                 Last Formant:{' '}
                 {pipelinePulse.tajweedDsp.lastFormantMs
                   ? `${Math.max(0, nowMs - pipelinePulse.tajweedDsp.lastFormantMs)}ms ago`
-                  : '—'}
+                  : '—'}{' '}
+                · Rule: {pipelinePulse.tajweedDsp.activeRule ?? '—'}
               </div>
-              <div>Active Rule: {pipelinePulse.tajweedDsp.activeRule ?? '—'}</div>
-              <div>Recording: {integrity.isRecording ? 'ACTIVE' : 'STOPPED'}</div>
+              <div>
+                Bark Z₂−Z₁:{' '}
+                <span className={tajweedMetrics.tafkheemDetected ? 'text-[#6EE7B7]' : 'text-[#EDE8DE]'}>
+                  {tajweedMetrics.barkZ2MinusZ1.toFixed(2)} Bark (
+                  {tajweedMetrics.tafkheemDetected ? 'Tafkheem: ON' : 'Tarqeeq'})
+                </span>
+              </div>
+              <div>
+                Nasal A₁−P₀:{' '}
+                <span className={tajweedMetrics.ghunnahActive ? 'text-[#6EE7B7]' : 'text-[#EDE8DE]'}>
+                  {tajweedMetrics.a1P0NasalRatioDb.toFixed(1)} dB (
+                  {tajweedMetrics.ghunnahActive ? 'Ghunnah: ACTIVE' : 'Oral'})
+                </span>
+              </div>
+              <div>
+                Harakah Clock: {tajweedMetrics.calibratedHarakahMs} ms/beat · Madd:{' '}
+                {tajweedMetrics.activeMaddBeatsHeld.toFixed(1)} /{' '}
+                {tajweedMetrics.targetMaddBeats || '—'} beats
+              </div>
             </div>
           </div>
 
@@ -473,7 +492,7 @@ export function DevTelemetryDrawer() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1">
-                {(['ALL', 'TILAWA', 'AUDIO', 'STATE', 'ERRORS'] as const).map((cat) => (
+                {(['ALL', 'TILAWA', 'TAJWEED', 'AUDIO', 'STATE', 'ERRORS'] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
