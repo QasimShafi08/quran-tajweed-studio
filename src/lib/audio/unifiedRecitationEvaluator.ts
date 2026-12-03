@@ -542,6 +542,115 @@ export function getMushafWordHighlightState(
   return 'idle';
 }
 
+export type TilawaPreambleState = 'none' | 'istiadhah' | 'bismillah';
+
+const ISTIADHAH_ANCHORS = new Set([
+  'اعوذ',
+  'الشيطان',
+  'شيطان',
+  'الرجيم',
+  'رجيم',
+  'audhu',
+  'aoodhu',
+  'shaytan',
+  'shaitan',
+  'rajim',
+  'rajeem',
+]);
+const ISTIADHAH_CONNECTORS = new Set(['بالله', 'من', 'الله', 'billah', 'minash']);
+
+const BISMILLAH_ANCHORS = new Set([
+  'بسم',
+  'الرحمن',
+  'الرحيم',
+  'bismillah',
+  'bism',
+  'rahman',
+  'rahim',
+  'raheem',
+]);
+const BISMILLAH_CONNECTORS = new Set(['الله', 'allah']);
+
+/**
+ * Bismillah is treated as a zero-penalty preamble before any passage EXCEPT
+ * Al-Fatihah 1:1 (where Bismillah IS Ayah 1) and Surah At-Tawbah (Surah 9).
+ */
+export function isBismillahPreambleAllowed(surah?: number, fromAyah?: number): boolean {
+  if (surah === 9) return false;
+  if (surah === 1 && fromAyah === 1) return false;
+  return true;
+}
+
+/**
+ * Classifies observed speech/transcript tokens against Isti'adhah and Bismillah
+ * preambles so they are absorbed with zero penalty before surah:fromAyah:1 locks.
+ */
+export function classifyPreambleTokens(
+  text: string,
+  options?: {
+    surah?: number;
+    fromAyah?: number;
+    currentPreambleState?: TilawaPreambleState;
+  }
+): { kind: 'istiadhah' | 'bismillah'; matchedTokens: string[] } | null {
+  if (!text || !text.trim()) return null;
+  const allowBismillah = isBismillahPreambleAllowed(options?.surah, options?.fromAyah);
+  const rawTokens = text.trim().split(/\s+/).filter(Boolean);
+  const matchedIstiadhah: string[] = [];
+  const matchedBismillah: string[] = [];
+  let hasIstiadhahAnchor = false;
+  let hasBismillahAnchor = false;
+
+  for (const raw of rawTokens) {
+    const ar = normalizeArabicForMatching(raw);
+    const lat = raw.toLowerCase().replace(/[^a-z']/g, '');
+    const token = ar || lat;
+    if (!token) continue;
+
+    if (ISTIADHAH_ANCHORS.has(token)) {
+      hasIstiadhahAnchor = true;
+      matchedIstiadhah.push(token);
+      continue;
+    }
+    if (allowBismillah && BISMILLAH_ANCHORS.has(token)) {
+      hasBismillahAnchor = true;
+      matchedBismillah.push(token);
+      continue;
+    }
+    if (ISTIADHAH_CONNECTORS.has(token)) {
+      if (hasIstiadhahAnchor || options?.currentPreambleState === 'istiadhah') {
+        matchedIstiadhah.push(token);
+      } else if (
+        allowBismillah &&
+        (hasBismillahAnchor || options?.currentPreambleState === 'bismillah') &&
+        BISMILLAH_CONNECTORS.has(token)
+      ) {
+        matchedBismillah.push(token);
+      }
+      continue;
+    }
+    if (allowBismillah && BISMILLAH_CONNECTORS.has(token)) {
+      if (hasBismillahAnchor || options?.currentPreambleState === 'bismillah') {
+        matchedBismillah.push(token);
+      }
+    }
+  }
+
+  if (matchedBismillah.length > 0 && (hasBismillahAnchor || options?.currentPreambleState === 'bismillah')) {
+    return {
+      kind: 'bismillah',
+      matchedTokens: [...matchedIstiadhah, ...matchedBismillah],
+    };
+  }
+  if (matchedIstiadhah.length > 0 && (hasIstiadhahAnchor || options?.currentPreambleState === 'istiadhah')) {
+    return {
+      kind: 'istiadhah',
+      matchedTokens: matchedIstiadhah,
+    };
+  }
+  return null;
+}
+
 export interface TilawaSessionTrackingState {
   trackerState: TilawaTrackerMode;
   activeWordRef: TilawaWordRefLike | null;
@@ -557,6 +666,10 @@ export interface TilawaSessionTrackingState {
   dismissedMistakeIds: string[];
   lastPositionAtMs: number | null;
   speechOnsetAtMs: number | null;
+  preambleState: TilawaPreambleState;
+  preambleTokensSeen: string[];
+  ayahLocked: boolean;
+  firstLockAtMs: number | null;
 }
 
 export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
@@ -575,6 +688,10 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
     dismissedMistakeIds: [],
     lastPositionAtMs: null,
     speechOnsetAtMs: null,
+    preambleState: 'none',
+    preambleTokensSeen: [],
+    ayahLocked: false,
+    firstLockAtMs: null,
   };
 }
 
@@ -590,10 +707,12 @@ export function applyTilawaEvent(
   prev: TilawaSessionTrackingState,
   event: TilawaEventLike,
   expectedWords: string[] = [],
-  options?: { haltOnMistake?: boolean }
+  options?: { haltOnMistake?: boolean; surah?: number; fromAyah?: number }
 ): TilawaSessionTrackingState {
   if (!event || typeof event !== 'object') return prev;
   const haltOnMistake = Boolean(options?.haltOnMistake);
+  const contextSurah = options?.surah ?? prev.activeWordRef?.surah;
+  const contextFromAyah = options?.fromAyah ?? prev.activeWordRef?.ayah;
 
   if (event.type === 'position') {
     const pos = event as TilawaPositionEventLike;
@@ -638,7 +757,13 @@ export function applyTilawaEvent(
       }
     };
     const topConfidence = pos.observed?.[0]?.confidence ?? (expectedWord ? 0.5 : 0);
+    const inPreambleAcquiring =
+      prev.preambleState !== 'none' &&
+      !prev.ayahLocked &&
+      pos.state === 'acquiring' &&
+      topConfidence < 0.45;
     if (
+      !inPreambleAcquiring &&
       idx0 !== null &&
       (!isHalted || idx0 <= (prev.haltedAtWordIndex0 ?? idx0)) &&
       (pos.state === 'locked' ||
@@ -650,6 +775,14 @@ export function applyTilawaEvent(
         addUnlockedRef({ surah: top.surah, ayah: top.ayah, word: idx0 + 1 });
       }
     }
+
+    const nextAyahLocked =
+      prev.ayahLocked ||
+      pos.state === 'locked' ||
+      (pos.state === 'ambiguous' && topConfidence >= 0.5) ||
+      (prev.preambleState === 'none' && unlockedSet.size > 0);
+    const nextFirstLockAtMs =
+      prev.firstLockAtMs ?? (nextAyahLocked ? pos.timeMs : null);
 
     const speechOnsetAtMs = prev.speechOnsetAtMs ?? pos.timeMs;
 
@@ -716,6 +849,8 @@ export function applyTilawaEvent(
       dismissedMistakeIds: nextDismissed,
       lastPositionAtMs: pos.timeMs,
       speechOnsetAtMs,
+      ayahLocked: nextAyahLocked,
+      firstLockAtMs: nextFirstLockAtMs,
     };
   }
 
@@ -723,6 +858,52 @@ export function applyTilawaEvent(
     const chk = event as TilawaCheckerEventLike;
     if (prev.dismissedMistakeIds.includes(chk.id)) {
       return prev;
+    }
+
+    // Zero-Penalty Isti'adhah & Bismillah Preamble Absorber:
+    // Before surah:fromAyah:1 locks (word 1, and before or at firstLockAtMs), absorb
+    // Isti'adhah and/or Bismillah tokens without flagging added_word / wrong_word / omitted_word.
+    const chkWordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
+    const inPreLockWindow =
+      chkWordIndex0 === 0 &&
+      (!prev.ayahLocked ||
+        (prev.firstLockAtMs !== null && chk.timeMs <= prev.firstLockAtMs));
+    if (inPreLockWindow) {
+      const preambleMatch = chk.observed
+        ? classifyPreambleTokens(chk.observed, {
+            surah: contextSurah ?? chk.location?.surah,
+            fromAyah: contextFromAyah ?? chk.location?.ayah,
+            currentPreambleState: prev.preambleState,
+          })
+        : null;
+
+      if (
+        preambleMatch &&
+        (chk.errorClass === 'added_word' ||
+          chk.errorClass === 'wrong_word' ||
+          chk.errorClass === 'omitted_word')
+      ) {
+        return {
+          ...prev,
+          preambleState:
+            preambleMatch.kind === 'bismillah' || prev.preambleState === 'bismillah'
+              ? 'bismillah'
+              : 'istiadhah',
+          preambleTokensSeen: Array.from(
+            new Set([...prev.preambleTokensSeen, ...preambleMatch.matchedTokens])
+          ),
+          dismissedMistakeIds: [...prev.dismissedMistakeIds, chk.id],
+          speechOnsetAtMs: prev.speechOnsetAtMs ?? chk.timeMs,
+        };
+      }
+
+      if (prev.preambleState !== 'none' && chk.errorClass === 'omitted_word') {
+        return {
+          ...prev,
+          dismissedMistakeIds: [...prev.dismissedMistakeIds, chk.id],
+          speechOnsetAtMs: prev.speechOnsetAtMs ?? chk.timeMs,
+        };
+      }
     }
 
     const speechOnsetAtMs = prev.speechOnsetAtMs ?? chk.timeMs;
@@ -934,7 +1115,10 @@ export async function runReverifyReplaySession(params: {
 
   let trackingState = createInitialTilawaTrackingState();
   const unsub = session.subscribe((ev) => {
-    trackingState = applyTilawaEvent(trackingState, ev, expectedWords);
+    trackingState = applyTilawaEvent(trackingState, ev, expectedWords, {
+      surah,
+      fromAyah,
+    });
   });
 
   try {
@@ -970,7 +1154,8 @@ export async function runReverifyReplaySession(params: {
           observed: m.observed,
           confidence: m.confidence,
         },
-        expectedWords
+        expectedWords,
+        { surah, fromAyah }
       );
     }
 

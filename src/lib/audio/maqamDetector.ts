@@ -480,3 +480,71 @@ export function playMaqamJinsPreview(
   }));
   return synthesizeVocalFormantSequence(jins4, tonicHz, undefined, onEnded);
 }
+
+export const BISMILLAH_KEY_TEXT = 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ';
+export const BISMILLAH_KEY_WORDS = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'] as const;
+
+const BISMILLAH_DEGREE_MAP: Record<MaqamType, [number, number, number, number]> = {
+  bayati: [0, 1, 3, 0],
+  hijaz: [0, 1, 2, 0],
+  rast: [0, 2, 4, 0],
+  saba: [0, 2, 3, 0],
+  nahawand: [0, 2, 4, 0],
+  ajam: [0, 2, 4, 0],
+  kurd: [0, 1, 3, 0],
+  sikah: [0, 1, 4, 0],
+};
+
+function formatBismillahDegreeLabel(degIdx: number): string {
+  if (degIdx === 0) return '1st Qarar';
+  if (degIdx === 3 || degIdx === 4) return `${DEGREE_LABELS[degIdx]} Ghammaz`;
+  return DEGREE_LABELS[degIdx] ?? `${degIdx + 1}th`;
+}
+
+/**
+ * Generates a distinct 4-word 24-TET melodic contour over بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+ * for each of the 8 Maqamat, opening and resolving on 1st Qarar while highlighting each
+ * Maqam's signature Jins & Ghammaz intervals on اللَّهِ and الرَّحْمَٰنِ.
+ */
+export function getBismillahMaqamKeyContour(
+  maqamId: MaqamType,
+  tonicHz = 146.83
+): MaqamAyahWordNote[] {
+  const scale =
+    EXTENDED_MAQAM_SCALES.find((s) => s.id === maqamId) ?? EXTENDED_MAQAM_SCALES[0];
+  const degreeIndices = BISMILLAH_DEGREE_MAP[maqamId] ?? [0, 2, 3, 0];
+  return degreeIndices.map((degIdx, wordIndex) => {
+    const cents = scale.degreesCents[degIdx] ?? 0;
+    const hz = Math.round(tonicHz * Math.pow(2, cents / 1200) * 100) / 100;
+    return {
+      wordIndex,
+      degreeIndex: degIdx,
+      degreeLabel: formatBismillahDegreeLabel(degIdx),
+      cents,
+      hz,
+      durationSec: wordIndex === 3 ? 0.78 : 0.52,
+    };
+  });
+}
+
+/**
+ * Plays بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ in the selected Maqam's 24-TET contour,
+ * firing `onWordStep` for each of the 4 words in real time.
+ */
+export function playBismillahMaqamKey(params: {
+  maqamId: MaqamType;
+  tonicHz?: number;
+  onWordStep?: (step: MaqamAyahWordNote) => void;
+  onEnded?: () => void;
+}): { stop: () => void } {
+  const tonic = params.tonicHz ?? 146.83;
+  const notes = getBismillahMaqamKeyContour(params.maqamId, tonic);
+  return synthesizeVocalFormantSequence(
+    notes,
+    tonic,
+    (idx) => {
+      if (notes[idx]) params.onWordStep?.(notes[idx]);
+    },
+    params.onEnded
+  );
+}

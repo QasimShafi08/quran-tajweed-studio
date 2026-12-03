@@ -762,3 +762,125 @@ test('Word-1 omitted_word is suppressed when Word 2 locks <= 1100ms on Surah 78:
   });
   assert.equal(wrongLabel, 'Expected صِرَاطَ · Heard سراط');
 });
+
+test('Isti\'adhah and Bismillah preamble before Surah 78:1 and 2:255 produces 0 mistakes in live and replay modes', async () => {
+  const words78 = ['عَمَّ', 'يَتَسَاءَلُونَ'];
+  let state = createInitialTilawaTrackingState();
+
+  // Isti'adhah before Surah 78:1
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'pre-1',
+      timeMs: 180,
+      state: 'confirmed',
+      errorClass: 'added_word',
+      location: { surah: 78, ayah: 1, word: 1 },
+      observed: 'أَعُوذُ بِاللَّهِ مِنَ الشَّيْطَانِ الرَّجِيمِ',
+      confidence: 0.9,
+    },
+    words78,
+    { surah: 78, fromAyah: 1 }
+  );
+  assert.equal(state.preambleState, 'istiadhah');
+  assert.equal(state.confirmedMistakes.length, 0);
+
+  // Bismillah before Surah 78:1
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'pre-2',
+      timeMs: 520,
+      state: 'confirmed',
+      errorClass: 'wrong_word',
+      location: { surah: 78, ayah: 1, word: 1 },
+      expected: 'عَمَّ',
+      observed: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+      confidence: 0.88,
+    },
+    words78,
+    { surah: 78, fromAyah: 1 }
+  );
+  assert.equal(state.preambleState, 'bismillah');
+  assert.equal(state.confirmedMistakes.length, 0);
+
+  // Seamless lock onto Word 1 & Word 2 of Surah 78:1
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 900,
+      state: 'locked',
+      observed: [{ word: { surah: 78, ayah: 1, word: 1 }, confidence: 0.94 }],
+    },
+    words78,
+    { surah: 78, fromAyah: 1 }
+  );
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 1250,
+      state: 'locked',
+      observed: [{ word: { surah: 78, ayah: 1, word: 2 }, confidence: 0.95 }],
+    },
+    words78,
+    { surah: 78, fromAyah: 1 }
+  );
+  assert.equal(state.ayahLocked, true);
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.deepEqual(state.unlockedWordIndices, [0, 1]);
+
+  // Full-clip replay over Surah 2:255 also absorbs Isti'adhah + Bismillah with 0 mistakes
+  const words255 = ['اللَّهُ', 'لَا', 'إِلَٰهَ', 'إِلَّا', 'هُوَ'];
+  const listeners: Array<(ev: any) => void> = [];
+  const replay = await runReverifyReplaySession({
+    session: {
+      subscribe(fn) {
+        listeners.push(fn);
+        return () => {};
+      },
+      async pushAudio() {
+        return [];
+      },
+      async end() {
+        for (let w = 1; w <= words255.length; w++) {
+          for (const fn of listeners) {
+            fn({
+              type: 'position',
+              timeMs: 900 + w * 250,
+              state: 'locked',
+              observed: [{ word: { surah: 2, ayah: 255, word: w }, confidence: 0.92 }],
+            });
+          }
+        }
+      },
+      dispose() {},
+      mistakes() {
+        return [
+          {
+            id: 'replay-pre-1',
+            state: 'confirmed',
+            errorClass: 'added_word',
+            location: { surah: 2, ayah: 255, word: 1 },
+            observed: 'أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم',
+            timeMs: 250,
+            confidence: 0.9,
+          },
+        ];
+      },
+      evidence() {
+        return [{ confidence: 0.93 }];
+      },
+    },
+    pcm16k: new Float32Array(8000),
+    expectedWords: words255,
+    surah: 2,
+    fromAyah: 255,
+  });
+
+  assert.equal(replay.replayMistakesCount, 0);
+  assert.deepEqual(replay.trackingState.unlockedWordIndices, [0, 1, 2, 3, 4]);
+});

@@ -470,3 +470,50 @@ test('Full-clip replay unlocks trailing words (فِيهِ مُخْتَلِفُو
   });
   assert.equal(score.memoryRecallPct, 100);
 });
+
+test('Hifz blind review achieves 100% MEMORY RECALL when Isti\'adhah & Bismillah precede Surah 78:1', () => {
+  const words = ['عَمَّ', 'يَتَسَاءَلُونَ'];
+  let state = createInitialTilawaTrackingState();
+
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'hifz-pre-1',
+      timeMs: 150,
+      state: 'confirmed',
+      errorClass: 'added_word',
+      location: { surah: 78, ayah: 1, word: 1 },
+      observed: 'أَعُوذُ بِاللَّهِ مِنَ الشَّيْطَانِ الرَّجِيمِ بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+      confidence: 0.9,
+    },
+    words,
+    { surah: 78, fromAyah: 1 }
+  );
+
+  for (let w = 1; w <= words.length; w++) {
+    state = applyTilawaEvent(
+      state,
+      {
+        type: 'position',
+        timeMs: 600 + w * 300,
+        state: 'locked',
+        observed: [{ word: { surah: 78, ayah: 1, word: w }, confidence: 0.94 }],
+      },
+      words,
+      { surah: 78, fromAyah: 1 }
+    );
+  }
+
+  const score = computeHifzTilawaRecallScore({
+    totalWords: words.length,
+    tilawaUnlockedIndices: state.unlockedWordIndices,
+    confirmedMistakes: state.confirmedMistakes,
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 95,
+  });
+
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.equal(score.memoryRecallPct, 100);
+  assert.equal(score.status, 'mastered');
+});

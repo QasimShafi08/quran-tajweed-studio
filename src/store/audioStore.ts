@@ -91,6 +91,7 @@ export interface AudioState {
   detectedUserMaqam: MaqamIdentificationResult | null;
   maqamMatchPct: number | null;
   liveRecitedWord: LiveRecitedWord | null;
+  livePreambleState: 'none' | 'istiadhah' | 'bismillah';
   sessionMistakes: SessionMistakeEntry[];
   dismissedMistakeIds: string[];
   lastTakePcm16k: Float32Array | null;
@@ -119,6 +120,7 @@ export interface AudioState {
   setBuffering: (buffering: boolean) => void;
   setAutoplayBlocked: (blocked: boolean) => void;
   setLiveRecitedWord: (word: LiveRecitedWord | null) => void;
+  setLivePreambleState: (state: 'none' | 'istiadhah' | 'bismillah') => void;
   setSessionMistakes: (mistakes: SessionMistakeEntry[]) => void;
   dismissSessionMistake: (id: string) => void;
   clearSessionMistakes: () => void;
@@ -170,6 +172,7 @@ export const useAudioStore = create<AudioState>()(
       detectedUserMaqam: null,
       maqamMatchPct: null,
       liveRecitedWord: null,
+      livePreambleState: 'none',
       sessionMistakes: [],
       dismissedMistakeIds: [],
       lastTakePcm16k: null,
@@ -260,6 +263,7 @@ export const useAudioStore = create<AudioState>()(
       setBuffering: (buffering) => set({ isBuffering: buffering }),
       setAutoplayBlocked: (blocked) => set({ autoplayBlocked: blocked }),
       setLiveRecitedWord: (liveRecitedWord) => set({ liveRecitedWord }),
+      setLivePreambleState: (livePreambleState) => set({ livePreambleState }),
       setSessionMistakes: (sessionMistakes) => set({ sessionMistakes }),
       dismissSessionMistake: (id) =>
         set((state) => {
@@ -291,7 +295,8 @@ export const useAudioStore = create<AudioState>()(
             liveRecitedWord: nextLive,
           };
         }),
-      clearSessionMistakes: () => set({ sessionMistakes: [], dismissedMistakeIds: [] }),
+      clearSessionMistakes: () =>
+        set({ sessionMistakes: [], dismissedMistakeIds: [], livePreambleState: 'none' }),
       setLastTakeBuffer: (payload) =>
         set({
           lastTakePcm16k: payload.pcm16k,

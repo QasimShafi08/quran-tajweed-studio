@@ -165,6 +165,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     ayah?: number;
     word?: number;
   } | null>(null);
+  const [livePreambleState, setLivePreambleState] = useState<'none' | 'istiadhah' | 'bismillah'>('none');
   const tilawaBatcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
   const tilawaLostTrackerRef = useRef<LostStateRecoveryTracker>(
     new LostStateRecoveryTracker(2500, 5000)
@@ -216,6 +217,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     setLiveResolvedIndices([]);
     setHaltedWordIndex0(null);
     setReverifyResult(null);
+    setLivePreambleState('none');
     takePcmRetainerRef.current.clear();
     tilawaTrackRef.current = createInitialTilawaTrackingState();
     revokeTakeAudioUrl();
@@ -523,9 +525,14 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               tilawaTrackRef.current,
               ev as unknown as TilawaEventLike,
               words,
-              { haltOnMistake: engineFlags.haltOnMistake }
+              {
+                haltOnMistake: engineFlags.haltOnMistake,
+                surah: selectedSurah,
+                fromAyah: slicedRange.start,
+              }
             );
             tilawaTrackRef.current = nextState;
+            setLivePreambleState(nextState.ayahLocked ? 'none' : nextState.preambleState);
             const errIndices = nextState.confirmedMistakes.map((m) => m.wordIndex0);
             const suspectedIndices = nextState.suspectedMistakes.map((m) => m.wordIndex0);
             setLiveSuspectedIndices(suspectedIndices);
@@ -1314,6 +1321,13 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               <span className="text-[var(--ink-muted)] tabular-nums">
                 · Frames Sent: {tilawaFramesSent}
               </span>
+              {livePreambleState !== 'none' && (
+                <span className="px-2 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px]">
+                  {livePreambleState === 'bismillah'
+                    ? 'Bismillah detected · Ready for Ayah...'
+                    : "Isti'adhah detected · Ready for Ayah..."}
+                </span>
+              )}
             </div>
             <span className="px-2 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] uppercase tracking-wider">
               {tilawaDiag?.ayah && tilawaDiag?.word

@@ -8,8 +8,10 @@ import { MAQAM_CURRICULUM } from '@/data/maqamCurriculum';
 import { fetchSurah } from '@/lib/api/quran';
 import {
   analyzeLiveMaqamFrame,
+  BISMILLAH_KEY_TEXT,
   detectMaqamFromCentsContour,
   MAQAM_TONIC_PRESETS,
+  playBismillahMaqamKey,
   playMaqamAyahGuide,
   playMaqamJinsPreview,
   selectMaqamKeyPreservingAyah,
@@ -40,6 +42,7 @@ export default function MaqamPage() {
   const [isPlayingGuide, setIsPlayingGuide] = useState(false);
   const [autoPreviewJins, setAutoPreviewJins] = useState(true);
   const [warpQariEnabled, setWarpQariEnabled] = useState(true);
+  const [bismillahKeyMode, setBismillahKeyMode] = useState(false);
   const [selectionMode, setSelectionMode] = useState<'locked' | 'showcase'>('locked');
   const [activeGuideStep, setActiveGuideStep] = useState<MaqamAyahWordNote | null>(null);
   const [isPlayingQariAyah, setIsPlayingQariAyah] = useState(false);
@@ -109,7 +112,46 @@ export default function MaqamPage() {
     }
   };
 
+  const startBismillahKeyGuide = useCallback(
+    (maqamId: MaqamType) => {
+      guideHandleRef.current?.stop();
+      previewHandleRef.current?.stop();
+      setIsPlayingGuide(true);
+      setActiveGuideStep(null);
+      guideHandleRef.current = playBismillahMaqamKey({
+        maqamId,
+        tonicHz,
+        onWordStep: (step) => setActiveGuideStep(step),
+        onEnded: () => {
+          setIsPlayingGuide(false);
+          setActiveGuideStep(null);
+          guideHandleRef.current = null;
+        },
+      });
+    },
+    [tonicHz]
+  );
+
+  const handleToggleBismillahKey = () => {
+    const next = !bismillahKeyMode;
+    setBismillahKeyMode(next);
+    if (next) {
+      setSelectedSurah(1);
+      setSelectedAyah(1);
+      setLockedAyahText(BISMILLAH_KEY_TEXT);
+      startBismillahKeyGuide(selectedMaqamId);
+    }
+  };
+
   const handleSelectMaqamKey = (nextId: MaqamType) => {
+    if (bismillahKeyMode) {
+      setSelectedMaqamId(nextId);
+      setSelectedSurah(1);
+      setSelectedAyah(1);
+      setLockedAyahText(BISMILLAH_KEY_TEXT);
+      startBismillahKeyGuide(nextId);
+      return;
+    }
     if (selectionMode === 'showcase') {
       setSelectedMaqamId(nextId);
       const curriculum = MAQAM_CURRICULUM.find((m) => m.id === nextId);
@@ -138,6 +180,10 @@ export default function MaqamPage() {
       guideHandleRef.current = null;
       setIsPlayingGuide(false);
       setActiveGuideStep(null);
+      return;
+    }
+    if (bismillahKeyMode) {
+      startBismillahKeyGuide(selectedMaqamId);
       return;
     }
     previewHandleRef.current?.stop();
@@ -301,11 +347,12 @@ export default function MaqamPage() {
                 type="number"
                 min={1}
                 max={114}
+                disabled={bismillahKeyMode}
                 value={selectedSurah}
                 onChange={(e) =>
                   setSelectedSurah(Math.max(1, Math.min(114, Number(e.target.value) || 1)))
                 }
-                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center"
+                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center disabled:opacity-60"
                 aria-label="Locked Surah"
               />
               <span>:</span>
@@ -313,13 +360,30 @@ export default function MaqamPage() {
                 type="number"
                 min={1}
                 max={286}
+                disabled={bismillahKeyMode}
                 value={selectedAyah}
                 onChange={(e) =>
                   setSelectedAyah(Math.max(1, Math.min(286, Number(e.target.value) || 1)))
                 }
-                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center"
+                className="w-14 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] text-center disabled:opacity-60"
                 aria-label="Locked Ayah"
               />
+              <button
+                type="button"
+                onClick={handleToggleBismillahKey}
+                className={cn(
+                  'ml-1 px-2.5 py-1 border rounded-[3px] font-mono text-[10px] inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                  bismillahKeyMode
+                    ? 'border-[#B57C24] bg-[#B57C24] text-[#FAF8F2] font-semibold'
+                    : 'border-[#B57C24]/50 bg-[#B57C24]/10 text-[#B57C24] hover:bg-[#B57C24]/20'
+                )}
+                title="Lock 1:1 Bismillah and play each of the 8 Maqamat over the exact same 4 words"
+              >
+                <span>Bismillah Key</span>
+                <span dir="rtl" className="font-arabic text-xs">
+                  (بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ)
+                </span>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">

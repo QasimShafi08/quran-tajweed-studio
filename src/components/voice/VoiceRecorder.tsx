@@ -939,9 +939,14 @@ export function VoiceRecorder({
                       baseTrack,
                       ev as unknown as TilawaEventLike,
                       curWords,
-                      { haltOnMistake: engineFlags.haltOnMistake }
+                      {
+                        haltOnMistake: engineFlags.haltOnMistake,
+                        surah: surahNumber,
+                        fromAyah: curAyah,
+                      }
                     );
                     tilawaTrackRef.current = next;
+                    audioState.setLivePreambleState(next.ayahLocked ? 'none' : next.preambleState);
                     const errIndices = next.confirmedMistakes.map((m) => m.wordIndex0);
                     const suspectedIndices = next.suspectedMistakes.map((m) => m.wordIndex0);
                     const resolvedIndices = next.resolvedMistakeIndices;

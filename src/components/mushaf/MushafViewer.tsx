@@ -91,6 +91,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     currentAyah: audioCurrentAyah,
     currentSurah: audioCurrentSurah,
     liveRecitedWord,
+    livePreambleState,
     sessionMistakes,
     dismissSessionMistake,
     setSessionMistakes,
@@ -478,6 +479,21 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
             </Link>
           </div>
         </div>
+
+        {/* Live Isti'adhah / Bismillah Preamble Badge */}
+        {livePreambleState !== 'none' && (
+          <div
+            dir="ltr"
+            className="mb-4 px-3 py-1.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[3px] font-mono text-[11px] flex items-center gap-2"
+          >
+            <span className="inline-block w-2 h-2 rounded-full bg-[#236B4E] animate-pulse" />
+            <span>
+              {livePreambleState === 'bismillah'
+                ? 'Bismillah detected · Ready for Ayah...'
+                : "Isti'adhah detected · Ready for Ayah..."}
+            </span>
+          </div>
+        )}
 
         {/* Live Instant Mistake History & Full-Clip Re-Verification */}
         {(sessionMistakes.length > 0 || lastTakePcm16k || reverifyResult) && (

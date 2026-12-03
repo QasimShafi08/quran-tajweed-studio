@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BISMILLAH_KEY_WORDS,
   detectMaqamFromCentsContour,
+  getBismillahMaqamKeyContour,
   getMaqamCadenceFrequencies,
   getMaqamAyahWordContour,
   hzToNoteName,
@@ -105,4 +107,24 @@ test('maqamVoiceWarper maps source Qari contour onto all 8 target Maqam 24-TET s
   });
   assert.equal(transposed.targetF0Hz, 196.0);
   assert.ok(transposed.shiftRatio > 1.3);
+});
+
+test('Bismillah Key mode generates distinct 24-TET melodies across all 8 Maqamat', () => {
+  const maqamat = ['bayati', 'hijaz', 'rast', 'saba', 'nahawand', 'ajam', 'kurd', 'sikah'] as const;
+  const tonicHz = 146.83;
+  const signatures = new Set<string>();
+
+  assert.equal(BISMILLAH_KEY_WORDS.length, 4);
+
+  for (const m of maqamat) {
+    const contour = getBismillahMaqamKeyContour(m, tonicHz);
+    assert.equal(contour.length, 4);
+    assert.equal(contour[0].degreeLabel, '1st Qarar');
+    assert.equal(contour[0].cents, 0);
+    assert.equal(contour[3].degreeLabel, '1st Qarar');
+    assert.equal(contour[3].cents, 0);
+    signatures.add(contour.map((n) => `${n.cents}:${n.hz.toFixed(2)}`).join(','));
+  }
+
+  assert.equal(signatures.size, 8);
 });
