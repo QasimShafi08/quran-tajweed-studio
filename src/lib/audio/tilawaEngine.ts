@@ -136,8 +136,9 @@ export async function startTilawaMemorization(
 ): Promise<TilawaSessionHandle> {
   const safePassage = validateTilawaPassageBounds(passage, maxAyahCount);
   const tilawa = await getTilawaInstance();
+  const instantMistake = getEngineSettingsSnapshot().instantMistakeMode;
   const session = tilawa.startMemorization(safePassage, {
-    confirm: { after: 'next-word' },
+    confirm: instantMistake ? { after: 'delay', ms: 180 } : { after: 'next-word' },
     minConfidence: 0.45,
   });
   useDevConsoleStore.getState().pulseTilawaV2({
@@ -193,18 +194,64 @@ export async function closeTilawaSession(session: TilawaSessionHandle | null): P
 }
 
 /**
+ * Plays a subtle Web Audio soft tap and triggers a 40ms mobile haptic pulse on
+ * suspected/confirmed mistakes in Instant Mistake Mode.
+ */
+export function triggerMistakeCue(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(40);
+    }
+  } catch {
+    // ignore vibration errors
+  }
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(220, ctx.currentTime);
+    gain.gain.setValueAtTime(0.04, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.05);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.055);
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 120);
+  } catch {
+    // ignore audio cue errors
+  }
+}
+
+/**
  * Forwards Tilawa `position` and `checker` events directly into `audioStore.setLiveRecitedWord`
  * with zero 400ms batching delay so Mushaf word highlights and ayah auto-scroll update immediately.
  */
 export function forwardTilawaPositionToStore(
   ev: TilawaEngineEvent,
-  flaggedErrorIndices: number[] = []
+  flaggedErrorIndices: number[] = [],
+  extra?: {
+    suspectedErrorIndices?: number[];
+    resolvedWordIndices?: number[];
+    haltedWordIndex?: number | null;
+  }
 ): void {
   if (ev.type !== 'position') return;
   const top = ev.observed?.[0];
   if (!top?.word) return;
   if (ev.state === 'acquiring' && top.confidence < 0.45) return;
-  const wordIndex = Math.max(0, top.word.word - 1);
+  const rawWordIndex = Math.max(0, top.word.word - 1);
+  const wordIndex =
+    extra?.haltedWordIndex !== undefined && extra.haltedWordIndex !== null
+      ? extra.haltedWordIndex
+      : rawWordIndex;
   useDevConsoleStore.getState().pulseTilawaV2({
     trackingState: ev.state,
     observedWord: `${top.word.surah}:${top.word.ayah}:${top.word.word}`,
@@ -221,6 +268,9 @@ export function forwardTilawaPositionToStore(
     wordIndex,
     confidence: top.confidence,
     flaggedErrorIndices,
+    suspectedErrorIndices: extra?.suspectedErrorIndices,
+    resolvedWordIndices: extra?.resolvedWordIndices,
+    haltedWordIndex: extra?.haltedWordIndex,
   });
 }
 

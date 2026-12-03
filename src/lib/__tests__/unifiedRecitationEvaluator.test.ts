@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   createInitialTilawaTrackingState,
   applyTilawaEvent,
+  dismissTilawaMistake,
   evaluateRecitationTake,
   getMushafWordHighlightState,
   splitUthmaniAyahWords,
   clampAyahToSurah,
   applyAtomicSurahAyahSelection,
 } from '../audio/unifiedRecitationEvaluator';
+import { useEngineSettingsStore } from '../stores/engineSettingsStore';
 
 test('applyTilawaEvent handles position events, word timeMs spans, and checker suspected -> confirmed -> resolved', () => {
   const expectedWords = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
@@ -367,4 +369,165 @@ test('Al-Fatihah Ayah 1 (Bismillah) tracks words 1..4 and advances into Ayah 2',
   );
   assert.equal(state.activeWordRef?.ayah, 2);
   assert.equal(state.activeWordIndex0, 0);
+});
+
+test('Instant Mistake Mode: suspected -> confirmed -> resolved underline clearing, haltOnMistake cursor gating, and false-positive dismissal', () => {
+  const expectedWords = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
+
+  // 1. Preset enables Tilawa + Retraction and mutes secondary Tajweed duration coaching
+  useEngineSettingsStore.getState().resetEngineSettings();
+  useEngineSettingsStore.getState().applyInstantMistakePreset(true);
+  const preset = useEngineSettingsStore.getState();
+  assert.equal(preset.instantMistakeMode, true);
+  assert.equal(preset.tilawaNeuralEnabled, true);
+  assert.equal(preset.selfCorrectionRetractionEnabled, true);
+  assert.equal(preset.tajweedDspEnabled, false);
+  assert.equal(preset.postTakeHarakahEnabled, false);
+  assert.equal(preset.haltOnMistake, false);
+
+  // 2. suspected -> confirmed -> resolved underline clearing + highlight states
+  let state = createInitialTilawaTrackingState();
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'm-1',
+      timeMs: 320,
+      state: 'suspected',
+      errorClass: 'wrong_word',
+      location: { surah: 1, ayah: 2, word: 2 },
+      expected: 'لِلَّهِ',
+      observed: 'لِلَّهَ',
+      confidence: 0.72,
+    },
+    expectedWords,
+    { haltOnMistake: true }
+  );
+  assert.equal(state.suspectedMistakes.length, 1);
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.equal(state.haltedAtWordIndex0, 1);
+  assert.equal(
+    getMushafWordHighlightState(
+      {
+        surah: 1,
+        ayah: 2,
+        wordIndex: 1,
+        confidence: 0.85,
+        suspectedErrorIndices: state.suspectedMistakes.map((m) => m.wordIndex0),
+      },
+      1,
+      2,
+      1
+    ),
+    'suspected'
+  );
+
+  // While halted on wordIndex 1, a subsequent position event on word 3 must keep active cursor gated at 1
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 450,
+      state: 'locked',
+      observed: [{ word: { surah: 1, ayah: 2, word: 3 }, confidence: 0.91 }],
+    },
+    expectedWords,
+    { haltOnMistake: true }
+  );
+  assert.equal(state.activeWordIndex0, 1);
+
+  // Confirm mistake -> solid crimson 'error'
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'm-1',
+      timeMs: 500,
+      state: 'confirmed',
+      errorClass: 'wrong_word',
+      location: { surah: 1, ayah: 2, word: 2 },
+      expected: 'لِلَّهِ',
+      observed: 'لِلَّهَ',
+      confidence: 0.88,
+    },
+    expectedWords,
+    { haltOnMistake: true }
+  );
+  assert.equal(state.confirmedMistakes.length, 1);
+  assert.equal(state.suspectedMistakes.length, 0);
+  assert.equal(
+    getMushafWordHighlightState(
+      {
+        surah: 1,
+        ayah: 2,
+        wordIndex: 1,
+        confidence: 0.88,
+        flaggedErrorIndices: state.confirmedMistakes.map((m) => m.wordIndex0),
+      },
+      1,
+      2,
+      1
+    ),
+    'error'
+  );
+
+  // Reciter self-corrects -> resolved clears error underline, releases halt, and marks word as 'resolved'
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'm-1',
+      timeMs: 740,
+      state: 'resolved',
+      errorClass: 'wrong_word',
+      location: { surah: 1, ayah: 2, word: 2 },
+      confidence: 0.94,
+    },
+    expectedWords,
+    { haltOnMistake: true }
+  );
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.equal(state.haltedAtWordIndex0, null);
+  assert.deepEqual(state.resolvedMistakeIndices, [1]);
+  assert.equal(
+    getMushafWordHighlightState(
+      {
+        surah: 1,
+        ayah: 2,
+        wordIndex: 2,
+        confidence: 0.94,
+        resolvedWordIndices: state.resolvedMistakeIndices,
+      },
+      1,
+      2,
+      1
+    ),
+    'resolved'
+  );
+
+  // 3. False-positive dismissal clears confirmed mistake & releases halt
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'checker',
+      id: 'm-2',
+      timeMs: 900,
+      state: 'confirmed',
+      errorClass: 'omitted_word',
+      location: { surah: 1, ayah: 2, word: 4 },
+      expected: 'الْعَالَمِينَ',
+      confidence: 0.81,
+    },
+    expectedWords,
+    { haltOnMistake: true }
+  );
+  assert.equal(state.confirmedMistakes.length, 1);
+  assert.equal(state.haltedAtWordIndex0, 3);
+
+  state = dismissTilawaMistake(state, 'm-2');
+  assert.equal(state.confirmedMistakes.length, 0);
+  assert.equal(state.haltedAtWordIndex0, null);
+  assert.ok(state.dismissedMistakeIds.includes('m-2'));
+
+  useEngineSettingsStore.getState().resetEngineSettings();
 });

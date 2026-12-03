@@ -44,6 +44,7 @@ import {
   startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
 } from '@/lib/audio/tilawaEngine';
@@ -57,10 +58,16 @@ import {
   evaluateRecitationTake,
   createInitialTilawaTrackingState,
   applyTilawaEvent,
+  dismissTilawaMistake,
   type TilawaSessionTrackingState,
+  type TilawaTrackedMistake,
   type TilawaEventLike,
   type TajweedWeaknessAction,
 } from '@/lib/audio/unifiedRecitationEvaluator';
+import {
+  useEngineSettingsStore,
+  getEngineSettingsSnapshot,
+} from '@/lib/stores/engineSettingsStore';
 import { MUTASHABIHAT_ENTRIES } from '@/data/mutashabihat';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import type { Ayah } from '@/types/quran';
@@ -123,6 +130,16 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [qariSpeed, setQariSpeed] = useState<0.75 | 1 | 1.25>(1);
   const [qariLoopCount, setQariLoopCount] = useState<1 | 3 | 999>(1);
   const [strictTajweedOverlay, setStrictTajweedOverlay] = useState(false);
+  const {
+    instantMistakeMode,
+    haltOnMistake,
+    applyInstantMistakePreset,
+    setEngineSetting,
+  } = useEngineSettingsStore();
+  const [liveSuspectedIndices, setLiveSuspectedIndices] = useState<number[]>([]);
+  const [liveConfirmedMistakes, setLiveConfirmedMistakes] = useState<TilawaTrackedMistake[]>([]);
+  const [liveResolvedIndices, setLiveResolvedIndices] = useState<number[]>([]);
+  const [haltedWordIndex0, setHaltedWordIndex0] = useState<number | null>(null);
   const [takeAudioUrl, setTakeAudioUrl] = useState<string | null>(null);
   const [takeDurationSec, setTakeDurationSec] = useState<number>(0);
   const [isPlayingTake, setIsPlayingTake] = useState(false);
@@ -180,6 +197,11 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     setOnnxTranscript('');
     setFlaggedWeakness(null);
     setVerifiedAgainstQari(false);
+    setLiveSuspectedIndices([]);
+    setLiveConfirmedMistakes([]);
+    setLiveResolvedIndices([]);
+    setHaltedWordIndex0(null);
+    tilawaTrackRef.current = createInitialTilawaTrackingState();
     revokeTakeAudioUrl();
   }, [revokeTakeAudioUrl]);
 
@@ -342,6 +364,10 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     setOnnxTranscript('');
     pcmChunksRef.current = [];
     tilawaTrackRef.current = createInitialTilawaTrackingState();
+    setLiveSuspectedIndices([]);
+    setLiveConfirmedMistakes([]);
+    setLiveResolvedIndices([]);
+    setHaltedWordIndex0(null);
     stopQariPlayback();
     setIsPlayingQari(false);
 
@@ -387,14 +413,34 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             if (ev.type === 'position') {
               tilawaLostTrackerRef.current.observeState(ev.state);
             }
+            const engineFlags = getEngineSettingsSnapshot();
             const nextState = applyTilawaEvent(
               tilawaTrackRef.current,
               ev as unknown as TilawaEventLike,
-              words
+              words,
+              { haltOnMistake: engineFlags.haltOnMistake }
             );
             tilawaTrackRef.current = nextState;
             const errIndices = nextState.confirmedMistakes.map((m) => m.wordIndex0);
-            forwardTilawaPositionToStore(ev, errIndices);
+            const suspectedIndices = nextState.suspectedMistakes.map((m) => m.wordIndex0);
+            setLiveSuspectedIndices(suspectedIndices);
+            setLiveConfirmedMistakes(nextState.confirmedMistakes);
+            setLiveResolvedIndices(nextState.resolvedMistakeIndices);
+            setHaltedWordIndex0(nextState.haltedAtWordIndex0);
+            if (ev.type === 'checker') {
+              const chkEv = ev as { state?: string };
+              if (
+                engineFlags.instantMistakeMode &&
+                (chkEv.state === 'suspected' || chkEv.state === 'confirmed')
+              ) {
+                triggerMistakeCue();
+              }
+            }
+            forwardTilawaPositionToStore(ev, errIndices, {
+              suspectedErrorIndices: suspectedIndices,
+              resolvedWordIndices: nextState.resolvedMistakeIndices,
+              haltedWordIndex: nextState.haltedAtWordIndex0,
+            });
             if (ev.type === 'position') {
               if (finalWordCommitTimerRef.current) {
                 clearTimeout(finalWordCommitTimerRef.current);
@@ -1079,18 +1125,42 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px]">
           <span className="text-[var(--ink-secondary)]">
-            Hifz Mode: <strong>Pure Recall</strong> (skips &amp; letter swaps only · press{' '}
+            Hifz Mode: <strong>{instantMistakeMode ? 'Instant Mistake (<200ms)' : 'Pure Recall'}</strong> (skips &amp; letter swaps only · press{' '}
             <code>Space</code> for 1.5s Flash-Peek)
           </span>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={strictTajweedOverlay}
-              onChange={(e) => setStrictTajweedOverlay(e.target.checked)}
-              className="accent-[#236B4E]"
-            />
-            <span>Strict Tajweed Overlay: {strictTajweedOverlay ? 'ON' : 'OFF by default'}</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={instantMistakeMode}
+                onChange={(e) => applyInstantMistakePreset(e.target.checked)}
+                className="accent-[#A8382B]"
+              />
+              <span className={instantMistakeMode ? 'text-[#A8382B] font-semibold' : ''}>
+                Instant Mistake Mode: {instantMistakeMode ? 'ON' : 'OFF'}
+              </span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={haltOnMistake}
+                onChange={(e) => setEngineSetting('haltOnMistake', e.target.checked)}
+                className="accent-[#D97706]"
+              />
+              <span className={haltOnMistake ? 'text-[#B45309] font-semibold' : ''}>
+                Halt Until Fixed: {haltOnMistake ? 'ON' : 'OFF'}
+              </span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={strictTajweedOverlay}
+                onChange={(e) => setStrictTajweedOverlay(e.target.checked)}
+                className="accent-[#236B4E]"
+              />
+              <span>Strict Tajweed Overlay: {strictTajweedOverlay ? 'ON' : 'OFF by default'}</span>
+            </label>
+          </div>
         </div>
 
         {/* Opt-In Browser-Local Quran ONNX ASR */}
@@ -1146,6 +1216,10 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                 level === 'pure_blind' && isListening && !verifiedAgainstQari ? 'pure_blind' : level;
               const disp = formatWordForBlindMode(w, idx, effectiveLevel, revealedSet, peekedSet);
               const token = alignmentResult?.tokens[idx];
+              const liveConfirmed = liveConfirmedMistakes.find((m) => m.wordIndex0 === idx);
+              const isLiveSuspected = liveSuspectedIndices.includes(idx) && !liveConfirmed;
+              const isLiveResolved = liveResolvedIndices.includes(idx) && !liveConfirmed && !isLiveSuspected;
+              const isHaltedHere = haltedWordIndex0 === idx;
               const isErrorAfterTake = !isListening && token && (token.status === 'substituted' || token.status === 'skipped');
               const canPlaySlice = Boolean(isErrorAfterTake && takeAudioUrl);
               return (
@@ -1156,9 +1230,12 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                     onClick={() => canPlaySlice && handlePlayWordMistakeSlice(idx)}
                     title={canPlaySlice ? 'Click to replay 2s slice of this word from your take' : undefined}
                     className={cn(
-                      'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors',
-                      isErrorAfterTake
-                        ? 'border-[#A8382B] text-[#A8382B] bg-[#A8382B]/10 hover:bg-[#A8382B]/20 cursor-pointer'
+                      'font-quran text-2xl sm:text-3xl leading-[2.2] px-2 py-0.5 rounded-[3px] border-b-2 transition-colors relative',
+                      isHaltedHere ? 'ring-2 ring-[#D97706]/50' : '',
+                      liveConfirmed || isErrorAfterTake
+                        ? 'border-[#A8382B] text-[#A8382B] bg-[#A8382B]/15 hover:bg-[#A8382B]/20 cursor-pointer'
+                        : isLiveSuspected
+                        ? 'border-[#D97706] text-[#B45309] bg-[#D97706]/15'
                         : disp.isPeeked
                         ? 'border-[#B57C24] text-[#B57C24] bg-[#B57C24]/10'
                         : disp.isRevealed
@@ -1166,9 +1243,21 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                         : 'border-dashed border-[var(--border-hairline)] text-[var(--ink-muted)]'
                     )}
                   >
-                    {isErrorAfterTake || verifiedAgainstQari ? w : disp.displayText}
+                    {isLiveResolved && (
+                      <span
+                        title="Corrected"
+                        aria-label="Corrected"
+                        className="inline-block w-1.5 h-1.5 rounded-full bg-[#236B4E] mr-1 align-middle"
+                      />
+                    )}
+                    {liveConfirmed || isErrorAfterTake || verifiedAgainstQari ? w : disp.displayText}
                   </button>
-                  {isErrorAfterTake && (
+                  {liveConfirmed && (
+                    <span dir="ltr" className="font-mono text-[9px] px-1.5 py-0.5 bg-[#A8382B]/10 text-[#A8382B] rounded-[2px]">
+                      Expected {liveConfirmed.expectedWord} · Heard {liveConfirmed.observed ?? liveConfirmed.errorClass}
+                    </span>
+                  )}
+                  {!liveConfirmed && isErrorAfterTake && (
                     <span dir="ltr" className="font-mono text-[9px] text-[#A8382B]">
                       {token.status === 'substituted' ? `Heard: ${token.spokenWord}` : 'Skipped'}
                       {canPlaySlice ? ' · 2s ▸' : ''}
@@ -1178,6 +1267,41 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               );
             })}
           </div>
+
+          {/* Mistake History & 1-Click Dismiss False Positive */}
+          {liveConfirmedMistakes.length > 0 && (
+            <div dir="ltr" className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
+                Mistake History ({liveConfirmedMistakes.length})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {liveConfirmedMistakes.map((m) => (
+                  <div
+                    key={m.id}
+                    className="inline-flex items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] font-mono text-[11px]"
+                  >
+                    <span className="text-[#A8382B] font-semibold">W{m.wordIndex0 + 1}</span>
+                    <span dir="rtl" lang="ar">
+                      Expected {m.expectedWord} · Heard {m.observed ?? m.errorClass}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = dismissTilawaMistake(tilawaTrackRef.current, m.id);
+                        tilawaTrackRef.current = next;
+                        setLiveConfirmedMistakes(next.confirmedMistakes);
+                        setLiveSuspectedIndices(next.suspectedMistakes.map((x) => x.wordIndex0));
+                        setHaltedWordIndex0(next.haltedAtWordIndex0);
+                      }}
+                      className="px-1.5 py-0.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[2px] text-[10px] hover:border-[#236B4E]"
+                    >
+                      Dismiss False Positive
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {onnxTranscript && (
             <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">

@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { useQuranStore, type QuranFontSize, type DisplayMode } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
+import { useEngineSettingsStore } from '@/lib/stores/engineSettingsStore';
 import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
@@ -77,10 +78,19 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     currentAyah: audioCurrentAyah,
     currentSurah: audioCurrentSurah,
     liveRecitedWord,
+    sessionMistakes,
+    dismissSessionMistake,
     isPlaying,
     play,
     setCurrentTrack,
   } = useAudioStore();
+
+  const {
+    instantMistakeMode,
+    haltOnMistake,
+    applyInstantMistakePreset,
+    setEngineSetting,
+  } = useEngineSettingsStore();
 
   const [activeAyahFocusIndex, setActiveAyahFocusIndex] = useState<number>(1);
   const [fsrsDeck, setFsrsDeck] = useState<FsrsDeckState>(() => buildInitialFsrsDeck(0));
@@ -311,6 +321,34 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
               Translation: {showTranslation ? 'On' : 'Off'}
             </button>
 
+            {/* Instant Mistake Mode Toggle */}
+            <button
+              type="button"
+              onClick={() => applyInstantMistakePreset(!instantMistakeMode)}
+              className={`px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
+                instantMistakeMode
+                  ? 'border-[#A8382B] bg-[#A8382B]/10 text-[#A8382B]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
+              }`}
+              title="Ultra-low-latency (<200ms) word & Tashkeel error detection; mutes secondary Madd/Ghunnah duration coaching"
+            >
+              Instant Mistake: {instantMistakeMode ? 'On' : 'Off'}
+            </button>
+
+            {/* Halt Until Mistake Fixed Toggle */}
+            <button
+              type="button"
+              onClick={() => setEngineSetting('haltOnMistake', !haltOnMistake)}
+              className={`px-2.5 py-1 border rounded-[2px] font-mono text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
+                haltOnMistake
+                  ? 'border-[#D97706] bg-[#D97706]/10 text-[#B45309] dark:text-[#FBBF24]'
+                  : 'border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#635E56] dark:text-[#968E82]'
+              }`}
+              title="Hold active cursor on flagged word until repeated cleanly"
+            >
+              Halt Until Fixed: {haltOnMistake ? 'On' : 'Off'}
+            </button>
+
             <Link
               href={`/learn?tab=hifz&surah=${surahNumber}&ayah=${activeAyahFocusIndex}`}
               className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] text-[#236B4E] rounded-[2px] font-mono text-[10px] uppercase tracking-wider hover:border-[#236B4E]"
@@ -319,6 +357,45 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
             </Link>
           </div>
         </div>
+
+        {/* Live Instant Mistake History */}
+        {sessionMistakes.length > 0 && (
+          <div
+            dir="ltr"
+            className="mb-6 p-3 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] space-y-2"
+          >
+            <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
+              <span>Mistake History ({sessionMistakes.length})</span>
+              {haltOnMistake && liveRecitedWord?.haltedWordIndex !== null && liveRecitedWord?.haltedWordIndex !== undefined && (
+                <span className="px-1.5 py-0.5 bg-[#D97706]/15 text-[#B45309] rounded-[2px]">
+                  Halted on Word {liveRecitedWord.haltedWordIndex + 1}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {sessionMistakes.map((m) => (
+                <div
+                  key={m.id}
+                  className="inline-flex items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#F6F3EC] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
+                >
+                  <span className="text-[#A8382B] font-semibold">
+                    {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
+                  </span>
+                  <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
+                    Expected {m.expectedWord} · Heard {m.observedWord || m.errorClass}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => dismissSessionMistake(m.id)}
+                    className="px-1.5 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] cursor-pointer"
+                  >
+                    Dismiss False Positive
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Traditional Surah Unwan (Illuminated Header) */}
         <SurahHeader surah={surah} showBismillah={surah.number !== 1 && surah.number !== 9} />

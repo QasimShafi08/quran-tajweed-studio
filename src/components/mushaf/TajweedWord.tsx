@@ -91,9 +91,13 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
           isAyahActive ? 'font-medium' : ''
         } ${
           highlightState === 'error'
-            ? 'border-b-2 border-[#A8382B] bg-[#A8382B]/15 text-[#A8382B]'
+            ? 'border-b-2 border-[#A8382B] bg-[#A8382B]/20 text-[#A8382B]'
+            : highlightState === 'suspected'
+            ? 'border-b-2 border-[#D97706] bg-[#D97706]/15 text-[#B45309] dark:text-[#FBBF24]'
             : highlightState === 'active'
             ? 'border-b-2 border-[#236B4E] bg-[#B57C24]/20 text-[#181715] dark:text-[#FAF8F2]'
+            : highlightState === 'resolved'
+            ? 'text-[#236B4E] border-b border-dotted border-[#236B4E]/60'
             : highlightState === 'recited'
             ? 'text-[#236B4E]/85 dark:text-[#6EE7B7]/85'
             : ''
@@ -108,6 +112,13 @@ export const TajweedWord: React.FC<TajweedWordProps> = ({
         }`}
         aria-haspopup="dialog"
       >
+        {highlightState === 'resolved' && (
+          <span
+            title="Corrected"
+            aria-label="Corrected"
+            className="inline-block w-1.5 h-1.5 rounded-full bg-[#236B4E] mr-1 align-middle"
+          />
+        )}
         {showTajweed && segments.length > 0 ? (
           segments.map((seg, sIdx) => (
             <span

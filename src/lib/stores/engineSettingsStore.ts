@@ -17,6 +17,8 @@ export interface EngineSettingsFlags {
   qariPaceGhostEnabled: boolean;
   maqamContourEnabled: boolean;
   hifzSyllableFallbackEnabled: boolean;
+  instantMistakeMode: boolean;
+  haltOnMistake: boolean;
 }
 
 export type EngineSettingKey = keyof EngineSettingsFlags;
@@ -30,6 +32,8 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettingsFlags = {
   qariPaceGhostEnabled: true,
   maqamContourEnabled: true,
   hifzSyllableFallbackEnabled: true,
+  instantMistakeMode: false,
+  haltOnMistake: false,
 };
 
 export function loadEngineSettingsFromStorage(): EngineSettingsFlags {
@@ -58,7 +62,23 @@ function saveEngineSettingsToStorage(settings: EngineSettingsFlags): void {
 
 export interface EngineSettingsStoreState extends EngineSettingsFlags {
   setEngineSetting: (key: EngineSettingKey, value: boolean) => void;
+  applyInstantMistakePreset: (enabled: boolean) => void;
   resetEngineSettings: () => void;
+}
+
+function pickFlags(state: EngineSettingsFlags): EngineSettingsFlags {
+  return {
+    preDspEnabled: state.preDspEnabled,
+    tilawaNeuralEnabled: state.tilawaNeuralEnabled,
+    tajweedDspEnabled: state.tajweedDspEnabled,
+    postTakeHarakahEnabled: state.postTakeHarakahEnabled,
+    selfCorrectionRetractionEnabled: state.selfCorrectionRetractionEnabled,
+    qariPaceGhostEnabled: state.qariPaceGhostEnabled,
+    maqamContourEnabled: state.maqamContourEnabled,
+    hifzSyllableFallbackEnabled: state.hifzSyllableFallbackEnabled,
+    instantMistakeMode: state.instantMistakeMode,
+    haltOnMistake: state.haltOnMistake,
+  };
 }
 
 export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => ({
@@ -67,18 +87,32 @@ export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => 
   setEngineSetting: (key, value) =>
     set((state) => {
       const next: EngineSettingsFlags = {
-        preDspEnabled: state.preDspEnabled,
-        tilawaNeuralEnabled: state.tilawaNeuralEnabled,
-        tajweedDspEnabled: state.tajweedDspEnabled,
-        postTakeHarakahEnabled: state.postTakeHarakahEnabled,
-        selfCorrectionRetractionEnabled: state.selfCorrectionRetractionEnabled,
-        qariPaceGhostEnabled: state.qariPaceGhostEnabled,
-        maqamContourEnabled: state.maqamContourEnabled,
-        hifzSyllableFallbackEnabled: state.hifzSyllableFallbackEnabled,
+        ...pickFlags(state),
         [key]: value,
       };
       saveEngineSettingsToStorage(next);
       return { [key]: value };
+    }),
+
+  applyInstantMistakePreset: (enabled) =>
+    set((state) => {
+      const next: EngineSettingsFlags = enabled
+        ? {
+            ...pickFlags(state),
+            instantMistakeMode: true,
+            tilawaNeuralEnabled: true,
+            selfCorrectionRetractionEnabled: true,
+            tajweedDspEnabled: false,
+            postTakeHarakahEnabled: false,
+          }
+        : {
+            ...pickFlags(state),
+            instantMistakeMode: false,
+            tajweedDspEnabled: true,
+            postTakeHarakahEnabled: true,
+          };
+      saveEngineSettingsToStorage(next);
+      return next;
     }),
 
   resetEngineSettings: () => {
@@ -89,15 +123,5 @@ export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => 
 }));
 
 export function getEngineSettingsSnapshot(): EngineSettingsFlags {
-  const s = useEngineSettingsStore.getState();
-  return {
-    preDspEnabled: s.preDspEnabled,
-    tilawaNeuralEnabled: s.tilawaNeuralEnabled,
-    tajweedDspEnabled: s.tajweedDspEnabled,
-    postTakeHarakahEnabled: s.postTakeHarakahEnabled,
-    selfCorrectionRetractionEnabled: s.selfCorrectionRetractionEnabled,
-    qariPaceGhostEnabled: s.qariPaceGhostEnabled,
-    maqamContourEnabled: s.maqamContourEnabled,
-    hifzSyllableFallbackEnabled: s.hifzSyllableFallbackEnabled,
-  };
+  return pickFlags(useEngineSettingsStore.getState());
 }

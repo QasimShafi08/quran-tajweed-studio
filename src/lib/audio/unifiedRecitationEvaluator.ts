@@ -379,9 +379,12 @@ export interface LiveRecitedWordLike {
   wordIndex: number;
   confidence: number;
   flaggedErrorIndices?: number[];
+  suspectedErrorIndices?: number[];
+  resolvedWordIndices?: number[];
+  haltedWordIndex?: number | null;
 }
 
-export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
+export type MushafWordHighlightState = 'active' | 'recited' | 'suspected' | 'error' | 'resolved' | 'idle';
 
 /**
  * Clamps an ayah number strictly to `[1, maxAyahCount]` so navigating between
@@ -438,7 +441,9 @@ export function getMushafWordHighlightState(
   if (!liveRecitedWord || liveRecitedWord.surah !== surahNumber) return 'idle';
   if (liveRecitedWord.ayah === ayahNumber) {
     if (liveRecitedWord.flaggedErrorIndices?.includes(wordIndex)) return 'error';
+    if (liveRecitedWord.suspectedErrorIndices?.includes(wordIndex)) return 'suspected';
     if (wordIndex === liveRecitedWord.wordIndex) return 'active';
+    if (liveRecitedWord.resolvedWordIndices?.includes(wordIndex)) return 'resolved';
     if (wordIndex < liveRecitedWord.wordIndex) return 'recited';
     return 'idle';
   }
@@ -453,7 +458,11 @@ export interface TilawaSessionTrackingState {
   unlockedWordIndices: number[];
   wordTimeSpansMs: Record<number, { startMs: number; endMs: number }>;
   mistakesById: Record<string, TilawaTrackedMistake>;
+  suspectedMistakes: TilawaTrackedMistake[];
   confirmedMistakes: TilawaTrackedMistake[];
+  resolvedMistakeIndices: number[];
+  haltedAtWordIndex0: number | null;
+  dismissedMistakeIds: string[];
 }
 
 export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
@@ -464,7 +473,11 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
     unlockedWordIndices: [],
     wordTimeSpansMs: {},
     mistakesById: {},
+    suspectedMistakes: [],
     confirmedMistakes: [],
+    resolvedMistakeIndices: [],
+    haltedAtWordIndex0: null,
+    dismissedMistakeIds: [],
   };
 }
 
@@ -479,19 +492,23 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
 export function applyTilawaEvent(
   prev: TilawaSessionTrackingState,
   event: TilawaEventLike,
-  expectedWords: string[] = []
+  expectedWords: string[] = [],
+  options?: { haltOnMistake?: boolean }
 ): TilawaSessionTrackingState {
   if (!event || typeof event !== 'object') return prev;
+  const haltOnMistake = Boolean(options?.haltOnMistake);
 
   if (event.type === 'position') {
     const pos = event as TilawaPositionEventLike;
     const top = pos.observed?.[0]?.word ?? null;
-    const idx0 = top ? Math.max(0, top.word - 1) : prev.activeWordIndex0;
+    const rawIdx0 = top ? Math.max(0, top.word - 1) : prev.activeWordIndex0;
+    const isHalted = haltOnMistake && prev.haltedAtWordIndex0 !== null;
+    const idx0 = isHalted ? prev.haltedAtWordIndex0 : rawIdx0;
     const nextSpans = { ...prev.wordTimeSpansMs };
 
-    if (idx0 !== null) {
-      const existing = nextSpans[idx0];
-      nextSpans[idx0] = existing
+    if (rawIdx0 !== null) {
+      const existing = nextSpans[rawIdx0];
+      nextSpans[rawIdx0] = existing
         ? { startMs: existing.startMs, endMs: Math.max(existing.endMs, pos.timeMs) }
         : { startMs: pos.timeMs, endMs: pos.timeMs };
     }
@@ -499,18 +516,19 @@ export function applyTilawaEvent(
     const unlockedSet = new Set(prev.unlockedWordIndices);
     const topConfidence = pos.observed?.[0]?.confidence ?? 0;
     if (
-      idx0 !== null &&
+      rawIdx0 !== null &&
+      (!isHalted || rawIdx0 <= (prev.haltedAtWordIndex0 ?? rawIdx0)) &&
       (pos.state === 'locked' ||
         pos.state === 'ambiguous' ||
         (pos.state === 'acquiring' && topConfidence >= 0.45))
     ) {
-      unlockedSet.add(idx0);
+      unlockedSet.add(rawIdx0);
     }
 
     return {
       ...prev,
       trackerState: pos.state,
-      activeWordRef: top ?? prev.activeWordRef,
+      activeWordRef: isHalted ? prev.activeWordRef : top ?? prev.activeWordRef,
       activeWordIndex0: idx0,
       unlockedWordIndices: Array.from(unlockedSet).sort((a, b) => a - b),
       wordTimeSpansMs: nextSpans,
@@ -519,15 +537,29 @@ export function applyTilawaEvent(
 
   if (event.type === 'checker') {
     const chk = event as TilawaCheckerEventLike;
+    if (prev.dismissedMistakeIds.includes(chk.id)) {
+      return prev;
+    }
+
     const nextMistakes = { ...prev.mistakesById };
+    const resolvedSet = new Set(prev.resolvedMistakeIndices);
+    const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
+    let nextHalted = prev.haltedAtWordIndex0;
 
     if (chk.state === 'resolved') {
       // Reciter self-corrected: automatically unmark when retraction is enabled
-      if (getEngineSettingsSnapshot().selfCorrectionRetractionEnabled) {
+      const settings = getEngineSettingsSnapshot();
+      if (settings.selfCorrectionRetractionEnabled || settings.instantMistakeMode) {
         delete nextMistakes[chk.id];
+        resolvedSet.add(wordIndex0);
+      }
+      if (nextHalted === wordIndex0) {
+        const remaining = Object.values(nextMistakes).find(
+          (m) => m.state === 'suspected' || m.state === 'confirmed'
+        );
+        nextHalted = remaining ? remaining.wordIndex0 : null;
       }
     } else {
-      const wordIndex0 = Math.max(0, (chk.location?.word ?? 1) - 1);
       const expectedWord = expectedWords[wordIndex0] ?? chk.expected ?? '';
       let letterDiff: LahnJaliLetterDiff | null = null;
 
@@ -560,17 +592,64 @@ export function applyTilawaEvent(
         timeMs: chk.timeMs,
         confidence: chk.confidence,
       };
+      resolvedSet.delete(wordIndex0);
+      if (haltOnMistake && (chk.state === 'suspected' || chk.state === 'confirmed')) {
+        nextHalted = prev.haltedAtWordIndex0 ?? wordIndex0;
+      }
     }
 
-    const confirmedMistakes = Object.values(nextMistakes).filter((m) => m.state === 'confirmed');
+    const allMistakes = Object.values(nextMistakes);
+    const suspectedMistakes = allMistakes.filter((m) => m.state === 'suspected');
+    const confirmedMistakes = allMistakes.filter((m) => m.state === 'confirmed');
     return {
       ...prev,
       mistakesById: nextMistakes,
+      suspectedMistakes,
       confirmedMistakes,
+      resolvedMistakeIndices: Array.from(resolvedSet).sort((a, b) => a - b),
+      haltedAtWordIndex0: haltOnMistake ? nextHalted : null,
+      activeWordIndex0: haltOnMistake && nextHalted !== null ? nextHalted : prev.activeWordIndex0,
     };
   }
 
   return prev;
+}
+
+/**
+ * Dismisses a false-positive Tilawa mistake by ID, clearing any active error
+ * underline and releasing `haltedAtWordIndex0` if that word has no other errors.
+ */
+export function dismissTilawaMistake(
+  prev: TilawaSessionTrackingState,
+  mistakeId: string
+): TilawaSessionTrackingState {
+  const existing = prev.mistakesById[mistakeId];
+  const nextMistakes = { ...prev.mistakesById };
+  delete nextMistakes[mistakeId];
+
+  const dismissedSet = new Set(prev.dismissedMistakeIds);
+  dismissedSet.add(mistakeId);
+
+  const allMistakes = Object.values(nextMistakes);
+  const suspectedMistakes = allMistakes.filter((m) => m.state === 'suspected');
+  const confirmedMistakes = allMistakes.filter((m) => m.state === 'confirmed');
+
+  let nextHalted = prev.haltedAtWordIndex0;
+  if (existing && nextHalted === existing.wordIndex0) {
+    const remaining = allMistakes.find(
+      (m) => m.state === 'suspected' || m.state === 'confirmed'
+    );
+    nextHalted = remaining ? remaining.wordIndex0 : null;
+  }
+
+  return {
+    ...prev,
+    mistakesById: nextMistakes,
+    suspectedMistakes,
+    confirmedMistakes,
+    haltedAtWordIndex0: nextHalted,
+    dismissedMistakeIds: Array.from(dismissedSet),
+  };
 }
 
 export interface WindowedWordTelemetrySummary {

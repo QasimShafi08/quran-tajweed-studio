@@ -19,9 +19,23 @@ export interface LiveRecitedWord {
   wordIndex: number; // 0-based within ayah
   confidence: number;
   flaggedErrorIndices?: number[];
+  suspectedErrorIndices?: number[];
+  resolvedWordIndices?: number[];
+  haltedWordIndex?: number | null;
 }
 
-export type MushafWordHighlightState = 'active' | 'recited' | 'error' | 'idle';
+export interface SessionMistakeEntry {
+  id: string;
+  surah: number;
+  ayah: number;
+  wordIndex0: number;
+  expectedWord: string;
+  observedWord?: string;
+  errorClass: string;
+  state: 'suspected' | 'confirmed' | 'resolved' | 'uncertain';
+}
+
+export type MushafWordHighlightState = 'active' | 'recited' | 'suspected' | 'error' | 'resolved' | 'idle';
 
 export function getMushafWordHighlightState(
   liveRecitedWord: LiveRecitedWord | null,
@@ -32,7 +46,9 @@ export function getMushafWordHighlightState(
   if (!liveRecitedWord || liveRecitedWord.surah !== surahNumber) return 'idle';
   if (liveRecitedWord.ayah === ayahNumber) {
     if (liveRecitedWord.flaggedErrorIndices?.includes(wordIndex)) return 'error';
+    if (liveRecitedWord.suspectedErrorIndices?.includes(wordIndex)) return 'suspected';
     if (wordIndex === liveRecitedWord.wordIndex) return 'active';
+    if (liveRecitedWord.resolvedWordIndices?.includes(wordIndex)) return 'resolved';
     if (wordIndex < liveRecitedWord.wordIndex) return 'recited';
     return 'idle';
   }
@@ -69,6 +85,8 @@ export interface AudioState {
   detectedUserMaqam: MaqamIdentificationResult | null;
   maqamMatchPct: number | null;
   liveRecitedWord: LiveRecitedWord | null;
+  sessionMistakes: SessionMistakeEntry[];
+  dismissedMistakeIds: string[];
 
   // Actions
   play: () => void;
@@ -91,6 +109,9 @@ export interface AudioState {
   setBuffering: (buffering: boolean) => void;
   setAutoplayBlocked: (blocked: boolean) => void;
   setLiveRecitedWord: (word: LiveRecitedWord | null) => void;
+  setSessionMistakes: (mistakes: SessionMistakeEntry[]) => void;
+  dismissSessionMistake: (id: string) => void;
+  clearSessionMistakes: () => void;
   setLiveMaqamTelemetry: (payload: {
     refMaqam?: MaqamIdentificationResult | null;
     userMaqam?: MaqamIdentificationResult | null;
@@ -130,6 +151,8 @@ export const useAudioStore = create<AudioState>()(
       detectedUserMaqam: null,
       maqamMatchPct: null,
       liveRecitedWord: null,
+      sessionMistakes: [],
+      dismissedMistakeIds: [],
 
       play: () => set({ isPlaying: true, userPaused: false, autoplayBlocked: false }),
       pause: () => set({ isPlaying: false, userPaused: true }),
@@ -214,6 +237,38 @@ export const useAudioStore = create<AudioState>()(
       setBuffering: (buffering) => set({ isBuffering: buffering }),
       setAutoplayBlocked: (blocked) => set({ autoplayBlocked: blocked }),
       setLiveRecitedWord: (liveRecitedWord) => set({ liveRecitedWord }),
+      setSessionMistakes: (sessionMistakes) => set({ sessionMistakes }),
+      dismissSessionMistake: (id) =>
+        set((state) => {
+          const target = state.sessionMistakes.find((m) => m.id === id);
+          const nextMistakes = state.sessionMistakes.filter((m) => m.id !== id);
+          const nextDismissed = state.dismissedMistakeIds.includes(id)
+            ? state.dismissedMistakeIds
+            : [...state.dismissedMistakeIds, id];
+          let nextLive = state.liveRecitedWord;
+          if (nextLive && target && nextLive.ayah === target.ayah) {
+            const remainingForAyah = nextMistakes.filter((m) => m.ayah === target.ayah);
+            nextLive = {
+              ...nextLive,
+              flaggedErrorIndices: remainingForAyah
+                .filter((m) => m.state === 'confirmed')
+                .map((m) => m.wordIndex0),
+              suspectedErrorIndices: remainingForAyah
+                .filter((m) => m.state === 'suspected')
+                .map((m) => m.wordIndex0),
+              haltedWordIndex:
+                nextLive.haltedWordIndex === target.wordIndex0
+                  ? remainingForAyah[0]?.wordIndex0 ?? null
+                  : nextLive.haltedWordIndex,
+            };
+          }
+          return {
+            sessionMistakes: nextMistakes,
+            dismissedMistakeIds: nextDismissed,
+            liveRecitedWord: nextLive,
+          };
+        }),
+      clearSessionMistakes: () => set({ sessionMistakes: [], dismissedMistakeIds: [] }),
 
       setLiveMaqamTelemetry: (payload) =>
         set((state) => ({

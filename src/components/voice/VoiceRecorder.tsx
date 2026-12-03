@@ -53,6 +53,7 @@ import {
   startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
 } from '@/lib/audio/tilawaEngine';
@@ -63,6 +64,7 @@ import {
   type TilawaSessionTrackingState,
   type TilawaEventLike,
 } from '@/lib/audio/unifiedRecitationEvaluator';
+import { getEngineSettingsSnapshot } from '@/lib/stores/engineSettingsStore';
 import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
 import {
   estimateAyahWordTimings,
@@ -913,22 +915,62 @@ export function VoiceRecorder({
                         onNavigateAyah(top.ayah);
                       }
                     }
+                    const engineFlags = getEngineSettingsSnapshot();
+                    const audioState = useAudioStore.getState();
+                    let baseTrack = tilawaTrackRef.current;
+                    if (audioState.dismissedMistakeIds.length > baseTrack.dismissedMistakeIds.length) {
+                      baseTrack = {
+                        ...baseTrack,
+                        dismissedMistakeIds: audioState.dismissedMistakeIds,
+                      };
+                    }
                     const next = applyTilawaEvent(
-                      tilawaTrackRef.current,
+                      baseTrack,
                       ev as unknown as TilawaEventLike,
-                      curWords
+                      curWords,
+                      { haltOnMistake: engineFlags.haltOnMistake }
                     );
                     tilawaTrackRef.current = next;
                     const errIndices = next.confirmedMistakes.map((m) => m.wordIndex0);
-                    forwardTilawaPositionToStore(ev, errIndices);
-                    if (ev.type === 'checker' && next.activeWordIndex0 !== null) {
-                      useAudioStore.getState().setLiveRecitedWord({
-                        surah: surahNumber,
-                        ayah: curAyah,
-                        wordIndex: next.activeWordIndex0,
-                        confidence: 0.9,
-                        flaggedErrorIndices: errIndices,
-                      });
+                    const suspectedIndices = next.suspectedMistakes.map((m) => m.wordIndex0);
+                    const resolvedIndices = next.resolvedMistakeIndices;
+                    forwardTilawaPositionToStore(ev, errIndices, {
+                      suspectedErrorIndices: suspectedIndices,
+                      resolvedWordIndices: resolvedIndices,
+                      haltedWordIndex: next.haltedAtWordIndex0,
+                    });
+                    if (ev.type === 'checker') {
+                      const chkEv = ev as { state?: string };
+                      if (
+                        engineFlags.instantMistakeMode &&
+                        (chkEv.state === 'suspected' || chkEv.state === 'confirmed')
+                      ) {
+                        triggerMistakeCue();
+                      }
+                      audioState.setSessionMistakes(
+                        next.confirmedMistakes.map((m) => ({
+                          id: m.id,
+                          surah: m.location?.surah ?? surahNumber,
+                          ayah: m.location?.ayah ?? curAyah,
+                          wordIndex0: m.wordIndex0,
+                          expectedWord: m.expectedWord,
+                          observedWord: m.observed,
+                          errorClass: m.errorClass,
+                          state: m.state,
+                        }))
+                      );
+                      if (next.activeWordIndex0 !== null) {
+                        audioState.setLiveRecitedWord({
+                          surah: surahNumber,
+                          ayah: curAyah,
+                          wordIndex: next.activeWordIndex0,
+                          confidence: 0.9,
+                          flaggedErrorIndices: errIndices,
+                          suspectedErrorIndices: suspectedIndices,
+                          resolvedWordIndices: resolvedIndices,
+                          haltedWordIndex: next.haltedAtWordIndex0,
+                        });
+                      }
                     }
                     if (next.activeWordIndex0 !== null) {
                       const nextCount = next.activeWordIndex0 + 1;
