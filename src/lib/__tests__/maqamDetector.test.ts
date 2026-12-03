@@ -9,6 +9,11 @@ import {
   hzToNoteName,
   selectMaqamKeyPreservingAyah,
 } from '../audio/maqamDetector';
+import {
+  computePitchComparison,
+  extractPitchContourFromPCM,
+  MIN_VOCAL_RMS,
+} from '../audio/pitchEngine';
 
 test('detectMaqamFromCentsContour classifies Bayati, Hijaz, Rast, Saba, Nahawand, Ajam & Kurd', () => {
   const cases: Array<{ expected: string; cents: number[] }> = [
@@ -71,6 +76,36 @@ test('playMaqamAyahGuide contour generates distinct Hz sequences for all 8 Maqam
   assert.equal(signatures.size, 8);
 });
 
+test('silent and sub--38 dBFS noise frames produce 0% match and 0 plotted user pitch points', () => {
+  const sr = 16000;
+  // 1.5s of quiet room hum below -38 dBFS (~0.004 RMS < 0.012589)
+  const quietNoise = new Float32Array(sr * 1.5);
+  for (let i = 0; i < quietNoise.length; i++) {
+    quietNoise[i] = Math.sin((2 * Math.PI * 160 * i) / sr) * (MIN_VOCAL_RMS * 0.35);
+  }
+  const userContour = extractPitchContourFromPCM(quietNoise, sr, 20, 45);
+  assert.equal(
+    userContour.frames.filter((f) => f.f0Hz !== null).length,
+    0
+  );
+
+  // Reference voiced Qari contour at 160 Hz (1.5s)
+  const refPcm = new Float32Array(sr * 1.5);
+  for (let i = 0; i < refPcm.length; i++) {
+    refPcm[i] = Math.sin((2 * Math.PI * 160 * i) / sr) * 0.25;
+  }
+  const refContour = extractPitchContourFromPCM(refPcm, sr, 20, 45);
+  assert.ok(refContour.frames.filter((f) => f.f0Hz !== null).length >= 12);
+
+  const cmp = computePitchComparison(userContour, refContour);
+  assert.equal(cmp.contourMatchPct, 0);
+  assert.equal(
+    cmp.aligned_user_semitones.filter((v) => v !== null).length,
+    0
+  );
+  assert.equal(cmp.detectedMaqam.label, 'No vocal recitation detected');
+});
+
 test('Bismillah Key mode generates distinct 24-TET melodies across all 8 Maqamat', () => {
   const maqamat = ['bayati', 'hijaz', 'rast', 'saba', 'nahawand', 'ajam', 'kurd', 'sikah'] as const;
   const tonicHz = 146.83;
@@ -89,4 +124,34 @@ test('Bismillah Key mode generates distinct 24-TET melodies across all 8 Maqamat
   }
 
   assert.equal(signatures.size, 8);
+});
+
+test('silent and sub--38 dBFS noise frames produce 0% match and 0 plotted user pitch points', () => {
+  const sr = 16000;
+  // 1.5s of quiet room hum below -38 dBFS (~0.004 RMS < 0.012589)
+  const quietNoise = new Float32Array(sr * 1.5);
+  for (let i = 0; i < quietNoise.length; i++) {
+    quietNoise[i] = Math.sin((2 * Math.PI * 160 * i) / sr) * (MIN_VOCAL_RMS * 0.35);
+  }
+  const userContour = extractPitchContourFromPCM(quietNoise, sr, 20, 45);
+  assert.equal(
+    userContour.frames.filter((f) => f.f0Hz !== null).length,
+    0
+  );
+
+  // Reference voiced Qari contour at 160 Hz (1.5s)
+  const refPcm = new Float32Array(sr * 1.5);
+  for (let i = 0; i < refPcm.length; i++) {
+    refPcm[i] = Math.sin((2 * Math.PI * 160 * i) / sr) * 0.25;
+  }
+  const refContour = extractPitchContourFromPCM(refPcm, sr, 20, 45);
+  assert.ok(refContour.frames.filter((f) => f.f0Hz !== null).length >= 12);
+
+  const cmp = computePitchComparison(userContour, refContour);
+  assert.equal(cmp.contourMatchPct, 0);
+  assert.equal(
+    cmp.aligned_user_semitones.filter((v) => v !== null).length,
+    0
+  );
+  assert.equal(cmp.detectedMaqam.label, 'No vocal recitation detected');
 });

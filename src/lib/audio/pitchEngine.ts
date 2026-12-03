@@ -202,6 +202,13 @@ function medianFilter3(arr: (number | null)[]): (number | null)[] {
   return out;
 }
 
+export const MIN_VOCAL_RMS_DBFS = -38;
+export const MIN_VOCAL_RMS = Math.pow(10, MIN_VOCAL_RMS_DBFS / 20); // ~0.012589
+export const MIN_YIN_CLARITY = 0.72; // cmndf <= 0.28
+export const VOCAL_F0_MIN_HZ = 75;
+export const VOCAL_F0_MAX_HZ = 480;
+export const MIN_VOICED_FRAMES_FOR_MATCH = 12;
+
 /**
  * Pure-TypeScript YIN fundamental frequency (F0) estimator operating on mono PCM samples.
  * Runs fully client-side without external DSP services or musical synthesis.
@@ -230,9 +237,10 @@ export function extractPitchContourFromPCM(
 
   const hopSamples = Math.max(64, Math.round((hopMs / 1000) * sampleRate));
   const winSamples = Math.max(256, Math.round((windowMs / 1000) * sampleRate));
-  const tauMin = Math.max(4, Math.floor(sampleRate / 520)); // ~520 Hz ceiling
-  const tauMax = Math.min(Math.floor(winSamples / 2) - 1, Math.ceil(sampleRate / 65)); // ~65 Hz floor
+  const tauMin = Math.max(4, Math.floor(sampleRate / VOCAL_F0_MAX_HZ)); // 480 Hz ceiling
+  const tauMax = Math.min(Math.floor(winSamples / 2) - 1, Math.ceil(sampleRate / VOCAL_F0_MIN_HZ)); // 75 Hz floor
   const yinThreshold = 0.16;
+  const maxFallbackCmndf = 1 - MIN_YIN_CLARITY; // 0.28 -> clarity >= 0.72
 
   const rawF0: (number | null)[] = [];
   const diff = new Float32Array(tauMax + 2);
@@ -245,7 +253,7 @@ export function extractPitchContourFromPCM(
       energy += s * s;
     }
     const rms = Math.sqrt(energy / winSamples);
-    if (rms < 0.01) {
+    if (rms < MIN_VOCAL_RMS) {
       rawF0.push(null);
       continue;
     }
@@ -289,7 +297,7 @@ export function extractPitchContourFromPCM(
           minTau = tau;
         }
       }
-      if (minVal < 0.35) bestTau = minTau;
+      if (minVal <= maxFallbackCmndf) bestTau = minTau;
     }
 
     if (bestTau <= 0) {
@@ -310,7 +318,7 @@ export function extractPitchContourFromPCM(
     }
 
     const freq = sampleRate / Math.max(tauMin, refinedTau);
-    rawF0.push(freq >= 65 && freq <= 520 ? freq : null);
+    rawF0.push(freq >= VOCAL_F0_MIN_HZ && freq <= VOCAL_F0_MAX_HZ ? freq : null);
   }
 
   const smoothedF0 = medianFilter3(rawF0);
@@ -679,15 +687,43 @@ export function computePitchComparison(
   refContour: PitchContourResult
 ): LocalPitchComparison {
   const N = 96;
-  const userTrimmed = trimOuterSilence(userContour.semitones);
+  const voicedUserCount = userContour.frames.filter((f) => f.f0Hz !== null).length;
   const refTrimmed = trimOuterSilence(refContour.semitones);
+  const rResampled = resampleNullableSeries(
+    refTrimmed.length > 0 ? refTrimmed : refContour.semitones,
+    N
+  );
+
+  // Require >= 12 valid voiced frames (>= ~0.4s) before scoring or plotting
+  // so silence / room noise never produces a phantom 87% DTW match.
+  if (voicedUserCount < MIN_VOICED_FRAMES_FOR_MATCH) {
+    const refMaqam = identifyMaqam(refContour.f0Hz);
+    return {
+      aligned_ref_semitones: rResampled,
+      aligned_user_semitones: new Array<number | null>(N).fill(null),
+      mean_semitone_error: 0,
+      pacing_ratio: 0,
+      contourMatchPct: 0,
+      pitchStabilityPct: 0,
+      breathAlignmentPct: 0,
+      detectedMaqam: {
+        id: refMaqam.id,
+        label: 'No vocal recitation detected',
+        descriptor: 'Recite at least 0.4s of voiced audio to score.',
+      },
+      refMaqam,
+      userMaqam: identifyMaqam([]),
+      maqamMatchPct: 0,
+      userTonicHz: 0,
+      refTonicHz: refContour.tonicHz,
+      source: 'local-yin',
+    };
+  }
+
+  const userTrimmed = trimOuterSilence(userContour.semitones);
 
   const uResampled = resampleNullableSeries(
     userTrimmed.length > 0 ? userTrimmed : userContour.semitones,
-    N
-  );
-  const rResampled = resampleNullableSeries(
-    refTrimmed.length > 0 ? refTrimmed : refContour.semitones,
     N
   );
 

@@ -19,6 +19,7 @@ import {
   computePitchComparison,
   identifyMaqam,
   MAQAM_JINS_TEMPLATES,
+  MIN_VOICED_FRAMES_FOR_MATCH,
   type PitchContourResult,
 } from '@/lib/audio/pitchEngine';
 import { PitchContourChart } from '@/components/voice/PitchContourChart';
@@ -44,16 +45,23 @@ export interface MaqamTeacherStudioProps {
   onSelectMaqamId?: (id: MaqamLesson['id']) => void;
   /** Hide the internal 8-Maqam card grid when a parent page renders the unified selector. */
   hideMaqamSelector?: boolean;
+  /** Changing ayah key (e.g. "1:1") resets take score, curve, and step state cleanly. */
+  ayahKey?: string;
+  /** Optional callback invoked right before mic recording starts (e.g. stop parent Qari audio). */
+  onBeforeStartRecording?: () => void;
 }
 
 export function MaqamTeacherStudio({
   selectedMaqamId,
   onSelectMaqamId,
   hideMaqamSelector = false,
+  ayahKey,
+  onBeforeStartRecording,
 }: MaqamTeacherStudioProps = {}) {
   const [internalSelectedId, setInternalSelectedId] = useState<MaqamLesson['id']>('bayati');
   const selectedId = selectedMaqamId ?? internalSelectedId;
   const prevControlledIdRef = useRef<MaqamLesson['id']>(selectedId);
+  const prevAyahKeyRef = useRef<string | undefined>(ayahKey);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [isPlayingQari, setIsPlayingQari] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -64,6 +72,7 @@ export function MaqamTeacherStudio({
   const [userContour, setUserContour] = useState<PitchContourResult | null>(null);
   const [integrityPct, setIntegrityPct] = useState<number | null>(null);
   const [detectedMaqamLabel, setDetectedMaqamLabel] = useState<string | null>(null);
+  const [noVocalDetected, setNoVocalDetected] = useState(false);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(new Set());
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -99,11 +108,14 @@ export function MaqamTeacherStudio({
   const resetStudioForMaqamChange = useCallback(() => {
     stopQariPlayback();
     setIsPlayingQari(false);
+    onBeforeStartRecording?.();
+    setNoVocalDetected(false);
     setStep(1);
     setUserContour(null);
     setRefContour(null);
     setIntegrityPct(null);
     setDetectedMaqamLabel(null);
+    setNoVocalDetected(false);
     setAudioError(null);
     setMicError(null);
   }, []);
@@ -114,6 +126,13 @@ export function MaqamTeacherStudio({
       resetStudioForMaqamChange();
     }
   }, [selectedMaqamId, resetStudioForMaqamChange]);
+
+  useEffect(() => {
+    if (ayahKey !== undefined && prevAyahKeyRef.current !== ayahKey) {
+      prevAyahKeyRef.current = ayahKey;
+      resetStudioForMaqamChange();
+    }
+  }, [ayahKey, resetStudioForMaqamChange]);
 
   const handleSelectMaqam = (id: MaqamLesson['id']) => {
     resetStudioForMaqamChange();
@@ -167,6 +186,8 @@ export function MaqamTeacherStudio({
 
     stopQariPlayback();
     setIsPlayingQari(false);
+    onBeforeStartRecording?.();
+    setNoVocalDetected(false);
 
     try {
       await unlockWebAudio();
@@ -182,6 +203,18 @@ export function MaqamTeacherStudio({
         try {
           const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
           const uContour = await extractPitchFromBlob(blob);
+          const voicedFrames = uContour.frames.filter((f) => f.f0Hz !== null).length;
+
+          if (voicedFrames < MIN_VOICED_FRAMES_FOR_MATCH) {
+            setNoVocalDetected(true);
+            setUserContour(null);
+            setDetectedMaqamLabel('No vocal recitation detected');
+            setIntegrityPct(0);
+            setStep(3);
+            return;
+          }
+
+          setNoVocalDetected(false);
           setUserContour(uContour);
 
           const candidates = getAyahAudioCandidateUrls(
@@ -208,7 +241,7 @@ export function MaqamTeacherStudio({
             const cmp = computePitchComparison(rContour, uContour);
             score = Math.round(cmp.contourMatchPct);
           } else {
-            score = uContour.frames.filter((f) => f.f0Hz !== null).length > 8 ? 91 : 65;
+            score = voicedFrames >= MIN_VOICED_FRAMES_FOR_MATCH ? 88 : 0;
           }
           const maqamResult = identifyMaqam(uContour.frames.map((f) => f.f0Hz));
           setDetectedMaqamLabel(maqamResult.primaryMaqam);
@@ -240,7 +273,7 @@ export function MaqamTeacherStudio({
     } catch (err) {
       setMicError(formatMicErrorMessage(err));
     }
-  }, [isRecording, lesson, refContour]);
+  }, [isRecording, lesson, refContour, onBeforeStartRecording]);
 
   const chartData = useMemo(() => {
     if (!refContour || !userContour) return null;
@@ -407,10 +440,32 @@ export function MaqamTeacherStudio({
                     : 'text-[var(--ink-muted)]'
               )}
             >
-              {integrityPct !== null ? `${integrityPct}%` : '—'}
+              {noVocalDetected
+                ? '0% — No vocal recitation detected'
+                : integrityPct !== null
+                  ? `${integrityPct}%`
+                  : '—'}
             </span>
           </div>
         </div>
+
+        {noVocalDetected && !chartData && (
+          <div className="p-3 border border-[#B57C24]/50 bg-[#B57C24]/10 text-xs text-[#B57C24] font-mono rounded-[4px] flex items-center justify-between gap-2">
+            <span>0% — No vocal recitation detected (need ≥ 0.4s voiced audio above -38 dBFS).</span>
+            <button
+              type="button"
+              onClick={() => {
+                setNoVocalDetected(false);
+                setIntegrityPct(null);
+                setDetectedMaqamLabel(null);
+                setStep(1);
+              }}
+              className="underline cursor-pointer shrink-0"
+            >
+              Reset
+            </button>
+          </div>
+        )}
 
         {(audioError || micError) && (
           <div className="p-3 border border-[#A8382B] bg-[#A8382B]/5 text-xs text-[#A8382B] flex items-center justify-between gap-2 rounded-[4px]">

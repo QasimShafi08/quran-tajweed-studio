@@ -597,6 +597,15 @@ export default function MaqamPage() {
           selectedMaqamId={selectedMaqamId}
           onSelectMaqamId={handleSelectMaqamKey}
           hideMaqamSelector
+          ayahKey={`${selectedSurah}:${selectedAyah}`}
+          onBeforeStartRecording={() => {
+            stopQariPlayback();
+            setIsPlayingQariAyah(false);
+            guideHandleRef.current?.stop();
+            guideHandleRef.current = null;
+            setIsPlayingGuide(false);
+            setActiveGuideStep(null);
+          }}
         />
       </div>
     </div>
