@@ -9,11 +9,6 @@ import {
   hzToNoteName,
   selectMaqamKeyPreservingAyah,
 } from '../audio/maqamDetector';
-import {
-  computeWarpedPitchRatio,
-  mapContourToTargetMaqam,
-  MAQAM_24TET_CENTS,
-} from '../audio/maqamVoiceWarper';
 
 test('detectMaqamFromCentsContour classifies Bayati, Hijaz, Rast, Saba, Nahawand, Ajam & Kurd', () => {
   const cases: Array<{ expected: string; cents: number[] }> = [
@@ -74,39 +69,6 @@ test('playMaqamAyahGuide contour generates distinct Hz sequences for all 8 Maqam
 
   // All 8 Maqamat produce distinct Hz melodic contours on the exact same ayah & tonic
   assert.equal(signatures.size, 8);
-});
-
-test('maqamVoiceWarper maps source Qari contour onto all 8 target Maqam 24-TET scales', () => {
-  const sourceContourCents = [0, 140, 320, 490, 710, 0];
-  const maqamat = ['bayati', 'hijaz', 'rast', 'saba', 'nahawand', 'ajam', 'kurd', 'sikah'] as const;
-
-  for (const m of maqamat) {
-    const mapped = mapContourToTargetMaqam(sourceContourCents, m, 146.83, 146.83);
-    assert.equal(mapped.length, sourceContourCents.length);
-    for (const step of mapped) {
-      assert.ok(MAQAM_24TET_CENTS[m].includes(step.snappedDegreeCents));
-      assert.ok(step.shiftRatio >= 0.5 && step.shiftRatio <= 2.0);
-    }
-  }
-
-  // Verify Hijaz snaps 140¢ -> 100¢ (flat 2nd) and 320¢ -> 400¢ (augmented 3rd)
-  const hijazMapped = mapContourToTargetMaqam([140, 320], 'hijaz', 146.83, 146.83);
-  assert.equal(hijazMapped[0].snappedDegreeCents, 100);
-  assert.equal(hijazMapped[1].snappedDegreeCents, 400);
-
-  // Verify Rast snaps 320¢ -> 350¢ (neutral 3rd)
-  const rastMapped = mapContourToTargetMaqam([320], 'rast', 146.83, 146.83);
-  assert.equal(rastMapped[0].snappedDegreeCents, 350);
-
-  // Verify Tonic transposition (D3 146.83 Hz -> G3 196.0 Hz)
-  const transposed = computeWarpedPitchRatio({
-    detectedF0Hz: 146.83,
-    sourceTonicHz: 146.83,
-    targetMaqamId: 'bayati',
-    targetTonicHz: 196.0,
-  });
-  assert.equal(transposed.targetF0Hz, 196.0);
-  assert.ok(transposed.shiftRatio > 1.3);
 });
 
 test('Bismillah Key mode generates distinct 24-TET melodies across all 8 Maqamat', () => {

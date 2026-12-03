@@ -15,11 +15,6 @@ import {
 } from './iosUnlock';
 import { getAyahAudioCandidateUrls } from './qariAudioResolver';
 import { getEngineSettingsSnapshot } from '../stores/engineSettingsStore';
-import {
-  attachMaqamVoiceWarper,
-  updateMaqamVoiceWarperConfig,
-  type MaqamWarpConfig,
-} from './maqamVoiceWarper';
 
 const FAILOVER_TIMEOUT_MS = 2500;
 
@@ -30,7 +25,6 @@ export interface PlayQariAyahOptions {
   playbackRate?: number;
   volume?: number;
   sliceRatio?: { startRatio: number; endRatio: number };
-  maqamWarp?: MaqamWarpConfig;
   showOfflineToast?: boolean;
   onLoading?: (loading: boolean) => void;
   onPlaying?: () => void;
@@ -83,10 +77,6 @@ export function stopQariPlayback(): void {
   stopSharedAudio();
 }
 
-export function updateActiveQariMaqamWarp(config: MaqamWarpConfig): void {
-  updateMaqamVoiceWarperConfig(getSharedAudioElement(), config);
-}
-
 /**
  * Synchronously starts Qari ayah playback on the singleton HTMLAudioElement
  * inside the user's click handler, with 2.5s timeout + onerror failover across
@@ -121,15 +111,6 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
   el.muted = false;
   el.playbackRate = options.playbackRate ?? 1.0;
   el.volume = options.volume ?? 1.0;
-  if (options.maqamWarp) {
-    void attachMaqamVoiceWarper(el, options.maqamWarp).catch(() => {});
-  } else {
-    updateMaqamVoiceWarperConfig(el, {
-      enabled: false,
-      targetMaqamId: 'bayati',
-      targetTonicHz: 146.83,
-    });
-  }
   options.onLoading?.(true);
 
   const offlineMsg =
