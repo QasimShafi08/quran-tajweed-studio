@@ -53,6 +53,8 @@ import {
   startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  primeTilawaSessionWithPreRoll,
+  recordWarmPreRoll16k,
   triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
@@ -689,9 +691,10 @@ export function VoiceRecorder({
           liveDb,
           liveRms: level.rms,
         });
+        recordWarmPreRoll16k(pcm16k);
         if (activePcmSessionRef.current) {
           if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
-            // Batch into 2,048-sample (128ms) continuous chunks without dropping low-RMS frames
+            // Adaptive batching: 64ms (1,024 samples) for first 1.5s, then 128ms (2,048 samples)
             tilawaBatcherRef.current.push(pcm16k, (chunk) => {
               const activeSession = tilawaSessionRef.current;
               if (activeSession && activeSession.state === 'active') {
@@ -699,7 +702,7 @@ export function VoiceRecorder({
                 setTilawaFramesSent(sent);
                 useDevConsoleStore.getState().pulseBatch16k({
                   chunksSent: sent,
-                  lastChunkMs: 128,
+                  lastChunkMs: Math.round((chunk.length / 16000) * 1000),
                 });
                 void activeSession.pushAudio(chunk, 16000).catch((err) => {
                   useDevConsoleStore
@@ -894,6 +897,7 @@ export function VoiceRecorder({
               })
                 .then((tSession) => {
                   tilawaSessionRef.current = tSession;
+                  void primeTilawaSessionWithPreRoll(tSession).catch(() => {});
                   setTilawaLiveDiag({ state: 'acquiring', ayah: curAyah, word: 1 });
                   tSession.subscribe((ev) => {
                     if (ev.type === 'position') {
@@ -938,6 +942,7 @@ export function VoiceRecorder({
                       suspectedErrorIndices: suspectedIndices,
                       resolvedWordIndices: resolvedIndices,
                       haltedWordIndex: next.haltedAtWordIndex0,
+                      steppedWordIndex0: next.activeWordIndex0,
                     });
                     if (ev.type === 'checker') {
                       const chkEv = ev as { state?: string };

@@ -20,18 +20,18 @@ export interface MicPreferences {
 }
 
 export function clampMicGain(gain: number): number {
-  if (!Number.isFinite(gain)) return 1.4;
-  return Math.max(1.0, Math.min(2.5, Math.round(gain * 10) / 10));
+  if (!Number.isFinite(gain)) return 1.35;
+  return Math.max(1.0, Math.min(2.5, Math.round(gain * 100) / 100));
 }
 
 export function loadMicPreferences(): MicPreferences {
   if (typeof window === 'undefined') {
-    return { deviceId: '', noiseMode: 'studio', inputGain: 1.4 };
+    return { deviceId: '', noiseMode: 'studio', inputGain: 1.35 };
   }
   const deviceId = window.localStorage.getItem(AUDIO_INPUT_DEVICE_KEY) ?? '';
   const rawMode = window.localStorage.getItem(MIC_NOISE_MODE_KEY);
   const noiseMode: MicNoiseMode = rawMode === 'noisy-room' ? 'noisy-room' : 'studio';
-  const rawGain = parseFloat(window.localStorage.getItem(MIC_INPUT_GAIN_KEY) ?? '1.4');
+  const rawGain = parseFloat(window.localStorage.getItem(MIC_INPUT_GAIN_KEY) ?? '1.35');
   return {
     deviceId,
     noiseMode,
@@ -77,7 +77,7 @@ export async function enumerateAudioInputDevices(): Promise<MediaDeviceInfo[]> {
 export async function getFocusedVocalStream(
   deviceId?: string,
   noiseMode?: MicNoiseMode,
-  qariPlaybackActive = false
+  _qariPlaybackActive = false
 ): Promise<MediaStream> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     throw new Error('Microphone capture is not supported in this browser.');
@@ -89,7 +89,7 @@ export async function getFocusedVocalStream(
   const isNoisy = effectiveMode === 'noisy-room';
 
   const audioConstraints: MediaTrackConstraints = {
-    echoCancellation: qariPlaybackActive,
+    echoCancellation: true,
     noiseSuppression: isNoisy,
     autoGainControl: isNoisy,
     channelCount: 1,
@@ -107,7 +107,7 @@ export async function getFocusedVocalStream(
       (errName === 'OverconstrainedError' || errName === 'NotFoundError')
     ) {
       const fallbackConstraints: MediaTrackConstraints = {
-        echoCancellation: qariPlaybackActive,
+        echoCancellation: true,
         noiseSuppression: isNoisy,
         autoGainControl: isNoisy,
         channelCount: 1,
@@ -169,6 +169,15 @@ export function createVocalFocusChain(
   const gainNode = ctx.createGain();
   gainNode.gain.value = initialGain;
 
+  const softLimiter = ctx.createWaveShaper();
+  const curve = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const x = (i * 2) / 255 - 1;
+    curve[i] = Math.tanh(x);
+  }
+  softLimiter.curve = curve;
+  softLimiter.oversample = '2x';
+
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 256;
   analyser.smoothingTimeConstant = 0.75;
@@ -181,7 +190,8 @@ export function createVocalFocusChain(
   } else {
     source.connect(gainNode);
   }
-  gainNode.connect(analyser);
+  gainNode.connect(softLimiter);
+  softLimiter.connect(analyser);
 
   const floatBuf = new Float32Array(analyser.fftSize);
 
@@ -220,6 +230,7 @@ export function createVocalFocusChain(
         highpass.disconnect();
         presence.disconnect();
         gainNode.disconnect();
+        softLimiter.disconnect();
         analyser.disconnect();
       } catch {
         // ignore
@@ -328,5 +339,152 @@ export class SpeechHangoverGate {
 
   reset(): void {
     this.remainingHangoverMs = 0;
+  }
+}
+
+/**
+ * Applies clean digital gain (default 1.35x) with a soft `tanh` peak limiter
+ * so initial plosives and fricatives on Word 1 are boosted without clipping.
+ */
+export function applySoftPeakLimiter(samples: Float32Array, gain = 1.35): Float32Array {
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = Math.tanh(samples[i] * gain);
+  }
+  return out;
+}
+
+/**
+ * Rolling 320ms (5,120-sample @ 16 kHz) pre-roll ring buffer so Word 1's first
+ * syllable is never lost when Recite is pressed.
+ */
+export class PcmPreRollRingBuffer {
+  private readonly capacity: number;
+  private buffer: Float32Array;
+  private writeIndex = 0;
+  private count = 0;
+
+  constructor(capacity = 5120) {
+    this.capacity = Math.max(512, capacity);
+    this.buffer = new Float32Array(this.capacity);
+  }
+
+  write(samples: Float32Array): void {
+    for (let i = 0; i < samples.length; i++) {
+      this.buffer[this.writeIndex] = samples[i];
+      this.writeIndex = (this.writeIndex + 1) % this.capacity;
+      if (this.count < this.capacity) {
+        this.count += 1;
+      }
+    }
+  }
+
+  snapshot(): Float32Array {
+    if (this.count === 0) return new Float32Array(0);
+    const out = new Float32Array(this.count);
+    const start = this.count < this.capacity ? 0 : this.writeIndex;
+    for (let i = 0; i < this.count; i++) {
+      out[i] = this.buffer[(start + i) % this.capacity];
+    }
+    return out;
+  }
+
+  /**
+   * Prepends a 160ms (2,560-sample @ 16 kHz) silence anchor before the 320ms pre-roll
+   * so Tilawa's streaming transducer has clean leading context for Word 1.
+   */
+  buildAnchorAndPreRoll(silenceAnchorSamples = 2560): Float32Array {
+    const preRoll = this.snapshot();
+    const out = new Float32Array(silenceAnchorSamples + preRoll.length);
+    if (preRoll.length > 0) {
+      out.set(preRoll, silenceAnchorSamples);
+    }
+    return out;
+  }
+
+  clear(): void {
+    this.buffer.fill(0);
+    this.writeIndex = 0;
+    this.count = 0;
+  }
+}
+
+/**
+ * Prepends 160ms (2,560 samples @ 16 kHz) of silence anchor + up to 320ms (5,120 samples)
+ * of warm mic pre-roll into `session.pushAudio()` immediately when Recite starts so
+ * Tilawa never misses the first syllable of Word 1.
+ */
+export async function primeTilawaSessionWithPreRoll(
+  session: { pushAudio: (samples: Float32Array, sampleRate: number) => Promise<unknown> },
+  preRollPcm?: Float32Array | null,
+  silenceAnchorSamples = 2560
+): Promise<number> {
+  const preRoll = preRollPcm ?? new Float32Array(0);
+  const cappedPreRoll = preRoll.length > 5120 ? preRoll.subarray(preRoll.length - 5120) : preRoll;
+  const payload = new Float32Array(silenceAnchorSamples + cappedPreRoll.length);
+  if (cappedPreRoll.length > 0) {
+    payload.set(cappedPreRoll, silenceAnchorSamples);
+  }
+  await session.pushAudio(payload, 16000);
+  return payload.length;
+}
+
+/**
+ * Adaptive 16 kHz PCM chunk batcher:
+ *  - Flushes 64ms (1,024-sample) chunks during the first 1.5s (24,000 samples)
+ *    for near-instant Word-1 acquisition.
+ *  - Steps up to 128ms (2,048-sample) chunks for steady-state efficiency.
+ */
+export class TilawaPcmBatcher {
+  private readonly initialChunkSize: number;
+  private readonly steadyChunkSize: number;
+  private readonly adaptiveInitialSamples: number;
+  private buffer: number[] = [];
+  private framesSent = 0;
+  private samplesProcessed = 0;
+
+  constructor(steadyChunkSize = 2048, initialChunkSize = 1024, adaptiveInitialSamples = 24000) {
+    this.steadyChunkSize = Math.max(512, steadyChunkSize);
+    this.initialChunkSize = Math.max(512, initialChunkSize);
+    this.adaptiveInitialSamples = Math.max(0, adaptiveInitialSamples);
+  }
+
+  getActiveChunkSize(): number {
+    return this.samplesProcessed < this.adaptiveInitialSamples
+      ? this.initialChunkSize
+      : this.steadyChunkSize;
+  }
+
+  push(samples: Float32Array, onChunk: (chunk: Float32Array) => void): void {
+    for (let i = 0; i < samples.length; i++) {
+      this.buffer.push(samples[i]);
+    }
+    while (this.buffer.length >= this.getActiveChunkSize()) {
+      const size = this.getActiveChunkSize();
+      const slice = new Float32Array(this.buffer.slice(0, size));
+      this.buffer = this.buffer.slice(size);
+      this.framesSent += 1;
+      this.samplesProcessed += size;
+      onChunk(slice);
+    }
+  }
+
+  flush(onChunk: (chunk: Float32Array) => void): void {
+    if (this.buffer.length === 0) return;
+    const slice = new Float32Array(this.buffer);
+    this.buffer = [];
+    this.framesSent += 1;
+    this.samplesProcessed += slice.length;
+    onChunk(slice);
+  }
+
+  getFramesSent(): number {
+    return this.framesSent;
+  }
+
+  reset(): void {
+    this.buffer = [];
+    this.framesSent = 0;
+    this.samplesProcessed = 0;
   }
 }

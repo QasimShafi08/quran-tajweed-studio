@@ -367,6 +367,14 @@ export function DevTelemetryDrawer() {
                   : 'none'}{' '}
                 · Obs: {pipelinePulse.tilawaV2.observedWord ?? '—'}
               </div>
+              <div>
+                Word-1 Pickup:{' '}
+                <span className="text-[#236B4E] font-semibold">
+                  {pipelinePulse.tilawaV2.firstWordLockMs !== null
+                    ? `${pipelinePulse.tilawaV2.firstWordLockMs} ms`
+                    : 'pending'}
+                </span>
+              </div>
             </div>
 
             <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">

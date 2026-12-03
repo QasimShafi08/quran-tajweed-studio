@@ -44,6 +44,8 @@ import {
   startTilawaFreeRecitation,
   closeTilawaSession,
   forwardTilawaPositionToStore,
+  primeTilawaSessionWithPreRoll,
+  recordWarmPreRoll16k,
   triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
@@ -397,6 +399,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             surahAyahCount
           );
           tilawaSessionRef.current = tSession;
+          void primeTilawaSessionWithPreRoll(tSession).catch(() => {});
           tSession.onAudio((pcm16kIn) => {
             let sumSq = 0;
             for (let i = 0; i < pcm16kIn.length; i++) sumSq += pcm16kIn[i] * pcm16kIn[i];
@@ -440,6 +443,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               suspectedErrorIndices: suspectedIndices,
               resolvedWordIndices: nextState.resolvedMistakeIndices,
               haltedWordIndex: nextState.haltedAtWordIndex0,
+              steppedWordIndex0: nextState.activeWordIndex0,
             });
             if (ev.type === 'position') {
               if (finalWordCommitTimerRef.current) {
@@ -587,6 +591,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
           liveDb: db,
           liveRms: sig.rms,
         });
+        recordWarmPreRoll16k(pcm16k);
         if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
           tilawaBatcherRef.current.push(pcm16k, (chunk) => {
             const activeSession = tilawaSessionRef.current;
@@ -595,7 +600,7 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
               setTilawaFramesSent(sent);
               useDevConsoleStore.getState().pulseBatch16k({
                 chunksSent: sent,
-                lastChunkMs: 128,
+                lastChunkMs: Math.round((chunk.length / 16000) * 1000),
               });
               void activeSession.pushAudio(chunk, 16000).catch((err) => {
                 const msg = err instanceof Error ? err.message : String(err);

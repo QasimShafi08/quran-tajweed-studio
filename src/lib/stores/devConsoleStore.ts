@@ -76,6 +76,8 @@ export interface PipelinePulseState {
     expectedWord: string | null;
     observedWord: string | null;
     confidence: number | null;
+    sessionStartedAtMs: number | null;
+    firstWordLockMs: number | null;
   };
   tajweedDsp: {
     lastSeenAtMs: number | null;
@@ -192,6 +194,8 @@ const INITIAL_PULSE: PipelinePulseState = {
     expectedWord: null,
     observedWord: null,
     confidence: null,
+    sessionStartedAtMs: null,
+    firstWordLockMs: null,
   },
   tajweedDsp: { lastSeenAtMs: null, lastFormantMs: null, activeRule: null },
   uiCursor: { lastSeenAtMs: null, surah: null, ayah: null, wordIndex: null },
@@ -448,6 +452,11 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
       `- Expected/Observed: ${st.pipelinePulse.tilawaV2.expectedWord ?? '—'} / ${
         st.pipelinePulse.tilawaV2.observedWord ?? '—'
       } (conf: ${st.pipelinePulse.tilawaV2.confidence ?? '—'})`,
+      `- Word-1 Acquisition Latency: ${
+        st.pipelinePulse.tilawaV2.firstWordLockMs !== null
+          ? `${st.pipelinePulse.tilawaV2.firstWordLockMs}ms`
+          : '—'
+      }`,
       `- Anomalies: ${
         st.anomalies.length > 0
           ? st.anomalies.map((a) => `[${a.code}] ${a.message}`).join('; ')

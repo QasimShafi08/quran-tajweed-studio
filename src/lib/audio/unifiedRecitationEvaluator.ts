@@ -463,6 +463,7 @@ export interface TilawaSessionTrackingState {
   resolvedMistakeIndices: number[];
   haltedAtWordIndex0: number | null;
   dismissedMistakeIds: string[];
+  lastPositionAtMs: number | null;
 }
 
 export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
@@ -478,6 +479,7 @@ export function createInitialTilawaTrackingState(): TilawaSessionTrackingState {
     resolvedMistakeIndices: [],
     haltedAtWordIndex0: null,
     dismissedMistakeIds: [],
+    lastPositionAtMs: null,
   };
 }
 
@@ -500,38 +502,64 @@ export function applyTilawaEvent(
 
   if (event.type === 'position') {
     const pos = event as TilawaPositionEventLike;
-    const top = pos.observed?.[0]?.word ?? null;
+    const expectedWord = (pos as { expected?: TilawaWordRefLike }).expected ?? null;
+    const top = pos.observed?.[0]?.word ?? expectedWord ?? null;
     const rawIdx0 = top ? Math.max(0, top.word - 1) : prev.activeWordIndex0;
     const isHalted = haltOnMistake && prev.haltedAtWordIndex0 !== null;
-    const idx0 = isHalted ? prev.haltedAtWordIndex0 : rawIdx0;
+
+    // Smooth Hamzat al-Wasl stepping: if observed word jumps > 1 within < 180ms
+    // on the same (surah, ayah), step smoothly through currentWord + 1 first.
+    let steppedIdx0 = rawIdx0;
+    if (
+      !isHalted &&
+      top &&
+      prev.activeWordRef &&
+      prev.activeWordIndex0 !== null &&
+      top.surah === prev.activeWordRef.surah &&
+      top.ayah === prev.activeWordRef.ayah &&
+      rawIdx0 !== null &&
+      rawIdx0 > prev.activeWordIndex0 + 1 &&
+      prev.lastPositionAtMs !== null &&
+      pos.timeMs - prev.lastPositionAtMs < 180
+    ) {
+      steppedIdx0 = prev.activeWordIndex0 + 1;
+    }
+
+    const idx0 = isHalted ? prev.haltedAtWordIndex0 : steppedIdx0;
     const nextSpans = { ...prev.wordTimeSpansMs };
 
-    if (rawIdx0 !== null) {
-      const existing = nextSpans[rawIdx0];
-      nextSpans[rawIdx0] = existing
+    if (idx0 !== null) {
+      const existing = nextSpans[idx0];
+      nextSpans[idx0] = existing
         ? { startMs: existing.startMs, endMs: Math.max(existing.endMs, pos.timeMs) }
         : { startMs: pos.timeMs, endMs: pos.timeMs };
     }
 
     const unlockedSet = new Set(prev.unlockedWordIndices);
-    const topConfidence = pos.observed?.[0]?.confidence ?? 0;
+    const topConfidence = pos.observed?.[0]?.confidence ?? (expectedWord ? 0.5 : 0);
     if (
-      rawIdx0 !== null &&
-      (!isHalted || rawIdx0 <= (prev.haltedAtWordIndex0 ?? rawIdx0)) &&
+      idx0 !== null &&
+      (!isHalted || idx0 <= (prev.haltedAtWordIndex0 ?? idx0)) &&
       (pos.state === 'locked' ||
         pos.state === 'ambiguous' ||
-        (pos.state === 'acquiring' && topConfidence >= 0.45))
+        (pos.state === 'acquiring' && topConfidence >= 0.38))
     ) {
-      unlockedSet.add(rawIdx0);
+      unlockedSet.add(idx0);
     }
+
+    const steppedRef =
+      !isHalted && top && idx0 !== null
+        ? { surah: top.surah, ayah: top.ayah, word: idx0 + 1 }
+        : prev.activeWordRef;
 
     return {
       ...prev,
       trackerState: pos.state,
-      activeWordRef: isHalted ? prev.activeWordRef : top ?? prev.activeWordRef,
+      activeWordRef: isHalted ? prev.activeWordRef : steppedRef,
       activeWordIndex0: idx0,
       unlockedWordIndices: Array.from(unlockedSet).sort((a, b) => a - b),
       wordTimeSpansMs: nextSpans,
+      lastPositionAtMs: pos.timeMs,
     };
   }
 

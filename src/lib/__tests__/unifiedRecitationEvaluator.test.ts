@@ -11,6 +11,12 @@ import {
   applyAtomicSurahAyahSelection,
 } from '../audio/unifiedRecitationEvaluator';
 import { useEngineSettingsStore } from '../stores/engineSettingsStore';
+import {
+  PcmPreRollRingBuffer,
+  applySoftPeakLimiter,
+  primeTilawaSessionWithPreRoll,
+  TilawaPcmBatcher,
+} from '../audio/micStreamManager';
 
 test('applyTilawaEvent handles position events, word timeMs spans, and checker suspected -> confirmed -> resolved', () => {
   const expectedWords = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
@@ -530,4 +536,71 @@ test('Instant Mistake Mode: suspected -> confirmed -> resolved underline clearin
   assert.ok(state.dismissedMistakeIds.includes('m-2'));
 
   useEngineSettingsStore.getState().resetEngineSettings();
+});
+
+test('Word-1 cold-start pre-roll flush, adaptive batching, acquiring >= 0.38 highlight & Wasl sequential stepping', async () => {
+  // 1. 160ms silence anchor (2,560) + 320ms pre-roll (5,120) flush on take start + 1.35x tanh limiter
+  const boosted = applySoftPeakLimiter(new Float32Array([0.5, -0.5, 1.0]), 1.35);
+  assert.ok(boosted[0] > 0.5 && boosted[0] < 1.0);
+  assert.ok(boosted[2] < 1.0);
+
+  const ring = new PcmPreRollRingBuffer(5120);
+  const warmSamples = new Float32Array(5120);
+  warmSamples.fill(0.12);
+  ring.write(warmSamples);
+
+  const pushedPayloads: Float32Array[] = [];
+  const totalPrimed = await primeTilawaSessionWithPreRoll(
+    {
+      async pushAudio(samples: Float32Array) {
+        pushedPayloads.push(samples);
+        return [];
+      },
+    },
+    ring.snapshot()
+  );
+  assert.equal(totalPrimed, 2560 + 5120);
+  assert.equal(pushedPayloads[0].length, 7680);
+  assert.equal(pushedPayloads[0][0], 0); // 160ms silence anchor
+  assert.ok(Math.abs(pushedPayloads[0][2560] - 0.12) < 1e-5); // 320ms pre-roll
+
+  // Adaptive TilawaPcmBatcher: 64ms (1,024) for first 1.5s (24,000 samples), then 128ms (2,048)
+  const batcher = new TilawaPcmBatcher(2048, 1024, 24000);
+  const chunkSizes: number[] = [];
+  for (let i = 0; i < 26; i++) {
+    batcher.push(new Float32Array(1024), (c) => chunkSizes.push(c.length));
+  }
+  assert.equal(chunkSizes[0], 1024);
+  assert.equal(chunkSizes[chunkSizes.length - 1], 2048);
+
+  // 2. Immediate Word-1 cursor highlight on acquiring (confidence >= 0.38)
+  const words = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
+  let state = createInitialTilawaTrackingState();
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 90,
+      state: 'acquiring',
+      observed: [{ word: { surah: 1, ayah: 1, word: 1 }, confidence: 0.41 }],
+    },
+    words
+  );
+  assert.equal(state.activeWordIndex0, 0);
+  assert.deepEqual(state.unlockedWordIndices, [0]);
+
+  // 3. Sequential stepping across linked Wasl word pairs (Word 1 -> Word 2 when jump > 1 in < 180ms)
+  state = applyTilawaEvent(
+    state,
+    {
+      type: 'position',
+      timeMs: 210, // +120ms (< 180ms)
+      state: 'locked',
+      observed: [{ word: { surah: 1, ayah: 1, word: 3 }, confidence: 0.89 }],
+    },
+    words
+  );
+  // Must step smoothly through Word 2 (index 1) instead of skipping straight to Word 3 (index 2)
+  assert.equal(state.activeWordIndex0, 1);
+  assert.deepEqual(state.unlockedWordIndices, [0, 1]);
 });

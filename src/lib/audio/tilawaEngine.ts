@@ -10,6 +10,12 @@ import type { Tilawa, LoadProgress } from '@tilawa/core/web';
 import { useAudioStore } from '@/store/audioStore';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { getEngineSettingsSnapshot, useEngineSettingsStore } from '@/lib/stores/engineSettingsStore';
+import {
+  PcmPreRollRingBuffer,
+  TilawaPcmBatcher,
+  primeTilawaSessionWithPreRoll as primeWithPreRollBase,
+} from './micStreamManager';
+export { TilawaPcmBatcher };
 
 export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
 export type TilawaPassage = Parameters<Tilawa['startMemorization']>[0];
@@ -145,6 +151,8 @@ export async function startTilawaMemorization(
     sessionMode: 'memorization',
     bounds: safePassage,
     trackingState: 'acquiring',
+    sessionStartedAtMs: Date.now(),
+    firstWordLockMs: null,
   });
   useDevConsoleStore
     .getState()
@@ -163,6 +171,8 @@ export async function startTilawaFreeRecitation(): Promise<TilawaSessionHandle> 
     sessionMode: 'free',
     bounds: null,
     trackingState: 'acquiring',
+    sessionStartedAtMs: Date.now(),
+    firstWordLockMs: null,
   });
   useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Started free recitation session');
   return session;
@@ -230,6 +240,32 @@ export function triggerMistakeCue(): void {
   }
 }
 
+const warmPreRollBuffer = new PcmPreRollRingBuffer(5120);
+
+export function recordWarmPreRoll16k(samples: Float32Array): void {
+  warmPreRollBuffer.write(samples);
+}
+
+export function getWarmPreRollSnapshot(): Float32Array {
+  return warmPreRollBuffer.snapshot();
+}
+
+export function clearWarmPreRoll(): void {
+  warmPreRollBuffer.clear();
+}
+
+export async function primeTilawaSessionWithPreRoll(
+  session: Pick<TilawaSessionHandle, 'pushAudio'>,
+  preRollPcm?: Float32Array | null,
+  silenceAnchorSamples = 2560
+): Promise<number> {
+  return primeWithPreRollBase(
+    session,
+    preRollPcm ?? warmPreRollBuffer.snapshot(),
+    silenceAnchorSamples
+  );
+}
+
 /**
  * Forwards Tilawa `position` and `checker` events directly into `audioStore.setLiveRecitedWord`
  * with zero 400ms batching delay so Mushaf word highlights and ayah auto-scroll update immediately.
@@ -241,81 +277,59 @@ export function forwardTilawaPositionToStore(
     suspectedErrorIndices?: number[];
     resolvedWordIndices?: number[];
     haltedWordIndex?: number | null;
+    steppedWordIndex0?: number | null;
   }
 ): void {
   if (ev.type !== 'position') return;
   const top = ev.observed?.[0];
-  if (!top?.word) return;
-  if (ev.state === 'acquiring' && top.confidence < 0.45) return;
-  const rawWordIndex = Math.max(0, top.word.word - 1);
+  const expected = (ev as { expected?: { surah: number; ayah: number; word: number } }).expected;
+  const refWord = top?.word ?? expected;
+  if (!refWord) return;
+  const confidence = top?.confidence ?? 0.5;
+  if (ev.state === 'acquiring' && confidence < 0.38) return;
+  const rawWordIndex = Math.max(0, refWord.word - 1);
+  const resolvedCursor =
+    extra?.steppedWordIndex0 !== undefined && extra.steppedWordIndex0 !== null
+      ? extra.steppedWordIndex0
+      : rawWordIndex;
   const wordIndex =
     extra?.haltedWordIndex !== undefined && extra.haltedWordIndex !== null
       ? extra.haltedWordIndex
-      : rawWordIndex;
-  useDevConsoleStore.getState().pulseTilawaV2({
+      : resolvedCursor;
+
+  const devStore = useDevConsoleStore.getState();
+  const prevTilawa = devStore.pipelinePulse.tilawaV2;
+  let firstWordLockMs = prevTilawa.firstWordLockMs;
+  if (
+    firstWordLockMs === null &&
+    prevTilawa.sessionStartedAtMs !== null &&
+    refWord.word === 1 &&
+    (ev.state === 'locked' || (ev.state === 'acquiring' && confidence >= 0.38))
+  ) {
+    firstWordLockMs = Math.max(0, Date.now() - prevTilawa.sessionStartedAtMs);
+  }
+
+  devStore.pulseTilawaV2({
     trackingState: ev.state,
-    observedWord: `${top.word.surah}:${top.word.ayah}:${top.word.word}`,
-    confidence: top.confidence,
+    observedWord: `${refWord.surah}:${refWord.ayah}:${refWord.word}`,
+    confidence,
+    firstWordLockMs,
   });
-  useDevConsoleStore.getState().pulseUiCursor({
-    surah: top.word.surah,
-    ayah: top.word.ayah,
+  devStore.pulseUiCursor({
+    surah: refWord.surah,
+    ayah: refWord.ayah,
     wordIndex,
   });
   useAudioStore.getState().setLiveRecitedWord({
-    surah: top.word.surah,
-    ayah: top.word.ayah,
+    surah: refWord.surah,
+    ayah: refWord.ayah,
     wordIndex,
-    confidence: top.confidence,
+    confidence,
     flaggedErrorIndices,
     suspectedErrorIndices: extra?.suspectedErrorIndices,
     resolvedWordIndices: extra?.resolvedWordIndices,
     haltedWordIndex: extra?.haltedWordIndex,
   });
-}
-
-/**
- * Accumulates variable-size resampled 16 kHz PCM callbacks into exact 2,048-sample
- * (128ms) chunks so `tilawaSession.pushAudio` never experiences backpressure or
- * tiny hardware callback flooding. Continuous low-RMS frames are preserved.
- */
-export class TilawaPcmBatcher {
-  private readonly chunkSize: number;
-  private buffer: number[] = [];
-  private framesSent = 0;
-
-  constructor(chunkSize = 2048) {
-    this.chunkSize = Math.max(512, chunkSize);
-  }
-
-  push(samples: Float32Array, onChunk: (chunk: Float32Array) => void): void {
-    for (let i = 0; i < samples.length; i++) {
-      this.buffer.push(samples[i]);
-    }
-    while (this.buffer.length >= this.chunkSize) {
-      const slice = new Float32Array(this.buffer.slice(0, this.chunkSize));
-      this.buffer = this.buffer.slice(this.chunkSize);
-      this.framesSent += 1;
-      onChunk(slice);
-    }
-  }
-
-  flush(onChunk: (chunk: Float32Array) => void): void {
-    if (this.buffer.length === 0) return;
-    const slice = new Float32Array(this.buffer);
-    this.buffer = [];
-    this.framesSent += 1;
-    onChunk(slice);
-  }
-
-  getFramesSent(): number {
-    return this.framesSent;
-  }
-
-  reset(): void {
-    this.buffer = [];
-    this.framesSent = 0;
-  }
 }
 
 /**
