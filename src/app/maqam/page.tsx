@@ -10,9 +10,11 @@ import {
   analyzeLiveMaqamFrame,
   detectMaqamFromCentsContour,
   MAQAM_TONIC_PRESETS,
-  playMaqamReferenceGuide,
+  playMaqamAyahGuide,
+  playMaqamJinsPreview,
   selectMaqamKeyPreservingAyah,
   type MaqamDetectionFrame,
+  type MaqamAyahWordNote,
 } from '@/lib/audio/maqamDetector';
 import { getFocusedVocalStream, createVocalFocusChain } from '@/lib/audio/micStreamManager';
 import { downsampleMonoPCM, fetchAndExtractRefPitch } from '@/lib/audio/pitchEngine';
@@ -32,8 +34,11 @@ export default function MaqamPage() {
   const [liveFrame, setLiveFrame] = useState<MaqamDetectionFrame | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isPlayingGuide, setIsPlayingGuide] = useState(false);
+  const [autoPreviewJins, setAutoPreviewJins] = useState(true);
+  const [activeGuideStep, setActiveGuideStep] = useState<MaqamAyahWordNote | null>(null);
   const [isPlayingQariAyah, setIsPlayingQariAyah] = useState(false);
   const [isDetectingRef, setIsDetectingRef] = useState(false);
+  const [refDetection, setRefDetection] = useState<MaqamDetectionFrame | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -41,6 +46,7 @@ export default function MaqamPage() {
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const pcmBufferRef = useRef<number[]>([]);
   const guideHandleRef = useRef<{ stop: () => void } | null>(null);
+  const previewHandleRef = useRef<{ stop: () => void } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -72,6 +78,7 @@ export default function MaqamPage() {
     return () => {
       stopLiveDetector();
       guideHandleRef.current?.stop();
+      previewHandleRef.current?.stop();
       stopQariPlayback();
     };
   }, [stopLiveDetector]);
@@ -82,6 +89,12 @@ export default function MaqamPage() {
     setSelectedMaqamId(next.maqamId);
     setSelectedSurah(next.selectedSurah);
     setSelectedAyah(next.selectedAyah);
+    if (autoPreviewJins && !isPlayingGuide) {
+      previewHandleRef.current?.stop();
+      previewHandleRef.current = playMaqamJinsPreview(next.maqamId, tonicHz, () => {
+        previewHandleRef.current = null;
+      });
+    }
   };
 
   const handlePlayGuide = () => {
@@ -89,13 +102,23 @@ export default function MaqamPage() {
       guideHandleRef.current?.stop();
       guideHandleRef.current = null;
       setIsPlayingGuide(false);
+      setActiveGuideStep(null);
       return;
     }
+    previewHandleRef.current?.stop();
     const wordCount = lockedAyahText.trim().split(/\s+/).filter(Boolean).length || 4;
     setIsPlayingGuide(true);
-    guideHandleRef.current = playMaqamReferenceGuide(selectedMaqamId, tonicHz, wordCount, () => {
-      setIsPlayingGuide(false);
-      guideHandleRef.current = null;
+    setActiveGuideStep(null);
+    guideHandleRef.current = playMaqamAyahGuide({
+      maqamId: selectedMaqamId,
+      tonicHz,
+      wordCount,
+      onWordStep: (step) => setActiveGuideStep(step),
+      onEnded: () => {
+        setIsPlayingGuide(false);
+        setActiveGuideStep(null);
+        guideHandleRef.current = null;
+      },
     });
   };
 
@@ -165,7 +188,9 @@ export default function MaqamPage() {
         .map((f) => f.f0Hz)
         .filter((hz): hz is number => hz !== null && hz > 55 && hz < 700)
         .map((hz) => 1200 * Math.log2(hz / tonic));
-      setLiveFrame(detectMaqamFromCentsContour(cents, tonic));
+      const detected = detectMaqamFromCentsContour(cents, tonic);
+      setLiveFrame(detected);
+      setRefDetection(detected);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to analyze Qari Maqam');
     } finally {
@@ -253,9 +278,33 @@ export default function MaqamPage() {
             </div>
           </div>
 
-          <p dir="rtl" lang="ar" className="font-quran text-2xl sm:text-3xl leading-[2] text-right">
-            {lockedAyahText}
-          </p>
+          <div dir="rtl" lang="ar" className="flex flex-wrap justify-end gap-x-3 gap-y-2">
+            {lockedAyahText
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean)
+              .map((w, idx) => {
+                const isWordActive = activeGuideStep?.wordIndex === idx;
+                return (
+                  <span
+                    key={idx}
+                    className={cn(
+                      'inline-flex flex-col items-center px-1.5 py-0.5 rounded-[3px] transition-colors',
+                      isWordActive
+                        ? 'bg-[#B57C24]/20 border-b-2 border-[#B57C24] text-[#B57C24]'
+                        : ''
+                    )}
+                  >
+                    <span className="font-quran text-2xl sm:text-3xl leading-[2]">{w}</span>
+                    {isWordActive && activeGuideStep && (
+                      <span dir="ltr" className="font-mono text-[9px] text-[#B57C24] font-semibold">
+                        {activeGuideStep.degreeLabel} ({activeGuideStep.cents}¢)
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+          </div>
 
           {/* 8 Maqam Keys (Switching Keys Keeps Surah & Ayah Locked) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -312,11 +361,28 @@ export default function MaqamPage() {
                 'px-3.5 py-2 min-h-[40px] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer',
                 isPlayingGuide
                   ? 'bg-[#B57C24] text-[#FAF8F2]'
-                  : 'border border-[#B57C24] text-[#B57C24] bg-[var(--bg-canvas)]'
+                  : 'border border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] font-semibold'
               )}
             >
               <Volume2 className="w-3.5 h-3.5" />
-              <span>{isPlayingGuide ? 'Stop Maqam Guide' : 'Hear Maqam Cadence Guide'}</span>
+              <span>
+                {isPlayingGuide
+                  ? 'Stop Maqam Guide'
+                  : `Hear ${MAQAM_CURRICULUM.find((m) => m.id === selectedMaqamId)?.name ?? 'Maqam'} Guide on This Ayah`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutoPreviewJins((v) => !v)}
+              className={cn(
+                'px-2.5 py-2 min-h-[40px] rounded-[4px] border font-mono text-[10px] uppercase tracking-wider cursor-pointer',
+                autoPreviewJins
+                  ? 'border-[#B57C24]/60 bg-[#B57C24]/10 text-[#B57C24]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-muted)]'
+              )}
+            >
+              Auto-Preview Jins on Maqam Click: {autoPreviewJins ? 'ON' : 'OFF'}
             </button>
 
             <button
@@ -333,12 +399,18 @@ export default function MaqamPage() {
               <Play className="w-3.5 h-3.5" />
               <span>
                 {isPlayingQariAyah
-                  ? 'Stop Qari'
+                  ? 'Stop Qari MP3'
                   : isDetectingRef
                   ? 'Detecting Qari Maqam...'
-                  : 'Play Qari Recording of This Ayah'}
+                  : 'Play Qari MP3 (Original Recording)'}
               </span>
             </button>
+
+            {refDetection && (
+              <span className="px-2 py-1 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[3px] font-mono text-[10px]">
+                Qari Track: {refDetection.primaryMaqam} ({refDetection.confidence}%)
+              </span>
+            )}
 
             <button
               type="button"

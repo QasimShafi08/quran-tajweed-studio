@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   detectMaqamFromCentsContour,
   getMaqamCadenceFrequencies,
+  getMaqamAyahWordContour,
   hzToNoteName,
   selectMaqamKeyPreservingAyah,
 } from '../audio/maqamDetector';
@@ -45,4 +46,25 @@ test('selectMaqamKeyPreservingAyah keeps selectedSurah/Ayah locked and getMaqamC
   assert.equal(hijaz[2].cents, 400);
   const rast = getMaqamCadenceFrequencies('rast', 146.83, 4);
   assert.equal(rast[2].cents, 350);
+});
+
+test('playMaqamAyahGuide contour generates distinct Hz sequences for all 8 Maqamat on the same ayah & tonic', () => {
+  const maqamat = ['bayati', 'hijaz', 'rast', 'saba', 'nahawand', 'ajam', 'kurd', 'sikah'] as const;
+  const wordCount = 7;
+  const tonicHz = 146.83;
+  const signatures = new Set<string>();
+
+  for (const m of maqamat) {
+    const contour = getMaqamAyahWordContour(m, wordCount, tonicHz);
+    assert.equal(contour.length, wordCount);
+    // Opens on Qarar tonic and resolves cleanly to Qarar tonic on final word
+    assert.equal(contour[0].cents, 0);
+    assert.equal(contour[0].degreeLabel, '1st');
+    assert.equal(contour[wordCount - 1].cents, 0);
+    assert.equal(contour[wordCount - 1].degreeLabel, '1st');
+    signatures.add(contour.map((n) => n.hz.toFixed(2)).join(','));
+  }
+
+  // All 8 Maqamat produce distinct Hz melodic contours on the exact same ayah & tonic
+  assert.equal(signatures.size, 8);
 });
