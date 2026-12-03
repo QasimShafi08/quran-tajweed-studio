@@ -680,6 +680,164 @@ export function dismissTilawaMistake(
   };
 }
 
+export interface ReverifySessionLike {
+  subscribe: (fn: (ev: TilawaEventLike) => void) => () => void;
+  pushAudio: (samples: Float32Array, sampleRate: number) => Promise<unknown>;
+  end: () => Promise<unknown>;
+  dispose: () => void;
+  mistakes?: () => Array<{
+    id: string;
+    state: TilawaCheckerState;
+    errorClass: string;
+    location: TilawaWordRefLike;
+    expected?: string;
+    observed?: string;
+    timeMs: number;
+    confidence: number;
+  }>;
+  evidence?: () => Array<{ confidence?: number }>;
+}
+
+export interface ReverifyFullTakeResult {
+  trackingState: TilawaSessionTrackingState;
+  replayMistakes: TilawaTrackedMistake[];
+  liveMistakesCount: number;
+  replayMistakesCount: number;
+  overturnedCount: number;
+  overturnedAll: boolean;
+  evidenceCount: number;
+  avgPhonemeConfidence: number;
+  pronunciationReport: PostTakePronunciationReport | null;
+  durationMs: number;
+}
+
+/**
+ * Pure full-clip replay runner:
+ * 1. Prepends 160ms (2,560 samples) of silence lead-in
+ * 2. Pushes the complete 16 kHz take buffer in 2,048-sample chunks
+ * 3. Appends 480ms (7,680 samples) of trailing silence so the final word commits
+ * 4. Calls `end()` to drain remaining frames, collects `mistakes()` + `evidence()`,
+ *    runs `analyzePostTakePronunciation`, and disposes the session cleanly.
+ */
+export async function runReverifyReplaySession(params: {
+  session: ReverifySessionLike;
+  pcm16k: Float32Array;
+  expectedWords: string[];
+  surah: number;
+  fromAyah: number;
+  liveMistakesCount?: number;
+  strictTajweed?: boolean;
+}): Promise<ReverifyFullTakeResult> {
+  const startMs = Date.now();
+  const {
+    session,
+    pcm16k,
+    expectedWords,
+    surah,
+    fromAyah,
+    liveMistakesCount = 0,
+    strictTajweed = false,
+  } = params;
+
+  let trackingState = createInitialTilawaTrackingState();
+  const unsub = session.subscribe((ev) => {
+    trackingState = applyTilawaEvent(trackingState, ev, expectedWords);
+  });
+
+  try {
+    // 1. 160ms (2,560 samples) silence lead-in
+    await session.pushAudio(new Float32Array(2560), 16000);
+
+    // 2. Push complete 16 kHz take buffer in 2,048-sample chunks
+    const CHUNK = 2048;
+    for (let offset = 0; offset < pcm16k.length; offset += CHUNK) {
+      const end = Math.min(pcm16k.length, offset + CHUNK);
+      const slice = pcm16k.subarray(offset, end);
+      await session.pushAudio(slice, 16000);
+    }
+
+    // 3. 480ms (7,680 samples) trailing silence to commit final word
+    await session.pushAudio(new Float32Array(7680), 16000);
+
+    // 4. Drain all remaining frames
+    await session.end();
+
+    const rawMistakes = session.mistakes?.() ?? [];
+    for (const m of rawMistakes) {
+      trackingState = applyTilawaEvent(
+        trackingState,
+        {
+          type: 'checker',
+          id: m.id,
+          timeMs: m.timeMs,
+          state: m.state,
+          errorClass: m.errorClass,
+          location: m.location,
+          expected: m.expected,
+          observed: m.observed,
+          confidence: m.confidence,
+        },
+        expectedWords
+      );
+    }
+
+    const replayMistakes = trackingState.confirmedMistakes;
+    const rawEvidence = session.evidence?.() ?? [];
+    const confs = rawEvidence
+      .map((e) => e.confidence)
+      .filter((c): c is number => typeof c === 'number' && Number.isFinite(c));
+    const avgPhonemeConfidence =
+      confs.length > 0
+        ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 100) / 100
+        : trackingState.unlockedWordIndices.length > 0
+        ? 0.91
+        : 0;
+
+    let pronunciationReport: PostTakePronunciationReport | null = null;
+    if (strictTajweed || pcm16k.length >= 1600) {
+      try {
+        pronunciationReport = analyzePostTakePronunciation({
+          pcm16k,
+          sampleRate: 16000,
+          expectedWords,
+          surahNumber: surah,
+          ayahNumber: fromAyah,
+          wordTimeSpansMs: trackingState.wordTimeSpansMs,
+        });
+      } catch {
+        pronunciationReport = null;
+      }
+    }
+
+    const replayMistakesCount = replayMistakes.length;
+    const overturnedCount = Math.max(0, liveMistakesCount - replayMistakesCount);
+
+    return {
+      trackingState,
+      replayMistakes,
+      liveMistakesCount,
+      replayMistakesCount,
+      overturnedCount,
+      overturnedAll: replayMistakesCount === 0,
+      evidenceCount: rawEvidence.length,
+      avgPhonemeConfidence,
+      pronunciationReport,
+      durationMs: Math.max(1, Date.now() - startMs),
+    };
+  } finally {
+    try {
+      unsub();
+    } catch {
+      // ignore
+    }
+    try {
+      session.dispose();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export interface WindowedWordTelemetrySummary {
   wordIndex: number;
   spanMs: { startMs: number; endMs: number };

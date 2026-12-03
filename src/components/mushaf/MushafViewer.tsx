@@ -15,6 +15,9 @@ import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
 import { splitUthmaniAyahWords } from '@/lib/audio/unifiedRecitationEvaluator';
+import { reverifyFullTakeAudio } from '@/lib/audio/tilawaEngine';
+import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
+import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
 import type { QuranWord, Ayah } from '@/types/quran';
 import {
   buildInitialFsrsDeck,
@@ -80,10 +83,89 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     liveRecitedWord,
     sessionMistakes,
     dismissSessionMistake,
+    setSessionMistakes,
+    setLiveRecitedWord,
+    lastTakePcm16k,
+    lastTakeBounds,
+    reverifyResult,
+    setReverifyResult,
     isPlaying,
     play,
     setCurrentTrack,
   } = useAudioStore();
+
+  const [isReverifyingTake, setIsReverifyingTake] = useState(false);
+  const [mushafTakeUrl, setMushafTakeUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lastTakePcm16k || lastTakePcm16k.length === 0) {
+      setMushafTakeUrl(null);
+      return;
+    }
+    const wav = encodePCMToWavBlob(lastTakePcm16k, 16000);
+    const url = URL.createObjectURL(wav);
+    setMushafTakeUrl(url);
+    return () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    };
+  }, [lastTakePcm16k]);
+
+  const handlePlayMushafTakeSlice = (startSec = 0) => {
+    if (!mushafTakeUrl) return;
+    const el = getSharedAudioElement();
+    if (!el) return;
+    el.pause();
+    el.src = mushafTakeUrl;
+    el.currentTime = Math.max(0, startSec);
+    void el.play().catch(() => {});
+  };
+
+  const handleReverifyMushafTake = async () => {
+    if (!lastTakePcm16k || !lastTakeBounds || isReverifyingTake) return;
+    setIsReverifyingTake(true);
+    try {
+      const res = await reverifyFullTakeAudio({
+        pcm16k: lastTakePcm16k,
+        surah: lastTakeBounds.surah,
+        fromAyah: lastTakeBounds.ayah,
+        toAyah: lastTakeBounds.ayah,
+        expectedWords: lastTakeBounds.expectedWords,
+        liveMistakesCount: sessionMistakes.length,
+      });
+      setReverifyResult(res);
+      setSessionMistakes(
+        res.replayMistakes.map((m) => ({
+          id: m.id,
+          surah: m.location?.surah ?? lastTakeBounds.surah,
+          ayah: m.location?.ayah ?? lastTakeBounds.ayah,
+          wordIndex0: m.wordIndex0,
+          expectedWord: m.expectedWord,
+          observedWord: m.observed,
+          errorClass: m.errorClass,
+          state: m.state,
+        }))
+      );
+      if (liveRecitedWord) {
+        setLiveRecitedWord({
+          ...liveRecitedWord,
+          flaggedErrorIndices: res.replayMistakes.map((m) => m.wordIndex0),
+          suspectedErrorIndices: [],
+          resolvedWordIndices: Array.from(
+            new Set([
+              ...(liveRecitedWord.resolvedWordIndices ?? []),
+              ...(res.overturnedAll ? liveRecitedWord.flaggedErrorIndices ?? [] : []),
+            ])
+          ),
+        });
+      }
+    } finally {
+      setIsReverifyingTake(false);
+    }
+  };
 
   const {
     instantMistakeMode,
@@ -358,42 +440,111 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
           </div>
         </div>
 
-        {/* Live Instant Mistake History */}
-        {sessionMistakes.length > 0 && (
+        {/* Live Instant Mistake History & Full-Clip Re-Verification */}
+        {(sessionMistakes.length > 0 || lastTakePcm16k || reverifyResult) && (
           <div
             dir="ltr"
-            className="mb-6 p-3 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] space-y-2"
+            className="mb-6 p-3 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] space-y-2.5"
           >
-            <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
-              <span>Mistake History ({sessionMistakes.length})</span>
-              {haltOnMistake && liveRecitedWord?.haltedWordIndex !== null && liveRecitedWord?.haltedWordIndex !== undefined && (
-                <span className="px-1.5 py-0.5 bg-[#D97706]/15 text-[#B45309] rounded-[2px]">
-                  Halted on Word {liveRecitedWord.haltedWordIndex + 1}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {sessionMistakes.map((m) => (
-                <div
-                  key={m.id}
-                  className="inline-flex items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#F6F3EC] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
-                >
-                  <span className="text-[#A8382B] font-semibold">
-                    {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
-                  </span>
-                  <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
-                    Expected {m.expectedWord} · Heard {m.observedWord || m.errorClass}
-                  </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider">
+              <span className="text-[#A8382B] font-semibold">
+                Mistake History ({sessionMistakes.length})
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {haltOnMistake &&
+                  liveRecitedWord?.haltedWordIndex !== null &&
+                  liveRecitedWord?.haltedWordIndex !== undefined && (
+                    <span className="px-1.5 py-0.5 bg-[#D97706]/15 text-[#B45309] rounded-[2px]">
+                      Halted on Word {liveRecitedWord.haltedWordIndex + 1}
+                    </span>
+                  )}
+                {mushafTakeUrl && (
                   <button
                     type="button"
-                    onClick={() => dismissSessionMistake(m.id)}
-                    className="px-1.5 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] cursor-pointer"
+                    onClick={() => handlePlayMushafTakeSlice(0)}
+                    className="px-2 py-1 border border-[#236B4E]/50 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] text-[10px] cursor-pointer"
                   >
-                    Dismiss False Positive
+                    Play My Take
                   </button>
-                </div>
-              ))}
+                )}
+                {lastTakePcm16k && lastTakeBounds && (
+                  <button
+                    type="button"
+                    disabled={isReverifyingTake}
+                    onClick={handleReverifyMushafTake}
+                    className="px-2.5 py-1 border border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] rounded-[2px] text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {isReverifyingTake
+                      ? 'Re-analyzing full take...'
+                      : 'Re-Check Full Clip · I Said It Right'}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {reverifyResult && (
+              <div
+                className={`p-2 border rounded-[2px] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                  reverifyResult.overturnedAll
+                    ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
+                    : 'border-[#A8382B]/50 bg-[#A8382B]/10 text-[#A8382B]'
+                }`}
+              >
+                <span>
+                  {reverifyResult.overturnedAll
+                    ? `Verified on Full-Clip Review (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
+                    : `Full-Clip Verdict: ${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed (${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`}
+                </span>
+              </div>
+            )}
+
+            {sessionMistakes.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {sessionMistakes.map((m) => {
+                  const span = reverifyResult?.trackingState.wordTimeSpansMs[m.wordIndex0];
+                  const sliceStartSec = span ? Math.max(0, span.startMs / 1000 - 0.3) : 0;
+                  return (
+                    <div
+                      key={m.id}
+                      className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#F6F3EC] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
+                    >
+                      <span className="text-[#A8382B] font-semibold">
+                        {m.surah}:{m.ayah} W{m.wordIndex0 + 1}
+                      </span>
+                      <span className="text-[var(--ink-primary)]" dir="rtl" lang="ar">
+                        Expected {m.expectedWord} · Heard {m.observedWord || m.errorClass}
+                      </span>
+                      {mushafTakeUrl && (
+                        <button
+                          type="button"
+                          onClick={() => handlePlayMushafTakeSlice(sliceStartSec)}
+                          className="px-1.5 py-0.5 border border-[#236B4E]/40 rounded-[2px] text-[10px] text-[#236B4E] cursor-pointer"
+                        >
+                          Play Slice ▸
+                        </button>
+                      )}
+                      {lastTakePcm16k && (
+                        <button
+                          type="button"
+                          disabled={isReverifyingTake}
+                          onClick={handleReverifyMushafTake}
+                          className="px-1.5 py-0.5 border border-[#B57C24]/50 rounded-[2px] text-[10px] text-[#B57C24] cursor-pointer disabled:opacity-50"
+                        >
+                          Re-Check Full Clip
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => dismissSessionMistake(m.id)}
+                        className="px-1.5 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] text-[10px] text-[#635E56] hover:text-[#181715] dark:hover:text-[#EDE8DE] cursor-pointer"
+                      >
+                        Dismiss False Positive
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

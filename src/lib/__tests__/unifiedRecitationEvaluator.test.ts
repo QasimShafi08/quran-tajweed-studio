@@ -4,6 +4,7 @@ import {
   createInitialTilawaTrackingState,
   applyTilawaEvent,
   dismissTilawaMistake,
+  runReverifyReplaySession,
   evaluateRecitationTake,
   getMushafWordHighlightState,
   splitUthmaniAyahWords,
@@ -16,6 +17,7 @@ import {
   applySoftPeakLimiter,
   primeTilawaSessionWithPreRoll,
   TilawaPcmBatcher,
+  TakePcm16kRetainer,
 } from '../audio/micStreamManager';
 
 test('applyTilawaEvent handles position events, word timeMs spans, and checker suspected -> confirmed -> resolved', () => {
@@ -603,4 +605,69 @@ test('Word-1 cold-start pre-roll flush, adaptive batching, acquiring >= 0.38 hig
   // Must step smoothly through Word 2 (index 1) instead of skipping straight to Word 3 (index 2)
   assert.equal(state.activeWordIndex0, 1);
   assert.deepEqual(state.unlockedWordIndices, [0, 1]);
+});
+
+test('TakePcm16kRetainer caps buffer and runReverifyReplaySession overturns transient live false positive', async () => {
+  const retainer = new TakePcm16kRetainer(32000);
+  retainer.push(new Float32Array(20000));
+  retainer.push(new Float32Array(20000));
+  assert.equal(retainer.getTotalSamples(), 32000);
+
+  const pushedLengths: number[] = [];
+  let ended = false;
+  let disposed = false;
+  const listeners: Array<(ev: any) => void> = [];
+
+  const mockSession = {
+    subscribe(fn: (ev: any) => void) {
+      listeners.push(fn);
+      return () => {};
+    },
+    async pushAudio(samples: Float32Array) {
+      pushedLengths.push(samples.length);
+      return [];
+    },
+    async end() {
+      ended = true;
+      for (const fn of listeners) {
+        fn({
+          type: 'position',
+          timeMs: 300,
+          state: 'locked',
+          observed: [{ word: { surah: 1, ayah: 2, word: 4 }, confidence: 0.94 }],
+        });
+      }
+      return [];
+    },
+    dispose() {
+      disposed = true;
+    },
+    mistakes() {
+      return [];
+    },
+    evidence() {
+      return [{ confidence: 0.92 }, { confidence: 0.96 }];
+    },
+  };
+
+  const result = await runReverifyReplaySession({
+    session: mockSession,
+    pcm16k: new Float32Array(5000),
+    expectedWords: ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'],
+    surah: 1,
+    fromAyah: 2,
+    liveMistakesCount: 1,
+  });
+
+  // 2560 lead-in + [2048, 2048, 904] chunks + 7680 trailing silence
+  assert.equal(pushedLengths[0], 2560);
+  assert.equal(pushedLengths[1], 2048);
+  assert.equal(pushedLengths[pushedLengths.length - 1], 7680);
+  assert.equal(ended, true);
+  assert.equal(disposed, true);
+  assert.equal(result.liveMistakesCount, 1);
+  assert.equal(result.replayMistakesCount, 0);
+  assert.equal(result.overturnedCount, 1);
+  assert.equal(result.overturnedAll, true);
+  assert.equal(result.avgPhonemeConfidence, 0.94);
 });

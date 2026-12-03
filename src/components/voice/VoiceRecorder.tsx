@@ -42,6 +42,7 @@ import {
   getFocusedVocalStream,
   createVocalFocusChain,
   AdaptiveRmsNormalizer,
+  TakePcm16kRetainer,
   type VocalFocusChain,
   type MicSignalStatus,
 } from '@/lib/audio/micStreamManager';
@@ -334,6 +335,7 @@ export function VoiceRecorder({
     word?: number;
   } | null>(null);
   const tilawaBatcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
+  const takePcmRetainerRef = useRef<TakePcm16kRetainer>(new TakePcm16kRetainer());
   const tilawaLostTrackerRef = useRef<LostStateRecoveryTracker>(
     new LostStateRecoveryTracker(2500, 5000)
   );
@@ -665,6 +667,8 @@ export function VoiceRecorder({
       const stream = await getFocusedVocalStream();
       mediaStreamRef.current = stream;
       pcmRingBufferRef.current.clear();
+      takePcmRetainerRef.current.clear();
+      useAudioStore.getState().clearLastTakeBuffer();
 
       const AudioCtx =
         window.AudioContext ||
@@ -682,6 +686,9 @@ export function VoiceRecorder({
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
         pcmRingBufferRef.current.push(pcm16k);
+        if (activePcmSessionRef.current) {
+          takePcmRetainerRef.current.push(pcm16k);
+        }
         const level = chain.readSignalLevel();
         setMicLevelPct(level.percent);
         setMicSignalStatus(level.status);
@@ -1097,6 +1104,16 @@ export function VoiceRecorder({
           }
 
           activePcmSessionRef.current = null;
+          if (takePcmRetainerRef.current.getTotalSamples() >= 1600) {
+            const fullPcm16k = takePcmRetainerRef.current.merge();
+            useAudioStore.getState().setLastTakeBuffer({
+              pcm16k: fullPcm16k,
+              audioUrl: null,
+              surah: surahNumber,
+              ayah: curAyah,
+              expectedWords: curWords,
+            });
+          }
           const heads = await session.finish();
           if (ibtidaPauseTimerRef.current) clearTimeout(ibtidaPauseTimerRef.current);
           if (!fromClip) stopTakeRecorderOnly();

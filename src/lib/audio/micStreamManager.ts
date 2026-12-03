@@ -488,3 +488,47 @@ export class TilawaPcmBatcher {
     this.samplesProcessed = 0;
   }
 }
+
+/** Maximum 3 minutes of mono 16 kHz PCM retained in memory per take. */
+export const MAX_TAKE_PCM_16K_SAMPLES = 16000 * 180; // 2,880,000 samples
+
+/**
+ * Retains the current take's mono 16 kHz PCM buffer in memory (capped at 3 minutes /
+ * 2,880,000 samples) for zero-network offline full-clip re-verification.
+ */
+export class TakePcm16kRetainer {
+  private readonly maxSamples: number;
+  private chunks: Float32Array[] = [];
+  private totalSamples = 0;
+
+  constructor(maxSamples = MAX_TAKE_PCM_16K_SAMPLES) {
+    this.maxSamples = Math.max(16000, maxSamples);
+  }
+
+  push(samples: Float32Array): void {
+    if (samples.length === 0 || this.totalSamples >= this.maxSamples) return;
+    const remaining = this.maxSamples - this.totalSamples;
+    const slice = samples.length <= remaining ? new Float32Array(samples) : samples.slice(0, remaining);
+    this.chunks.push(slice);
+    this.totalSamples += slice.length;
+  }
+
+  getTotalSamples(): number {
+    return this.totalSamples;
+  }
+
+  merge(): Float32Array {
+    const out = new Float32Array(this.totalSamples);
+    let offset = 0;
+    for (const chunk of this.chunks) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out;
+  }
+
+  clear(): void {
+    this.chunks = [];
+    this.totalSamples = 0;
+  }
+}

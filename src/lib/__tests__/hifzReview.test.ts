@@ -20,6 +20,7 @@ import {
   evaluateRecitationTake,
   createInitialTilawaTrackingState,
   applyTilawaEvent,
+  runReverifyReplaySession,
 } from '../audio/unifiedRecitationEvaluator';
 
 test('formatWordForBlindMode handles First-Word Anchor, First-Letter Cue, Pure Blind & live reveal', () => {
@@ -276,4 +277,69 @@ test('Surah 1:2 4-word ayah ending in ambiguous at WORD 4 evaluates MEMORY RECAL
 
   assert.equal(score.memoryRecallPct, 100);
   assert.equal(score.status, 'mastered');
+});
+
+test('reverifyFullTakeAudio overturns live false positive and recalculates MEMORY RECALL % to 100%', async () => {
+  const words = ['الْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'الْعَالَمِينَ'];
+
+  // Before full-clip re-check: 1 transient live false positive lowers Memory Recall % below 100%
+  const beforeScore = computeHifzTilawaRecallScore({
+    totalWords: words.length,
+    tilawaUnlockedIndices: [0, 1, 2, 3],
+    confirmedMistakes: [{ wordIndex0: 2, errorClass: 'wrong_word' }],
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 92,
+  });
+  assert.ok(beforeScore.memoryRecallPct < 100);
+
+  // Full-clip replay confirms all 4 words cleanly with 0 mistakes
+  const listeners: Array<(ev: any) => void> = [];
+  const replay = await runReverifyReplaySession({
+    session: {
+      subscribe(fn) {
+        listeners.push(fn);
+        return () => {};
+      },
+      async pushAudio() {
+        return [];
+      },
+      async end() {
+        for (let w = 1; w <= 4; w++) {
+          for (const fn of listeners) {
+            fn({
+              type: 'position',
+              timeMs: w * 250,
+              state: 'locked',
+              observed: [{ word: { surah: 1, ayah: 2, word: w }, confidence: 0.93 }],
+            });
+          }
+        }
+        return [];
+      },
+      dispose() {},
+      mistakes() {
+        return [];
+      },
+      evidence() {
+        return [{ confidence: 0.93 }];
+      },
+    },
+    pcm16k: new Float32Array(4096),
+    expectedWords: words,
+    surah: 1,
+    fromAyah: 2,
+    liveMistakesCount: 1,
+  });
+
+  const afterScore = computeHifzTilawaRecallScore({
+    totalWords: words.length,
+    tilawaUnlockedIndices: replay.trackingState.unlockedWordIndices,
+    confirmedMistakes: replay.replayMistakes,
+    peekedIndices: new Set<number>(),
+    tajweedIntegrityPct: 92,
+  });
+
+  assert.equal(replay.overturnedAll, true);
+  assert.equal(afterScore.memoryRecallPct, 100);
+  assert.equal(afterScore.status, 'mastered');
 });

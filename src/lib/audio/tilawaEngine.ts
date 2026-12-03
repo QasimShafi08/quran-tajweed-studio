@@ -15,6 +15,11 @@ import {
   TilawaPcmBatcher,
   primeTilawaSessionWithPreRoll as primeWithPreRollBase,
 } from './micStreamManager';
+import {
+  runReverifyReplaySession,
+  type ReverifyFullTakeResult,
+  type ReverifySessionLike,
+} from './unifiedRecitationEvaluator';
 export { TilawaPcmBatcher };
 
 export type TilawaSessionHandle = ReturnType<Tilawa['startFreeRecitation']>;
@@ -330,6 +335,53 @@ export function forwardTilawaPositionToStore(
     resolvedWordIndices: extra?.resolvedWordIndices,
     haltedWordIndex: extra?.haltedWordIndex,
   });
+}
+
+/**
+ * Re-verifies a retained 16 kHz take buffer offline with zero network calls:
+ * opens a fresh `tilawa.startMemorization({ surah, fromAyah, toAyah }, { confirm: { after: 'next-word' }, minConfidence: 0.42 })`
+ * session, feeds 160ms silence + full PCM in 2,048-sample chunks + 480ms trailing silence,
+ * drains with `end()`, runs `postTakePronunciationAnalyzer`, and logs the diff to `devConsoleStore`.
+ */
+export async function reverifyFullTakeAudio(params: {
+  pcm16k: Float32Array;
+  surah: number;
+  fromAyah: number;
+  toAyah: number;
+  expectedWords: string[];
+  maxAyahCount?: number;
+  liveMistakesCount?: number;
+  strictTajweed?: boolean;
+}): Promise<ReverifyFullTakeResult> {
+  const safePassage = validateTilawaPassageBounds(
+    { surah: params.surah, fromAyah: params.fromAyah, toAyah: params.toAyah },
+    params.maxAyahCount ?? 286
+  );
+  const tilawa = await getTilawaInstance();
+  const replaySession = tilawa.startMemorization(safePassage, {
+    confirm: { after: 'next-word' },
+    minConfidence: 0.42,
+  });
+
+  const result = await runReverifyReplaySession({
+    session: replaySession as unknown as ReverifySessionLike,
+    pcm16k: params.pcm16k,
+    expectedWords: params.expectedWords,
+    surah: safePassage.surah,
+    fromAyah: safePassage.fromAyah,
+    liveMistakesCount: params.liveMistakesCount ?? 0,
+    strictTajweed: params.strictTajweed ?? false,
+  });
+
+  useDevConsoleStore
+    .getState()
+    .logEvent(
+      'TILAWA',
+      'tilawaV2',
+      `Full-Clip Re-Check ${safePassage.surah}:${safePassage.fromAyah}-${safePassage.toAyah}: liveMistakes=${result.liveMistakesCount} -> replayMistakes=${result.replayMistakesCount} (${result.durationMs}ms, conf=${Math.round(result.avgPhonemeConfidence * 100)}%)`
+    );
+
+  return result;
 }
 
 /**

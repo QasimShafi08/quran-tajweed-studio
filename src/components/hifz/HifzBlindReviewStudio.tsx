@@ -34,6 +34,7 @@ import {
   getFocusedVocalStream,
   createVocalFocusChain,
   AdaptiveRmsNormalizer,
+  TakePcm16kRetainer,
   type VocalFocusChain,
 } from '@/lib/audio/micStreamManager';
 import { getTajweedModel } from '@/lib/quranlab/client';
@@ -46,6 +47,7 @@ import {
   forwardTilawaPositionToStore,
   primeTilawaSessionWithPreRoll,
   recordWarmPreRoll16k,
+  reverifyFullTakeAudio,
   triggerMistakeCue,
   TilawaPcmBatcher,
   LostStateRecoveryTracker,
@@ -65,6 +67,7 @@ import {
   type TilawaTrackedMistake,
   type TilawaEventLike,
   type TajweedWeaknessAction,
+  type ReverifyFullTakeResult,
 } from '@/lib/audio/unifiedRecitationEvaluator';
 import {
   useEngineSettingsStore,
@@ -142,6 +145,8 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const [liveConfirmedMistakes, setLiveConfirmedMistakes] = useState<TilawaTrackedMistake[]>([]);
   const [liveResolvedIndices, setLiveResolvedIndices] = useState<number[]>([]);
   const [haltedWordIndex0, setHaltedWordIndex0] = useState<number | null>(null);
+  const [isReverifyingTake, setIsReverifyingTake] = useState(false);
+  const [reverifyResult, setReverifyResult] = useState<ReverifyFullTakeResult | null>(null);
   const [takeAudioUrl, setTakeAudioUrl] = useState<string | null>(null);
   const [takeDurationSec, setTakeDurationSec] = useState<number>(0);
   const [isPlayingTake, setIsPlayingTake] = useState(false);
@@ -166,6 +171,7 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
   const sessionRef = useRef<any>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finalWordCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const takePcmRetainerRef = useRef<TakePcm16kRetainer>(new TakePcm16kRetainer());
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const tilawaSessionRef = useRef<Awaited<ReturnType<typeof startTilawaMemorization>> | null>(null);
   const tilawaTrackRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
@@ -203,6 +209,8 @@ export function HifzBlindReviewStudio({ initialSurah, initialAyah }: HifzBlindRe
     setLiveConfirmedMistakes([]);
     setLiveResolvedIndices([]);
     setHaltedWordIndex0(null);
+    setReverifyResult(null);
+    takePcmRetainerRef.current.clear();
     tilawaTrackRef.current = createInitialTilawaTrackingState();
     revokeTakeAudioUrl();
   }, [revokeTakeAudioUrl]);
@@ -365,6 +373,8 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
     setMutashabihatAlert(null);
     setOnnxTranscript('');
     pcmChunksRef.current = [];
+    takePcmRetainerRef.current.clear();
+    setReverifyResult(null);
     tilawaTrackRef.current = createInitialTilawaTrackingState();
     setLiveSuspectedIndices([]);
     setLiveConfirmedMistakes([]);
@@ -580,7 +590,10 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
       proc.onaudioprocess = (ev) => {
         const raw = ev.inputBuffer.getChannelData(0);
         const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
-        pcmChunksRef.current.push(new Float32Array(pcm16k));
+        if (takePcmRetainerRef.current.getTotalSamples() < 2880000) {
+          pcmChunksRef.current.push(new Float32Array(pcm16k));
+        }
+        takePcmRetainerRef.current.push(pcm16k);
         const sig = chain.readSignalLevel();
         const db = sig.rms > 1e-6 ? Math.round(20 * Math.log10(sig.rms)) : -60;
         setLiveMicDb(db);
@@ -1273,7 +1286,26 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
             })}
           </div>
 
-          {/* Mistake History & 1-Click Dismiss False Positive */}
+          {/* Before vs After Full-Clip Verdict */}
+          {reverifyResult && (
+            <div
+              dir="ltr"
+              className={cn(
+                'p-2.5 border rounded-[3px] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2',
+                reverifyResult.overturnedAll
+                  ? 'border-[#236B4E] bg-[#236B4E]/10 text-[#236B4E]'
+                  : 'border-[#A8382B]/50 bg-[#A8382B]/10 text-[#A8382B]'
+              )}
+            >
+              <span>
+                {reverifyResult.overturnedAll
+                  ? `Verified on Full-Clip Review (${reverifyResult.liveMistakesCount} -> 0 mistakes · ${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% phoneme confidence · ${reverifyResult.durationMs}ms)`
+                  : `Full-Clip Verdict: ${reverifyResult.liveMistakesCount} live -> ${reverifyResult.replayMistakesCount} confirmed (${Math.round(reverifyResult.avgPhonemeConfidence * 100)}% conf · ${reverifyResult.durationMs}ms)`}
+              </span>
+            </div>
+          )}
+
+          {/* Mistake History, Re-Check Full Clip & 1-Click Dismiss False Positive */}
           {liveConfirmedMistakes.length > 0 && (
             <div dir="ltr" className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
               <div className="font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
@@ -1283,12 +1315,21 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                 {liveConfirmedMistakes.map((m) => (
                   <div
                     key={m.id}
-                    className="inline-flex items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] font-mono text-[11px]"
+                    className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1 border border-[#A8382B]/40 bg-[#A8382B]/5 rounded-[3px] font-mono text-[11px]"
                   >
                     <span className="text-[#A8382B] font-semibold">W{m.wordIndex0 + 1}</span>
                     <span dir="rtl" lang="ar">
                       Expected {m.expectedWord} · Heard {m.observed ?? m.errorClass}
                     </span>
+                    {takeAudioUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handlePlayWordMistakeSlice(m.wordIndex0)}
+                        className="px-1.5 py-0.5 border border-[#236B4E]/40 rounded-[2px] text-[10px] text-[#236B4E]"
+                      >
+                        Play Slice ▸
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1414,6 +1455,64 @@ function mergePcmChunks(chunks: Float32Array[]): Float32Array {
                 >
                   <Play className="w-3.5 h-3.5" />
                   <span>{isPlayingTake ? 'Stop My Take' : 'Play My Take'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isReverifyingTake}
+                  onClick={async () => {
+                    if (isReverifyingTake || takePcmRetainerRef.current.getTotalSamples() < 1600) return;
+                    setIsReverifyingTake(true);
+                    try {
+                      const res = await reverifyFullTakeAudio({
+                        pcm16k: takePcmRetainerRef.current.merge(),
+                        surah: selectedSurah,
+                        fromAyah: slicedRange.start,
+                        toAyah: slicedRange.end,
+                        expectedWords: words,
+                        maxAyahCount: activeSurahMeta.numberOfAyahs,
+                        liveMistakesCount: tilawaTrackRef.current.confirmedMistakes.length,
+                        strictTajweed: strictTajweedOverlay,
+                      });
+                      setReverifyResult(res);
+                      tilawaTrackRef.current = res.trackingState;
+                      setLiveConfirmedMistakes(res.replayMistakes);
+                      setLiveSuspectedIndices([]);
+                      setHaltedWordIndex0(null);
+                      const mergedUnlocked = new Set([
+                        ...res.trackingState.unlockedWordIndices,
+                        ...tilawaRevealedSetRef.current,
+                      ]);
+                      setRevealedSet(mergedUnlocked);
+                      const updatedScore = computeHifzTilawaRecallScore({
+                        totalWords: words.length,
+                        tilawaUnlockedIndices: mergedUnlocked,
+                        confirmedMistakes: res.replayMistakes,
+                        peekedIndices: peekedSetRef.current,
+                        tajweedIntegrityPct: lastScore?.tajweedIntegrityPct ?? 92,
+                      });
+                      setLastScore(updatedScore);
+                      setSrsQueue(
+                        saveHifzReviewResult({
+                          surah: selectedSurah,
+                          ayahStart: slicedRange.start,
+                          ayahEnd: slicedRange.end,
+                          level,
+                          memoryRecallPct: updatedScore.memoryRecallPct,
+                          tajweedIntegrityPct: updatedScore.tajweedIntegrityPct,
+                        })
+                      );
+                    } finally {
+                      setIsReverifyingTake(false);
+                    }
+                  }}
+                  className="min-h-[44px] px-3 py-2 border border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24] rounded-[4px] inline-flex items-center gap-1.5 font-mono text-xs font-semibold disabled:opacity-50"
+                >
+                  <span>
+                    {isReverifyingTake
+                      ? 'Re-analyzing full take...'
+                      : 'Re-Check Full Clip · I Said It Right'}
+                  </span>
                 </button>
 
                 <button

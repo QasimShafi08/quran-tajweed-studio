@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Reciter, MaqamMetadata, QiraatType } from '@/types/quran';
 import type { MaqamIdentificationResult } from '@/lib/audio/pitchEngine';
+import type { ReverifyFullTakeResult } from '@/lib/audio/unifiedRecitationEvaluator';
 import { RECITERS, MAQAM_METADATA } from '@/types/quran';
 import { isOnnxAsrEnabled, setOnnxAsrEnabled } from '@/lib/audio/quranAsrClient';
 
@@ -87,6 +88,10 @@ export interface AudioState {
   liveRecitedWord: LiveRecitedWord | null;
   sessionMistakes: SessionMistakeEntry[];
   dismissedMistakeIds: string[];
+  lastTakePcm16k: Float32Array | null;
+  lastTakeAudioUrl: string | null;
+  lastTakeBounds: { surah: number; ayah: number; expectedWords: string[] } | null;
+  reverifyResult: ReverifyFullTakeResult | null;
 
   // Actions
   play: () => void;
@@ -112,6 +117,15 @@ export interface AudioState {
   setSessionMistakes: (mistakes: SessionMistakeEntry[]) => void;
   dismissSessionMistake: (id: string) => void;
   clearSessionMistakes: () => void;
+  setLastTakeBuffer: (payload: {
+    pcm16k: Float32Array;
+    audioUrl: string | null;
+    surah: number;
+    ayah: number;
+    expectedWords: string[];
+  }) => void;
+  setReverifyResult: (result: ReverifyFullTakeResult | null) => void;
+  clearLastTakeBuffer: () => void;
   setLiveMaqamTelemetry: (payload: {
     refMaqam?: MaqamIdentificationResult | null;
     userMaqam?: MaqamIdentificationResult | null;
@@ -153,6 +167,10 @@ export const useAudioStore = create<AudioState>()(
       liveRecitedWord: null,
       sessionMistakes: [],
       dismissedMistakeIds: [],
+      lastTakePcm16k: null,
+      lastTakeAudioUrl: null,
+      lastTakeBounds: null,
+      reverifyResult: null,
 
       play: () => set({ isPlaying: true, userPaused: false, autoplayBlocked: false }),
       pause: () => set({ isPlaying: false, userPaused: true }),
@@ -269,6 +287,25 @@ export const useAudioStore = create<AudioState>()(
           };
         }),
       clearSessionMistakes: () => set({ sessionMistakes: [], dismissedMistakeIds: [] }),
+      setLastTakeBuffer: (payload) =>
+        set({
+          lastTakePcm16k: payload.pcm16k,
+          lastTakeAudioUrl: payload.audioUrl,
+          lastTakeBounds: {
+            surah: payload.surah,
+            ayah: payload.ayah,
+            expectedWords: payload.expectedWords,
+          },
+          reverifyResult: null,
+        }),
+      setReverifyResult: (reverifyResult) => set({ reverifyResult }),
+      clearLastTakeBuffer: () =>
+        set({
+          lastTakePcm16k: null,
+          lastTakeAudioUrl: null,
+          lastTakeBounds: null,
+          reverifyResult: null,
+        }),
 
       setLiveMaqamTelemetry: (payload) =>
         set((state) => ({
