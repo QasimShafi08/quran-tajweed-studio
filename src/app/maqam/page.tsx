@@ -19,7 +19,11 @@ import {
 import { getFocusedVocalStream, createVocalFocusChain } from '@/lib/audio/micStreamManager';
 import { downsampleMonoPCM, fetchAndExtractRefPitch } from '@/lib/audio/pitchEngine';
 import { getAyahAudioCandidateUrls } from '@/lib/audio/qariAudioResolver';
-import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
+import {
+  playQariAyahSync,
+  stopQariPlayback,
+  updateActiveQariMaqamWarp,
+} from '@/lib/audio/qariPlaybackController';
 import { useAudioStore } from '@/store/audioStore';
 import type { MaqamType } from '@/types/quran';
 import { cn } from '@/lib/utils';
@@ -35,6 +39,7 @@ export default function MaqamPage() {
   const [isListening, setIsListening] = useState(false);
   const [isPlayingGuide, setIsPlayingGuide] = useState(false);
   const [autoPreviewJins, setAutoPreviewJins] = useState(true);
+  const [warpQariEnabled, setWarpQariEnabled] = useState(true);
   const [activeGuideStep, setActiveGuideStep] = useState<MaqamAyahWordNote | null>(null);
   const [isPlayingQariAyah, setIsPlayingQariAyah] = useState(false);
   const [isDetectingRef, setIsDetectingRef] = useState(false);
@@ -82,6 +87,15 @@ export default function MaqamPage() {
       stopQariPlayback();
     };
   }, [stopLiveDetector]);
+
+  useEffect(() => {
+    updateActiveQariMaqamWarp({
+      enabled: warpQariEnabled,
+      targetMaqamId: selectedMaqamId,
+      targetTonicHz: tonicHz,
+      sourceTonicHz: refDetection?.detectedTonicHz ?? 146.83,
+    });
+  }, [warpQariEnabled, selectedMaqamId, tonicHz, refDetection?.detectedTonicHz]);
 
   const handleSelectMaqamKey = (nextId: MaqamType) => {
     // Keep selectedSurah & selectedAyah locked across all 8 Maqamat
@@ -171,6 +185,12 @@ export default function MaqamPage() {
       reciterIdOrSlug: activeReciter.id,
       surah: selectedSurah,
       ayah: selectedAyah,
+      maqamWarp: {
+        enabled: warpQariEnabled,
+        targetMaqamId: selectedMaqamId,
+        targetTonicHz: tonicHz,
+        sourceTonicHz: refDetection?.detectedTonicHz ?? 146.83,
+      },
       onEnded: () => setIsPlayingQariAyah(false),
       onError: (msg) => {
         setIsPlayingQariAyah(false);
@@ -402,8 +422,24 @@ export default function MaqamPage() {
                   ? 'Stop Qari MP3'
                   : isDetectingRef
                   ? 'Detecting Qari Maqam...'
-                  : 'Play Qari MP3 (Original Recording)'}
+                  : 'Play Qari MP3'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWarpQariEnabled((v) => !v)}
+              className={cn(
+                'px-3 py-2 min-h-[40px] rounded-[4px] border font-mono text-[10px] uppercase tracking-wider cursor-pointer',
+                warpQariEnabled
+                  ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E] font-semibold'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+              )}
+              title="Real-time Web Audio AudioWorklet pitch-warper shifting Qari MP3 into the selected 24-TET Maqam"
+            >
+              {warpQariEnabled
+                ? `Warp Qari to ${MAQAM_CURRICULUM.find((m) => m.id === selectedMaqamId)?.name ?? 'Maqam'}: ON`
+                : 'Original Recording'}
             </button>
 
             {refDetection && (
