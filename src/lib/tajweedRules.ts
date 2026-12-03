@@ -2169,3 +2169,387 @@ export function detectAcousticMakhrajSlip(
 
   return null;
 }
+
+// ============================================================================
+// Speaker-Normalized Bark Formants, Adaptive Harakah Beat Timer & Drill Decks
+// ============================================================================
+
+export function hzToBark(hz: number): number {
+  if (!Number.isFinite(hz) || hz <= 0) return 0;
+  return Math.max(0, (26.81 * hz) / (1960 + hz) - 0.53);
+}
+
+export interface BarkFormantAssessment {
+  z1: number;
+  z2: number;
+  z3: number;
+  z2MinusZ1: number;
+  z3MinusZ2: number;
+  classification: 'on_target' | 'too_light' | 'too_heavy' | 'neutral';
+}
+
+/**
+ * Computes speaker-normalized Bark differences (Z2 - Z1 and Z3 - Z2) so
+ * Tafkheem (Isti'la letters) and Halq throat resonance grade accurately across
+ * male, female, and younger voices without fundamental pitch bias.
+ */
+export function assessBarkNormalizedTafkheem(
+  arabicWord: string,
+  formants: { f1Hz: number | null; f2Hz: number | null; f3Hz?: number | null }
+): BarkFormantAssessment | null {
+  if (formants.f1Hz === null || formants.f2Hz === null) return null;
+  const z1 = hzToBark(formants.f1Hz);
+  const z2 = hzToBark(formants.f2Hz);
+  const f3 = formants.f3Hz ?? Math.min(3500, formants.f2Hz + 950);
+  const z3 = hzToBark(f3);
+  const z2MinusZ1 = Math.round((z2 - z1) * 100) / 100;
+  const z3MinusZ2 = Math.round((z3 - z2) * 100) / 100;
+
+  const clean = arabicWord.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
+  const hasIstiLa = /[صضطظقغخ]/.test(clean);
+
+  let classification: BarkFormantAssessment['classification'] = 'neutral';
+  if (hasIstiLa) {
+    // Emphatic Isti'la compresses Z2 - Z1 <= 4.3 Bark regardless of speaker vocal-tract length
+    classification = z2MinusZ1 <= 4.3 ? 'on_target' : 'too_light';
+  } else if (z2MinusZ1 < 3.2) {
+    classification = 'too_heavy';
+  } else {
+    classification = 'on_target';
+  }
+
+  return { z1, z2, z3, z2MinusZ1, z3MinusZ2, classification };
+}
+
+export function clampHarakahMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 155;
+  return Math.max(110, Math.min(220, Math.round(ms)));
+}
+
+/**
+ * Adaptive Personal Harakah Beat Timer:
+ * Measures the reciter's natural short-vowel duration (110ms-220ms per Harakah)
+ * during the opening words of a take and scales 2 / 4 / 6-beat Madd and 2-beat
+ * Ghunnah targets proportionally to their recitation speed.
+ */
+export class PersonalHarakahBeatTimer {
+  private samplesMs: number[] = [];
+  private harakahMs = 155;
+
+  constructor(initialHarakahMs = 155) {
+    this.harakahMs = clampHarakahMs(initialHarakahMs);
+  }
+
+  observeShortVowelDuration(durationMs: number): number {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return this.harakahMs;
+    this.samplesMs.push(clampHarakahMs(durationMs));
+    const sum = this.samplesMs.reduce((a, b) => a + b, 0);
+    this.harakahMs = clampHarakahMs(sum / this.samplesMs.length);
+    return this.harakahMs;
+  }
+
+  getHarakahMs(): number {
+    return this.harakahMs;
+  }
+
+  getProportionalTargetMs(beats: 2 | 4 | 6): number {
+    return this.harakahMs * beats;
+  }
+
+  scoreSustainedDuration(
+    sustainedMs: number,
+    targetBeats: 2 | 4 | 6
+  ): {
+    actualBeats: number;
+    targetBeats: 2 | 4 | 6;
+    targetMs: number;
+    fillPct: number;
+    status: 'short' | 'on_target' | 'over_held';
+  } {
+    const targetMs = this.getProportionalTargetMs(targetBeats);
+    const actualBeats = Math.round((Math.max(0, sustainedMs) / this.harakahMs) * 10) / 10;
+    const fillPct = Math.max(0, Math.min(100, Math.round((sustainedMs / targetMs) * 100)));
+    let status: 'short' | 'on_target' | 'over_held' = 'on_target';
+    if (actualBeats < targetBeats - 0.5) status = 'short';
+    else if (actualBeats > targetBeats + 1.4) status = 'over_held';
+    return { actualBeats, targetBeats, targetMs, fillPct, status };
+  }
+
+  reset(): void {
+    this.samplesMs = [];
+    this.harakahMs = 155;
+  }
+}
+
+export interface MakhrajMinimalPairDrill {
+  id: string;
+  title: string;
+  targetChar: string;
+  contrastChar: string;
+  group: MakhrajLetterGroup;
+  targetWord: string;
+  contrastWord: string;
+  surah: number;
+  ayah: number;
+  contrastSurah: number;
+  contrastAyah: number;
+  targetZ2MinusZ1Max: number;
+  tip: string;
+}
+
+export const MAKHRAJ_MINIMAL_PAIR_DRILLS: MakhrajMinimalPairDrill[] = [
+  {
+    id: 'pair-sad-sin',
+    title: 'ص vs س',
+    targetChar: 'ص',
+    contrastChar: 'س',
+    group: 'isti_la',
+    targetWord: 'الصِّرَاطَ',
+    contrastWord: 'سِرَاجًا',
+    surah: 1,
+    ayah: 6,
+    contrastSurah: 78,
+    contrastAyah: 13,
+    targetZ2MinusZ1Max: 4.2,
+    tip: 'Raise the back of the tongue (Tafkheem) for ص so it does not thin into س.',
+  },
+  {
+    id: 'pair-dad-dal',
+    title: 'ض vs د',
+    targetChar: 'ض',
+    contrastChar: 'د',
+    group: 'isti_la',
+    targetWord: 'الضَّالِّينَ',
+    contrastWord: 'الدِّينِ',
+    surah: 1,
+    ayah: 7,
+    contrastSurah: 1,
+    contrastAyah: 4,
+    targetZ2MinusZ1Max: 4.2,
+    tip: 'Press the lateral tongue edge against upper molars for ض instead of د.',
+  },
+  {
+    id: 'pair-taa-ta',
+    title: 'ط vs ت',
+    targetChar: 'ط',
+    contrastChar: 'ت',
+    group: 'isti_la',
+    targetWord: 'الطَّامَّةُ',
+    contrastWord: 'التَّكَاثُرُ',
+    surah: 79,
+    ayah: 34,
+    contrastSurah: 102,
+    contrastAyah: 1,
+    targetZ2MinusZ1Max: 4.1,
+    tip: 'Elevate the back of the tongue (Itbaq/Tafkheem) for ط so it never softens into ت.',
+  },
+  {
+    id: 'pair-zha-dhal',
+    title: 'ظ vs ذ',
+    targetChar: 'ظ',
+    contrastChar: 'ذ',
+    group: 'isti_la',
+    targetWord: 'ظُلُمَاتٍ',
+    contrastWord: 'ذَٰلِكَ',
+    surah: 2,
+    ayah: 17,
+    contrastSurah: 2,
+    contrastAyah: 2,
+    targetZ2MinusZ1Max: 4.2,
+    tip: 'Keep the tongue tip between the teeth while raising the back of the tongue for ظ.',
+  },
+  {
+    id: 'pair-qaf-kaf',
+    title: 'ق vs ك',
+    targetChar: 'ق',
+    contrastChar: 'ك',
+    group: 'isti_la',
+    targetWord: 'قُلْ',
+    contrastWord: 'كُلًّا',
+    surah: 112,
+    ayah: 1,
+    contrastSurah: 78,
+    contrastAyah: 30,
+    targetZ2MinusZ1Max: 4.3,
+    tip: 'Strike the deep soft palate for ق so it does not shift forward into ك.',
+  },
+  {
+    id: 'pair-ha-haa',
+    title: 'ح vs هـ',
+    targetChar: 'ح',
+    contrastChar: 'هـ',
+    group: 'halq',
+    targetWord: 'الْحَمْدُ',
+    contrastWord: 'هُوَ',
+    surah: 1,
+    ayah: 2,
+    contrastSurah: 112,
+    contrastAyah: 1,
+    targetZ2MinusZ1Max: 5.2,
+    tip: 'Constrict the mid-throat cleanly for ح rather than breathing from lower-throat هـ.',
+  },
+  {
+    id: 'pair-ayn-hamzah',
+    title: 'ع vs أ',
+    targetChar: 'ع',
+    contrastChar: 'أ',
+    group: 'halq',
+    targetWord: 'نَعْبُدُ',
+    contrastWord: 'أَنْعَمْتَ',
+    surah: 1,
+    ayah: 5,
+    contrastSurah: 1,
+    contrastAyah: 7,
+    targetZ2MinusZ1Max: 5.0,
+    tip: 'Sustain smooth mid-throat voiced flow (Tawassut) for ع instead of a glottal stop أ.',
+  },
+  {
+    id: 'pair-tha-sin',
+    title: 'ث vs س',
+    targetChar: 'ث',
+    contrastChar: 'س',
+    group: 'lathawiyyah',
+    targetWord: 'الْكَوْثَرَ',
+    contrastWord: 'الْوَسْوَاسِ',
+    surah: 108,
+    ayah: 1,
+    contrastSurah: 114,
+    contrastAyah: 4,
+    targetZ2MinusZ1Max: 5.4,
+    tip: 'Place the tongue tip gently between the front teeth for ث to avoid whistling س.',
+  },
+  {
+    id: 'pair-ra-lam',
+    title: 'ر vs ل',
+    targetChar: 'ر',
+    contrastChar: 'ل',
+    group: 'alveolar_tap',
+    targetWord: 'رَبِّ',
+    contrastWord: 'لِلَّهِ',
+    surah: 1,
+    ayah: 2,
+    contrastSurah: 1,
+    contrastAyah: 2,
+    targetZ2MinusZ1Max: 4.8,
+    tip: 'Use one crisp alveolar tap on the upper gum ridge for ر without lateralizing into ل.',
+  },
+];
+
+export type TajweedDrillDeckId =
+  | 'noon_sakinah'
+  | 'meem_sakinah'
+  | 'qalqalah'
+  | 'tafkheem_tarqeeq'
+  | 'madd';
+
+export interface TajweedDrillDeck {
+  id: TajweedDrillDeckId;
+  title: string;
+  subtitle: string;
+  sampleVerses: Array<{ surah: number; ayah: number; label: string }>;
+}
+
+export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
+  {
+    id: 'noon_sakinah',
+    title: 'Noon Sakinah & Tanween',
+    subtitle: 'Izhar, Idgham, Iqlab & Ikhfa contrast verses',
+    sampleVerses: [
+      { surah: 108, ayah: 2, label: 'Al-Kawthar 108:2 (Izhar)' },
+      { surah: 111, ayah: 1, label: 'Al-Masad 111:1 (Idgham)' },
+      { surah: 104, ayah: 4, label: 'Al-Humazah 104:4 (Iqlab)' },
+    ],
+  },
+  {
+    id: 'meem_sakinah',
+    title: 'Meem Sakinah',
+    subtitle: 'Ikhfa Shafawi, Idgham Shafawi & Izhar Shafawi',
+    sampleVerses: [
+      { surah: 105, ayah: 4, label: 'Al-Fil 105:4 (Ikhfa Shafawi)' },
+      { surah: 106, ayah: 4, label: 'Quraysh 106:4 (Idgham Shafawi)' },
+    ],
+  },
+  {
+    id: 'qalqalah',
+    title: 'Qalqalah',
+    subtitle: 'Sughra & Kubra echoing bursts on ق ط ب ج د',
+    sampleVerses: [
+      { surah: 112, ayah: 1, label: 'Al-Ikhlas 112:1 (Kubra)' },
+      { surah: 113, ayah: 1, label: 'Al-Falaq 113:1 (Kubra)' },
+    ],
+  },
+  {
+    id: 'tafkheem_tarqeeq',
+    title: 'Tafkheem & Tarqeeq',
+    subtitle: 'Isti‘la heavy letters vs. Istifal light letters',
+    sampleVerses: [
+      { surah: 1, ayah: 6, label: 'Al-Fatihah 1:6 (الصراط)' },
+      { surah: 1, ayah: 7, label: 'Al-Fatihah 1:7 (الضالين)' },
+    ],
+  },
+  {
+    id: 'madd',
+    title: 'Al-Madd (2 / 4 / 6 Beats)',
+    subtitle: 'Tabi‘i, Muttasil, Munfasil & Lazim proportional holds',
+    sampleVerses: [
+      { surah: 1, ayah: 7, label: 'Al-Fatihah 1:7 (6-beat Lazim)' },
+      { surah: 110, ayah: 1, label: 'An-Nasr 110:1 (4-beat Muttasil)' },
+    ],
+  },
+];
+
+export const TAJWEED_MASTERY_STORAGE_KEY = 'quranlab_tajweed_mastery_v1';
+
+export interface TajweedRuleMasteryStats {
+  attempts: number;
+  passed: number;
+  accuracyPct: number;
+}
+
+export type TajweedMasteryMap = Record<TajweedDrillDeckId, TajweedRuleMasteryStats>;
+
+const DEFAULT_MASTERY_MAP: TajweedMasteryMap = {
+  noon_sakinah: { attempts: 0, passed: 0, accuracyPct: 0 },
+  meem_sakinah: { attempts: 0, passed: 0, accuracyPct: 0 },
+  qalqalah: { attempts: 0, passed: 0, accuracyPct: 0 },
+  tafkheem_tarqeeq: { attempts: 0, passed: 0, accuracyPct: 0 },
+  madd: { attempts: 0, passed: 0, accuracyPct: 0 },
+};
+
+export function loadTajweedMasteryTracker(): TajweedMasteryMap {
+  if (typeof window === 'undefined') return { ...DEFAULT_MASTERY_MAP };
+  try {
+    const raw = window.localStorage.getItem(TAJWEED_MASTERY_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MASTERY_MAP };
+    const parsed = JSON.parse(raw) as Partial<TajweedMasteryMap>;
+    return { ...DEFAULT_MASTERY_MAP, ...parsed };
+  } catch {
+    return { ...DEFAULT_MASTERY_MAP };
+  }
+}
+
+export function recordTajweedDrillResult(
+  deckId: TajweedDrillDeckId,
+  passed: boolean
+): TajweedMasteryMap {
+  const current = loadTajweedMasteryTracker();
+  const prev = current[deckId] ?? { attempts: 0, passed: 0, accuracyPct: 0 };
+  const attempts = prev.attempts + 1;
+  const passedCount = prev.passed + (passed ? 1 : 0);
+  const next: TajweedMasteryMap = {
+    ...current,
+    [deckId]: {
+      attempts,
+      passed: passedCount,
+      accuracyPct: Math.round((passedCount / attempts) * 100),
+    },
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(TAJWEED_MASTERY_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}

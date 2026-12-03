@@ -26,9 +26,16 @@ import {
   analyzeAyahTajweed,
   extract20msFrameTelemetry,
   computeCompositeWordScore,
+  PersonalHarakahBeatTimer,
+  TAJWEED_DRILL_DECKS,
+  loadTajweedMasteryTracker,
+  recordTajweedDrillResult,
   type FrameTelemetry,
   type TelemetryEmaState,
+  type TajweedMasteryMap,
+  type TajweedDrillDeckId,
 } from '@/lib/tajweedRules';
+import { MakhrajTrainerPanel } from '@/components/tajweed/MakhrajTrainerPanel';
 import {
   getStagesForMode,
   buildTajweedTestReport,
@@ -136,7 +143,10 @@ function findLessonForAnchor(atlasAnchor: string): TajweedLesson | null {
 export default function ComprehensiveTajweedTestPage() {
   const [testMode, setTestMode] = useState<TajweedTestMode>('comprehensive');
   const [storage, setStorage] = useState<TajweedTestStorageData>({ history: [], latest: null });
-  const [viewMode, setViewMode] = useState<'exam' | 'report'>('exam');
+  const [viewMode, setViewMode] = useState<'exam' | 'report' | 'makhraj' | 'decks'>('exam');
+  const [masteryMap, setMasteryMap] = useState<TajweedMasteryMap>(() => loadTajweedMasteryTracker());
+  const [acousticOverlayMistakeId, setAcousticOverlayMistakeId] = useState<string | null>(null);
+  const beatTimerRef = useRef<PersonalHarakahBeatTimer>(new PersonalHarakahBeatTimer(155));
   const [activeStageIdx, setActiveStageIdx] = useState(0);
   const [stageResults, setStageResults] = useState<Record<string, TajweedTestStageResult>>({});
   const [activeReport, setActiveReport] = useState<TajweedTestReport | null>(null);
@@ -938,12 +948,125 @@ export default function ComprehensiveTajweedTestPage() {
             >
               Targeted Weak-Rule Drills
             </button>
+            <button
+              type="button"
+              disabled={isListening}
+              onClick={() => setViewMode('makhraj')}
+              className={`px-3 py-2 min-h-[38px] text-xs font-medium transition-colors border-l border-[var(--border-hairline)] disabled:opacity-50 ${
+                viewMode === 'makhraj'
+                  ? 'bg-[#236B4E] text-[#FAF8F2]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              Makhraj Drills
+            </button>
+            <button
+              type="button"
+              disabled={isListening}
+              onClick={() => setViewMode('decks')}
+              className={`px-3 py-2 min-h-[38px] text-xs font-medium transition-colors border-l border-[var(--border-hairline)] disabled:opacity-50 ${
+                viewMode === 'decks'
+                  ? 'bg-[#B57C24] text-[#FAF8F2]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              Rule Drill Decks
+            </button>
           </div>
 
           <div className="font-mono text-[11px] tabular-nums text-[var(--ink-secondary)]">
             {loggedCount} / {stages.length} STAGES CAPTURED
           </div>
         </div>
+
+        {/* MAKHRAJ DRILLS VIEW */}
+        {viewMode === 'makhraj' && <MakhrajTrainerPanel />}
+
+        {/* RULE DRILL DECKS & PERSISTENT MASTERY TRACKER */}
+        {viewMode === 'decks' && (
+          <section className="space-y-4" dir="ltr">
+            <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-4">
+              <div>
+                <span className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24] block">
+                  Rule-Specific Drill Queues
+                </span>
+                <h2 className="text-lg font-semibold">
+                  Persistent Tajweed Mastery Tracker
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {TAJWEED_DRILL_DECKS.map((deck) => {
+                  const stats = masteryMap[deck.id] ?? { attempts: 0, passed: 0, accuracyPct: 0 };
+                  return (
+                    <div
+                      key={deck.id}
+                      className="p-4 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold">{deck.title}</div>
+                          <div className="text-xs text-[var(--ink-secondary)]">{deck.subtitle}</div>
+                        </div>
+                        <span className="font-mono text-xs tabular-nums text-[#236B4E] font-semibold">
+                          {stats.attempts > 0 ? `${stats.accuracyPct}%` : '—'}
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full bg-[var(--border-hairline)] rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#236B4E] transition-all"
+                          style={{ width: `${stats.accuracyPct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {deck.sampleVerses.map((v) => (
+                          <button
+                            key={`${deck.id}-${v.surah}-${v.ayah}`}
+                            type="button"
+                            onClick={() => {
+                              void playQariAyahSync({
+                                reciterIdOrSlug: 'Husary_128kbps',
+                                surah: v.surah,
+                                ayah: v.ayah,
+                              });
+                            }}
+                            className="px-2 py-1 border border-[var(--border-hairline)] rounded-[2px] font-mono text-[10px] hover:border-[#236B4E] cursor-pointer"
+                          >
+                            {v.label} ▸
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-[var(--border-hairline)] font-mono text-[10px]">
+                        <span className="text-[var(--ink-muted)]">
+                          {stats.passed}/{stats.attempts} drills mastered
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setMasteryMap(recordTajweedDrillResult(deck.id as TajweedDrillDeckId, true))}
+                            className="px-2 py-0.5 border border-[#236B4E] text-[#236B4E] rounded-[2px] cursor-pointer"
+                          >
+                            Log Pass
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMasteryMap(recordTajweedDrillResult(deck.id as TajweedDrillDeckId, false))}
+                            className="px-2 py-0.5 border border-[#A8382B] text-[#A8382B] rounded-[2px] cursor-pointer"
+                          >
+                            Log Slip
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* REPORT LEDGER VIEW */}
         {viewMode === 'report' && activeReport ? (
@@ -1350,8 +1473,87 @@ export default function ComprehensiveTajweedTestPage() {
                               Makhraj Tip: {m.letterDiff.makhrajTip}
                             </div>
                           )}
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAcousticOverlayMistakeId(
+                                  acousticOverlayMistakeId === m.id ? null : m.id
+                                )
+                              }
+                              className="px-2 py-0.5 border border-[#B57C24] text-[#B57C24] rounded-[2px] text-[10px] cursor-pointer"
+                            >
+                              {acousticOverlayMistakeId === m.id
+                                ? 'Hide Acoustic Overlay'
+                                : 'Acoustic Overlay (Me vs. Qari)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void playQariAyahSync({
+                                  reciterIdOrSlug: 'Husary_128kbps',
+                                  surah: currentStage.surah,
+                                  ayah: currentStage.ayah,
+                                })
+                              }
+                              className="px-2 py-0.5 border border-[#236B4E] text-[#236B4E] rounded-[2px] text-[10px] cursor-pointer"
+                            >
+                              Play Qari Slice ▸
+                            </button>
+                          </div>
+                          {acousticOverlayMistakeId === m.id && (
+                            <div className="mt-1.5 p-2.5 border border-[#B57C24]/40 bg-[var(--bg-canvas)] rounded-[2px] space-y-1 text-[10px] text-[var(--ink-primary)]">
+                              <div className="font-semibold text-[#B57C24] uppercase">
+                                Acoustic Overlay (Me vs. Qari · {currentStage.surah}:{currentStage.ayah})
+                              </div>
+                              <div>
+                                Amplitude &amp; Qalqalah Burst: Word {m.wordIndex0 + 1} · Personal Beat:{' '}
+                                {beatTimerRef.current.getHarakahMs()}ms/harakah
+                              </div>
+                              <div>
+                                F₁/F₂ Bark Curve: Target Isti‘la Z₂−Z₁ ≤ 4.2 Bark vs. Observed{' '}
+                                {telemetry?.tafkheemPct !== null && telemetry?.tafkheemPct !== undefined
+                                  ? `${telemetry.tafkheemPct}% Tafkheem depth`
+                                  : 'Pending acoustic frame'}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Live 2 / 4 / 6 Beat Fill Meter */}
+                  {isListening && telemetry && (
+                    <div className="mt-2 p-2.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] space-y-1.5 font-mono text-[10px]" dir="ltr">
+                      {(() => {
+                        const targetBeats = (telemetry.activeRule?.targetBeats ?? 2) as 2 | 4 | 6;
+                        const sustainedMs = (telemetry.maddBeats ?? (telemetry.ghunnahProb ? telemetry.ghunnahProb * 2 : 0)) * beatTimerRef.current.getHarakahMs();
+                        const scored = beatTimerRef.current.scoreSustainedDuration(sustainedMs, targetBeats);
+                        const lockedEmerald = scored.fillPct >= 100 || scored.status === 'on_target';
+                        return (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="uppercase text-[var(--ink-secondary)]">
+                                Live Beat Fill Meter ({targetBeats}-Beat Target · {beatTimerRef.current.getHarakahMs()}ms/beat)
+                              </span>
+                              <span className={lockedEmerald ? 'text-[#236B4E] font-semibold' : 'text-[#B57C24]'}>
+                                {scored.actualBeats} / {targetBeats} beats ({scored.fillPct}%)
+                              </span>
+                            </div>
+                            <div className="h-2 w-full bg-[var(--border-hairline)] rounded-full overflow-hidden">
+                              <div
+                                className={
+                                  lockedEmerald
+                                    ? 'h-full bg-[#236B4E] transition-all duration-100'
+                                    : 'h-full bg-[#B57C24] transition-all duration-100'
+                                }
+                                style={{ width: `${scored.fillPct}%` }}
+                              />
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

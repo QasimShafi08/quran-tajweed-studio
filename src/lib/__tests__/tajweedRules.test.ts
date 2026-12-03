@@ -13,6 +13,11 @@ import {
   lookupMakhrajSubstitutionTip,
   detectAcousticMakhrajSlip,
   findCharIndexInArabicWord,
+  assessBarkNormalizedTafkheem,
+  PersonalHarakahBeatTimer,
+  MAKHRAJ_MINIMAL_PAIR_DRILLS,
+  TAJWEED_DRILL_DECKS,
+  recordTajweedDrillResult,
 } from '../tajweedRules';
 import {
   normalizeArabicForSearch,
@@ -459,4 +464,40 @@ test('Makhraj letter substitution rules cover Isti-la, Halq, Lathawiyyah & acous
   // 4. Exact character index lookup inside Uthmani word
   assert.equal(findCharIndexInArabicWord('صِرَاطَ', 'ص'), 0);
   assert.equal(findCharIndexInArabicWord('الْمُسْتَقِيمَ', 'ق'), 9);
+});
+
+test('Bark-scale normalization, adaptive Harakah beat scaling (2/4/6) & minimal-pair Makhraj drills', () => {
+  // 1. Bark-scale vocal-tract normalization across adult male vs. female/younger voice
+  const maleHeavy = assessBarkNormalizedTafkheem('الصِّرَاطَ', { f1Hz: 520, f2Hz: 1080 });
+  const femaleHeavy = assessBarkNormalizedTafkheem('الصِّرَاطَ', { f1Hz: 650, f2Hz: 1260 });
+  assert.ok(maleHeavy && femaleHeavy);
+  assert.equal(maleHeavy.classification, 'on_target');
+  assert.equal(femaleHeavy.classification, 'on_target');
+
+  const thinnedIstiLa = assessBarkNormalizedTafkheem('الصِّرَاطَ', { f1Hz: 420, f2Hz: 1750 });
+  assert.ok(thinnedIstiLa);
+  assert.equal(thinnedIstiLa.classification, 'too_light');
+
+  // 2. Adaptive Personal Harakah Beat Timer (clamped 110ms-220ms) & 2/4/6 beat scaling
+  const timer = new PersonalHarakahBeatTimer();
+  timer.observeShortVowelDuration(90); // clamps to 110ms
+  assert.equal(timer.getHarakahMs(), 110);
+  assert.equal(timer.getProportionalTargetMs(2), 220);
+  assert.equal(timer.getProportionalTargetMs(4), 440);
+  assert.equal(timer.getProportionalTargetMs(6), 660);
+
+  const madd4 = timer.scoreSustainedDuration(440, 4);
+  assert.equal(madd4.status, 'on_target');
+  assert.equal(madd4.fillPct, 100);
+
+  const madd6Short = timer.scoreSustainedDuration(330, 6);
+  assert.equal(madd6Short.status, 'short');
+  assert.equal(madd6Short.fillPct, 50);
+
+  // 3. Minimal-pair Makhraj drills & persistent drill deck mastery
+  assert.equal(MAKHRAJ_MINIMAL_PAIR_DRILLS.length, 9);
+  assert.equal(TAJWEED_DRILL_DECKS.length, 5);
+  const updated = recordTajweedDrillResult('qalqalah', true);
+  assert.ok(updated.qalqalah.attempts >= 1);
+  assert.equal(updated.qalqalah.accuracyPct, 100);
 });
