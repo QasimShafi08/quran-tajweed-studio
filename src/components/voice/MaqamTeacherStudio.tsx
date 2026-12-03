@@ -37,8 +37,23 @@ const PASSAGE_CADENCE_SUGGESTIONS: Record<string, string> = {
   sikah: 'Suggested for measured storytelling & classic Makkan surah transitions',
 };
 
-export function MaqamTeacherStudio() {
-  const [selectedId, setSelectedId] = useState<MaqamLesson['id']>('bayati');
+export interface MaqamTeacherStudioProps {
+  /** Optional controlled Maqam selection (used on /maqam to share one selector). */
+  selectedMaqamId?: MaqamLesson['id'];
+  /** Optional callback when a Maqam is selected in controlled mode. */
+  onSelectMaqamId?: (id: MaqamLesson['id']) => void;
+  /** Hide the internal 8-Maqam card grid when a parent page renders the unified selector. */
+  hideMaqamSelector?: boolean;
+}
+
+export function MaqamTeacherStudio({
+  selectedMaqamId,
+  onSelectMaqamId,
+  hideMaqamSelector = false,
+}: MaqamTeacherStudioProps = {}) {
+  const [internalSelectedId, setInternalSelectedId] = useState<MaqamLesson['id']>('bayati');
+  const selectedId = selectedMaqamId ?? internalSelectedId;
+  const prevControlledIdRef = useRef<MaqamLesson['id']>(selectedId);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [isPlayingQari, setIsPlayingQari] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -81,10 +96,9 @@ export function MaqamTeacherStudio() {
     };
   }, []);
 
-  const handleSelectMaqam = (id: MaqamLesson['id']) => {
+  const resetStudioForMaqamChange = useCallback(() => {
     stopQariPlayback();
     setIsPlayingQari(false);
-    setSelectedId(id);
     setStep(1);
     setUserContour(null);
     setRefContour(null);
@@ -92,6 +106,22 @@ export function MaqamTeacherStudio() {
     setDetectedMaqamLabel(null);
     setAudioError(null);
     setMicError(null);
+  }, []);
+
+  useEffect(() => {
+    if (selectedMaqamId && prevControlledIdRef.current !== selectedMaqamId) {
+      prevControlledIdRef.current = selectedMaqamId;
+      resetStudioForMaqamChange();
+    }
+  }, [selectedMaqamId, resetStudioForMaqamChange]);
+
+  const handleSelectMaqam = (id: MaqamLesson['id']) => {
+    resetStudioForMaqamChange();
+    if (onSelectMaqamId) {
+      onSelectMaqamId(id);
+    } else {
+      setInternalSelectedId(id);
+    }
   };
 
   const handleListenQari = useCallback(() => {
@@ -228,37 +258,39 @@ export function MaqamTeacherStudio() {
 
   return (
     <div className="space-y-6" dir="ltr">
-      {/* 8-Maqam Selector Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {MAQAM_CURRICULUM.map((m) => {
-          const active = m.id === lesson.id;
-          const mastered = masteredIds.has(m.id);
-          return (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => handleSelectMaqam(m.id)}
-              className={cn(
-                'p-3 text-left border rounded-[4px] transition-colors space-y-1',
-                active
-                  ? 'border-[#236B4E] bg-[#236B4E]/10'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--accent-brass)]'
-              )}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-semibold truncate">{m.name}</span>
-                {mastered && <CheckCircle2 className="w-3.5 h-3.5 text-[#236B4E] shrink-0" />}
-              </div>
-              <div dir="rtl" className="font-arabic text-sm text-[var(--accent-brass)]">
-                {m.arabicName}
-              </div>
-              <div className="font-mono text-[10px] text-[var(--ink-secondary)] truncate">
-                {m.jinsName}
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {/* 8-Maqam Selector Grid (hidden when unified parent selector is active) */}
+      {!hideMaqamSelector && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {MAQAM_CURRICULUM.map((m) => {
+            const active = m.id === lesson.id;
+            const mastered = masteredIds.has(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleSelectMaqam(m.id)}
+                className={cn(
+                  'p-3 text-left border rounded-[4px] transition-colors space-y-1',
+                  active
+                    ? 'border-[#236B4E] bg-[#236B4E]/10'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--accent-brass)]'
+                )}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-semibold truncate">{m.name}</span>
+                  {mastered && <CheckCircle2 className="w-3.5 h-3.5 text-[#236B4E] shrink-0" />}
+                </div>
+                <div dir="rtl" className="font-arabic text-sm text-[var(--accent-brass)]">
+                  {m.arabicName}
+                </div>
+                <div className="font-mono text-[10px] text-[var(--ink-secondary)] truncate">
+                  {m.jinsName}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Active Maqam 3-Step Guided Workstation */}
       <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] p-5 space-y-5">

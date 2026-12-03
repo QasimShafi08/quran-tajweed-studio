@@ -40,6 +40,7 @@ export default function MaqamPage() {
   const [isPlayingGuide, setIsPlayingGuide] = useState(false);
   const [autoPreviewJins, setAutoPreviewJins] = useState(true);
   const [warpQariEnabled, setWarpQariEnabled] = useState(true);
+  const [selectionMode, setSelectionMode] = useState<'locked' | 'showcase'>('locked');
   const [activeGuideStep, setActiveGuideStep] = useState<MaqamAyahWordNote | null>(null);
   const [isPlayingQariAyah, setIsPlayingQariAyah] = useState(false);
   const [isDetectingRef, setIsDetectingRef] = useState(false);
@@ -97,15 +98,35 @@ export default function MaqamPage() {
     });
   }, [warpQariEnabled, selectedMaqamId, tonicHz, refDetection?.detectedTonicHz]);
 
+  const handleSetSelectionMode = (mode: 'locked' | 'showcase') => {
+    setSelectionMode(mode);
+    if (mode === 'showcase') {
+      const curriculum = MAQAM_CURRICULUM.find((m) => m.id === selectedMaqamId);
+      if (curriculum) {
+        setSelectedSurah(curriculum.anchorSurah);
+        setSelectedAyah(curriculum.anchorAyah);
+      }
+    }
+  };
+
   const handleSelectMaqamKey = (nextId: MaqamType) => {
-    // Keep selectedSurah & selectedAyah locked across all 8 Maqamat
-    const next = selectMaqamKeyPreservingAyah(nextId, { selectedSurah, selectedAyah });
-    setSelectedMaqamId(next.maqamId);
-    setSelectedSurah(next.selectedSurah);
-    setSelectedAyah(next.selectedAyah);
+    if (selectionMode === 'showcase') {
+      setSelectedMaqamId(nextId);
+      const curriculum = MAQAM_CURRICULUM.find((m) => m.id === nextId);
+      if (curriculum) {
+        setSelectedSurah(curriculum.anchorSurah);
+        setSelectedAyah(curriculum.anchorAyah);
+      }
+    } else {
+      // Keep selectedSurah & selectedAyah locked across all 8 Maqamat
+      const next = selectMaqamKeyPreservingAyah(nextId, { selectedSurah, selectedAyah });
+      setSelectedMaqamId(next.maqamId);
+      setSelectedSurah(next.selectedSurah);
+      setSelectedAyah(next.selectedAyah);
+    }
     if (autoPreviewJins && !isPlayingGuide) {
       previewHandleRef.current?.stop();
-      previewHandleRef.current = playMaqamJinsPreview(next.maqamId, tonicHz, () => {
+      previewHandleRef.current = playMaqamJinsPreview(nextId, tonicHz, () => {
         previewHandleRef.current = null;
       });
     }
@@ -228,13 +249,45 @@ export default function MaqamPage() {
             </div>
             <h1 className="font-serif text-2xl font-semibold">Live Maqam Detector &amp; Studio</h1>
           </div>
-          <Link
-            href="/training-ground?tab=maqam-teacher"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] font-mono text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Open in Training Ground</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Maqam Ayah Selection Mode"
+              className="inline-flex items-center p-0.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] font-mono text-[10px]"
+            >
+              <button
+                type="button"
+                onClick={() => handleSetSelectionMode('locked')}
+                className={cn(
+                  'px-2.5 py-1 rounded-[3px] transition-colors cursor-pointer',
+                  selectionMode === 'locked'
+                    ? 'bg-[#236B4E] text-[#FAF8F2] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                )}
+              >
+                Locked Ayah Mode
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetSelectionMode('showcase')}
+                className={cn(
+                  'px-2.5 py-1 rounded-[3px] transition-colors cursor-pointer',
+                  selectionMode === 'showcase'
+                    ? 'bg-[#B57C24] text-[#FAF8F2] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                )}
+              >
+                Qari Showcase Mode
+              </button>
+            </div>
+            <Link
+              href="/training-ground?tab=maqam-teacher"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[4px] font-mono text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Open in Training Ground</span>
+            </Link>
+          </div>
         </div>
 
         {/* Locked Ayah + 8 Maqam Key Selector */}
@@ -509,7 +562,11 @@ export default function MaqamPage() {
           </div>
         </section>
 
-        <MaqamTeacherStudio />
+        <MaqamTeacherStudio
+          selectedMaqamId={selectedMaqamId}
+          onSelectMaqamId={handleSelectMaqamKey}
+          hideMaqamSelector
+        />
       </div>
     </div>
   );
