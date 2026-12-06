@@ -2541,7 +2541,13 @@ export interface TajweedDrillDeck {
   id: TajweedDrillDeckId;
   title: string;
   subtitle: string;
-  sampleVerses: Array<{ surah: number; ayah: number; label: string }>;
+  sampleVerses: Array<{
+    surah: number;
+    ayah: number;
+    label: string;
+    arabicText: string;
+    highlightWord?: string;
+  }>;
 }
 
 export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
@@ -2550,9 +2556,27 @@ export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
     title: 'Noon Sakinah & Tanween',
     subtitle: 'Izhar, Idgham, Iqlab & Ikhfa contrast verses',
     sampleVerses: [
-      { surah: 108, ayah: 2, label: 'Al-Kawthar 108:2 (Izhar)' },
-      { surah: 111, ayah: 1, label: 'Al-Masad 111:1 (Idgham)' },
-      { surah: 104, ayah: 4, label: 'Al-Humazah 104:4 (Iqlab)' },
+      {
+        surah: 108,
+        ayah: 2,
+        label: 'Al-Kawthar 108:2 (Izhar)',
+        arabicText: 'فَصَلِّ لِرَبِّكَ وَانْحَرْ',
+        highlightWord: 'وَانْحَرْ',
+      },
+      {
+        surah: 111,
+        ayah: 1,
+        label: 'Al-Masad 111:1 (Idgham)',
+        arabicText: 'تَبَّتْ يَدَا أَبِي لَهَبٍ وَتَبَّ',
+        highlightWord: 'لَهَبٍ وَتَبَّ',
+      },
+      {
+        surah: 104,
+        ayah: 4,
+        label: 'Al-Humazah 104:4 (Iqlab)',
+        arabicText: 'كَلَّا ۖ لَيُنبَذَنَّ فِي الْحُطَمَةِ',
+        highlightWord: 'لَيُنبَذَنَّ',
+      },
     ],
   },
   {
@@ -2560,8 +2584,20 @@ export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
     title: 'Meem Sakinah',
     subtitle: 'Ikhfa Shafawi, Idgham Shafawi & Izhar Shafawi',
     sampleVerses: [
-      { surah: 105, ayah: 4, label: 'Al-Fil 105:4 (Ikhfa Shafawi)' },
-      { surah: 106, ayah: 4, label: 'Quraysh 106:4 (Idgham Shafawi)' },
+      {
+        surah: 105,
+        ayah: 4,
+        label: 'Al-Fil 105:4 (Ikhfa Shafawi)',
+        arabicText: 'تَرْمِيهِم بِحِجَارَةٍ مِّن سِجِّيلٍ',
+        highlightWord: 'تَرْمِيهِم بِحِجَارَةٍ',
+      },
+      {
+        surah: 106,
+        ayah: 4,
+        label: 'Quraysh 106:4 (Idgham Shafawi)',
+        arabicText: 'الَّذِي أَطْعَمَهُم مِّن جُوعٍ وَآمَنَهُم مِّنْ خَوْفٍ',
+        highlightWord: 'أَطْعَمَهُم مِّن',
+      },
     ],
   },
   {
@@ -2569,8 +2605,20 @@ export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
     title: 'Qalqalah',
     subtitle: 'Sughra & Kubra echoing bursts on ق ط ب ج د',
     sampleVerses: [
-      { surah: 112, ayah: 1, label: 'Al-Ikhlas 112:1 (Kubra)' },
-      { surah: 113, ayah: 1, label: 'Al-Falaq 113:1 (Kubra)' },
+      {
+        surah: 112,
+        ayah: 1,
+        label: 'Al-Ikhlas 112:1 (Kubra)',
+        arabicText: 'قُلْ هُوَ اللَّهُ أَحَدٌ',
+        highlightWord: 'أَحَدٌ',
+      },
+      {
+        surah: 113,
+        ayah: 1,
+        label: 'Al-Falaq 113:1 (Kubra)',
+        arabicText: 'قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ',
+        highlightWord: 'الْفَلَقِ',
+      },
     ],
   },
   {
@@ -2578,8 +2626,20 @@ export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
     title: 'Tafkheem & Tarqeeq',
     subtitle: 'Isti‘la heavy letters vs. Istifal light letters',
     sampleVerses: [
-      { surah: 1, ayah: 6, label: 'Al-Fatihah 1:6 (الصراط)' },
-      { surah: 1, ayah: 7, label: 'Al-Fatihah 1:7 (الضالين)' },
+      {
+        surah: 1,
+        ayah: 6,
+        label: 'Al-Fatihah 1:6 (الصراط)',
+        arabicText: 'اهْدِنَا الصِّرَاطَ الْمُسْتَقِيمَ',
+        highlightWord: 'الصِّرَاطَ',
+      },
+      {
+        surah: 1,
+        ayah: 7,
+        label: 'Al-Fatihah 1:7 (الضالين)',
+        arabicText: 'صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ',
+        highlightWord: 'الضَّالِّينَ',
+      },
     ],
   },
   {
@@ -2587,8 +2647,20 @@ export const TAJWEED_DRILL_DECKS: TajweedDrillDeck[] = [
     title: 'Al-Madd (2 / 4 / 6 Beats)',
     subtitle: 'Tabi‘i, Muttasil, Munfasil & Lazim proportional holds',
     sampleVerses: [
-      { surah: 1, ayah: 7, label: 'Al-Fatihah 1:7 (6-beat Lazim)' },
-      { surah: 110, ayah: 1, label: 'An-Nasr 110:1 (4-beat Muttasil)' },
+      {
+        surah: 1,
+        ayah: 7,
+        label: 'Al-Fatihah 1:7 (6-beat Lazim)',
+        arabicText: 'صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ',
+        highlightWord: 'الضَّالِّينَ',
+      },
+      {
+        surah: 110,
+        ayah: 1,
+        label: 'An-Nasr 110:1 (4-beat Muttasil)',
+        arabicText: 'إِذَا جَاءَ نَصْرُ اللَّهِ وَالْفَتْحُ',
+        highlightWord: 'جَاءَ',
+      },
     ],
   },
 ];

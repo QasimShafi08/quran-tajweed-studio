@@ -10,7 +10,7 @@ import {
 } from '@/lib/tajweedRules';
 import { getFocusedVocalStream, createVocalFocusChain, type VocalFocusChain } from '@/lib/audio/micStreamManager';
 import { downsampleMonoPCM, extractLPCFormantsFromPCM } from '@/lib/audio/pitchEngine';
-import { playQariAyahSync } from '@/lib/audio/qariPlaybackController';
+import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import { cn } from '@/lib/utils';
 
 const ZONE_COORDS: Record<MakhrajLetterGroup, { cx: number; cy: number; label: string }> = {
@@ -56,6 +56,10 @@ export const MakhrajTrainerPanel: React.FC = () => {
   }, []);
 
   useEffect(() => () => stopBullseyeMic(), [stopBullseyeMic]);
+
+  useEffect(() => {
+    stopQariPlayback();
+  }, [selectedId]);
 
   const startBullseyeMic = async () => {
     setMicError(null);
@@ -167,8 +171,11 @@ export const MakhrajTrainerPanel: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="p-3.5 border border-[#236B4E]/50 bg-[#236B4E]/5 rounded-[3px] flex items-center justify-between gap-2">
           <div>
-            <div className="font-mono text-[10px] uppercase text-[#236B4E]">
-              Target Letter ({drill.targetChar})
+            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-[#236B4E]">
+              <span>Target Letter ({drill.targetChar})</span>
+              <span className="px-1.5 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 rounded-[2px]">
+                Surah {drill.surah}:{drill.ayah}
+              </span>
             </div>
             <div dir="rtl" lang="ar" className="font-quran text-2xl text-[var(--ink-primary)]">
               {drill.targetWord}
@@ -176,13 +183,14 @@ export const MakhrajTrainerPanel: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              stopQariPlayback();
               void playQariAyahSync({
                 reciterIdOrSlug: 'Husary_128kbps',
                 surah: drill.surah,
                 ayah: drill.ayah,
-              })
-            }
+              });
+            }}
             className="px-2.5 py-1.5 border border-[#236B4E] text-[#236B4E] rounded-[3px] font-mono text-[11px] inline-flex items-center gap-1 cursor-pointer"
           >
             <Play className="w-3 h-3" />
@@ -192,8 +200,11 @@ export const MakhrajTrainerPanel: React.FC = () => {
 
         <div className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] flex items-center justify-between gap-2">
           <div>
-            <div className="font-mono text-[10px] uppercase text-[var(--ink-secondary)]">
-              Contrast Letter ({drill.contrastChar})
+            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-[var(--ink-secondary)]">
+              <span>Contrast Letter ({drill.contrastChar})</span>
+              <span className="px-1.5 py-0.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[2px]">
+                Surah {drill.contrastSurah}:{drill.contrastAyah}
+              </span>
             </div>
             <div dir="rtl" lang="ar" className="font-quran text-2xl text-[var(--ink-primary)]">
               {drill.contrastWord}
@@ -201,13 +212,14 @@ export const MakhrajTrainerPanel: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              stopQariPlayback();
               void playQariAyahSync({
                 reciterIdOrSlug: 'Husary_128kbps',
                 surah: drill.contrastSurah,
                 ayah: drill.contrastAyah,
-              })
-            }
+              });
+            }}
             className="px-2.5 py-1.5 border border-[#B57C24] text-[#B57C24] rounded-[3px] font-mono text-[11px] inline-flex items-center gap-1 cursor-pointer"
           >
             <Play className="w-3 h-3" />

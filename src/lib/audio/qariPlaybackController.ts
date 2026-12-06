@@ -104,6 +104,7 @@ export function playQariAyahSync(options: PlayQariAyahOptions): HTMLAudioElement
 
   try {
     el.pause();
+    el.currentTime = 0;
   } catch {
     // ignore
   }

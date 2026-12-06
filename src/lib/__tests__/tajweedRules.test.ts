@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { TajweedChunk, TajweedHead } from '@quran-lab/tajweedformer';
 import {
   detectWordTajweedRules,
@@ -19,6 +21,7 @@ import {
   TAJWEED_DRILL_DECKS,
   recordTajweedDrillResult,
 } from '../tajweedRules';
+import { getEveryAyahAyahUrl } from '../audio/qariAudioResolver';
 import {
   normalizeArabicForSearch,
   matchRecitedAyah,
@@ -500,4 +503,64 @@ test('Bark-scale normalization, adaptive Harakah beat scaling (2/4/6) & minimal-
   const updated = recordTajweedDrillResult('qalqalah', true);
   assert.ok(updated.qalqalah.attempts >= 1);
   assert.equal(updated.qalqalah.accuracyPct, 100);
+});
+
+test('Tajweed Lab rule examples, drill decks, and Makhraj pairs map (surah, ayah) to exact EveryAyah SSSAAA.mp3 and verse text', () => {
+  const indexPath = path.resolve(process.cwd(), 'public/data/quran-search-index.json');
+  const verseRows = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as Array<
+    [number, number, string, string]
+  >;
+  const findVerseText = (surah: number, ayah: number): string | undefined =>
+    verseRows.find((row) => row[0] === surah && row[1] === ayah)?.[3];
+
+  const expectedKey = (s: number, a: number) =>
+    `${String(s).padStart(3, '0')}${String(a).padStart(3, '0')}.mp3`;
+
+  for (const stage of TAJWEED_TEST_STAGES) {
+    const url = getEveryAyahAyahUrl('Husary_128kbps', stage.surah, stage.ayah);
+    assert.ok(
+      url.endsWith(`/Husary_128kbps/${expectedKey(stage.surah, stage.ayah)}`),
+      `Stage ${stage.id} expected ${expectedKey(stage.surah, stage.ayah)}, got ${url}`
+    );
+    const indexText = findVerseText(stage.surah, stage.ayah);
+    assert.ok(indexText, `Missing verse ${stage.surah}:${stage.ayah} in search index`);
+    assert.ok(
+      normalizeArabicForSearch(indexText).includes(
+        normalizeArabicForSearch(stage.arabic).slice(0, 10)
+      ),
+      `Stage ${stage.id} text mismatch for ${stage.surah}:${stage.ayah}`
+    );
+  }
+
+  for (const deck of TAJWEED_DRILL_DECKS) {
+    for (const v of deck.sampleVerses) {
+      assert.ok(v.arabicText.trim().length > 0, `Missing arabicText on ${deck.id} ${v.surah}:${v.ayah}`);
+      const url = getEveryAyahAyahUrl('Husary_128kbps', v.surah, v.ayah);
+      assert.ok(
+        url.endsWith(`/Husary_128kbps/${expectedKey(v.surah, v.ayah)}`),
+        `Deck ${deck.id} expected ${expectedKey(v.surah, v.ayah)}, got ${url}`
+      );
+      const indexText = findVerseText(v.surah, v.ayah);
+      assert.ok(indexText, `Missing verse ${v.surah}:${v.ayah} in search index`);
+      assert.ok(
+        normalizeArabicForSearch(indexText).includes(
+          normalizeArabicForSearch(v.arabicText).slice(0, 10)
+        ),
+        `Deck ${deck.id} text mismatch for ${v.surah}:${v.ayah}`
+      );
+    }
+  }
+
+  for (const drill of MAKHRAJ_MINIMAL_PAIR_DRILLS) {
+    assert.ok(
+      getEveryAyahAyahUrl('Husary_128kbps', drill.surah, drill.ayah).endsWith(
+        `/Husary_128kbps/${expectedKey(drill.surah, drill.ayah)}`
+      )
+    );
+    assert.ok(
+      getEveryAyahAyahUrl('Husary_128kbps', drill.contrastSurah, drill.contrastAyah).endsWith(
+        `/Husary_128kbps/${expectedKey(drill.contrastSurah, drill.contrastAyah)}`
+      )
+    );
+  }
 });

@@ -51,6 +51,7 @@ import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { HafsExceptionsPanel } from '@/components/tajweed/HafsExceptionsPanel';
 import { getRuleAudioExample } from '@/data/tajweedRuleAudioExamples';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
+import { fetchSurah } from '@/lib/api/quran';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import {
   getFocusedVocalStream,
@@ -189,10 +190,32 @@ export default function ComprehensiveTajweedTestPage() {
   const stages = useMemo(() => getStagesForMode(testMode), [testMode]);
   const currentStage: TajweedTestStage = stages[activeStageIdx] ?? stages[0];
   const currentResult = stageResults[currentStage.id] ?? null;
+  const [verifiedStageArabicMap, setVerifiedStageArabicMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const key = `${currentStage.surah}:${currentStage.ayah}`;
+    if (verifiedStageArabicMap[key]) return;
+    let active = true;
+    fetchSurah(currentStage.surah)
+      .then((res) => {
+        if (!active) return;
+        const found = res.ayahs.find((a) => a.numberInSurah === currentStage.ayah);
+        if (found?.text) {
+          setVerifiedStageArabicMap((prev) => ({ ...prev, [key]: found.text }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentStage.surah, currentStage.ayah, verifiedStageArabicMap]);
+
+  const displayedStageArabic =
+    verifiedStageArabicMap[`${currentStage.surah}:${currentStage.ayah}`] ?? currentStage.arabic;
 
   const ayahWords = useMemo(
-    () => currentStage.arabic.trim().split(/\s+/).filter(Boolean),
-    [currentStage.arabic]
+    () => displayedStageArabic.trim().split(/\s+/).filter(Boolean),
+    [displayedStageArabic]
   );
 
   const ayahAnalysis = useMemo(
@@ -752,6 +775,12 @@ export default function ComprehensiveTajweedTestPage() {
     };
   }, []);
 
+  useEffect(() => {
+    stopQariPlayback();
+    setPlayingRuleMode(null);
+    setIsPlayingRef(false);
+  }, [currentStage.id, currentStage.surah, currentStage.ayah, testMode]);
+
   const currentRuleAudio = useMemo(
     () => getRuleAudioExample(currentStage.id, currentStage.surah, currentStage.ayah),
     [currentStage.id, currentStage.surah, currentStage.ayah]
@@ -765,25 +794,35 @@ export default function ComprehensiveTajweedTestPage() {
         setPlayingRuleMode(null);
         return;
       }
+      stopQariPlayback();
       setIsPlayingRef(false);
-      const target =
-        which === 'contrast' && currentRuleAudio.contrastAyah
-          ? currentRuleAudio.contrastAyah
-          : currentRuleAudio;
-      const total = Math.max(1, target.totalWordsInAyah);
+
+      // Always bind 'example' playback directly to the currently displayed stage's (surah, ayah)
+      const isContrast = which === 'contrast' && Boolean(currentRuleAudio.contrastAyah);
+      const targetSurah = isContrast ? currentRuleAudio.contrastAyah!.surah : currentStage.surah;
+      const targetAyah = isContrast ? currentRuleAudio.contrastAyah!.ayah : currentStage.ayah;
+
+      const canUseRuleSlice =
+        exampleSliceMode === 'phrase' &&
+        (isContrast ||
+          (currentRuleAudio.surah === currentStage.surah &&
+            currentRuleAudio.ayah === currentStage.ayah));
+
+      const sliceTarget = isContrast ? currentRuleAudio.contrastAyah! : currentRuleAudio;
+      const total = Math.max(1, sliceTarget.totalWordsInAyah);
+
       setPlayingRuleMode(which);
       refAudioRef.current = playQariAyahSync({
         reciterIdOrSlug: 'Husary_128kbps',
-        surah: target.surah,
-        ayah: target.ayah,
+        surah: targetSurah,
+        ayah: targetAyah,
         showOfflineToast: true,
-        sliceRatio:
-          exampleSliceMode === 'phrase'
-            ? {
-                startRatio: target.startWordIndex / total,
-                endRatio: Math.min(1, (target.endWordIndex + 1) / total),
-              }
-            : undefined,
+        sliceRatio: canUseRuleSlice
+          ? {
+              startRatio: sliceTarget.startWordIndex / total,
+              endRatio: Math.min(1, (sliceTarget.endWordIndex + 1) / total),
+            }
+          : undefined,
         onPlaying: () => setPlayingRuleMode(which),
         onEnded: () => setPlayingRuleMode(null),
         onBlocked: () => {
@@ -796,7 +835,13 @@ export default function ComprehensiveTajweedTestPage() {
         },
       });
     },
-    [currentRuleAudio, exampleSliceMode, playingRuleMode]
+    [
+      currentRuleAudio,
+      currentStage.ayah,
+      currentStage.surah,
+      exampleSliceMode,
+      playingRuleMode,
+    ]
   );
 
   const toggleReferenceAudio = useCallback(() => {
@@ -1020,22 +1065,40 @@ export default function ComprehensiveTajweedTestPage() {
                         />
                       </div>
 
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="space-y-2">
                         {deck.sampleVerses.map((v) => (
-                          <button
+                          <div
                             key={`${deck.id}-${v.surah}-${v.ayah}`}
-                            type="button"
-                            onClick={() => {
-                              void playQariAyahSync({
-                                reciterIdOrSlug: 'Husary_128kbps',
-                                surah: v.surah,
-                                ayah: v.ayah,
-                              });
-                            }}
-                            className="px-2 py-1 border border-[var(--border-hairline)] rounded-[2px] font-mono text-[10px] hover:border-[#236B4E] cursor-pointer"
+                            className="p-2 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[3px] flex items-center justify-between gap-2"
                           >
-                            {v.label} ▸
-                          </button>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] font-mono text-[9px] uppercase tracking-wider">
+                                  Surah {v.surah}:{v.ayah}
+                                </span>
+                                <span className="font-mono text-[10px] text-[var(--ink-secondary)] truncate">
+                                  {v.label}
+                                </span>
+                              </div>
+                              <div dir="rtl" lang="ar" className="font-quran text-base text-[var(--ink-primary)] truncate">
+                                {v.arabicText}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopQariPlayback();
+                                void playQariAyahSync({
+                                  reciterIdOrSlug: 'Husary_128kbps',
+                                  surah: v.surah,
+                                  ayah: v.ayah,
+                                });
+                              }}
+                              className="px-2.5 py-1.5 border border-[#236B4E] text-[#236B4E] rounded-[2px] font-mono text-[10px] hover:bg-[#236B4E]/10 cursor-pointer shrink-0"
+                            >
+                              Play ▸
+                            </button>
+                          </div>
                         ))}
                       </div>
 
@@ -1572,6 +1635,15 @@ export default function ComprehensiveTajweedTestPage() {
 
               {/* Unbroken Uthmani Verse Reading Frame + Inline Qari Rule Example */}
               <div className="py-6 sm:py-8 px-4 sm:px-6 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] space-y-4">
+                <div dir="ltr" className="flex items-center justify-between gap-2">
+                  <span className="px-2 py-0.5 border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] rounded-[2px] font-mono text-[10px] uppercase tracking-wider">
+                    Surah {currentStage.surah}:{currentStage.ayah}
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--ink-muted)]">
+                    EveryAyah {String(currentStage.surah).padStart(3, '0')}
+                    {String(currentStage.ayah).padStart(3, '0')}.mp3
+                  </span>
+                </div>
                 <p
                   dir="rtl"
                   lang="ar"
