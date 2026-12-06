@@ -41,6 +41,10 @@ import {
   detectTilawaDeviceProfile,
   type TilawaDeviceProfile,
 } from './tilawaDeviceProfile';
+import {
+  checkServerHealth,
+  getServerProxyModelBaseUrl,
+} from '@/lib/api/serverComputeClient';
 export { detectTilawaDeviceProfile, type TilawaDeviceProfile };
 
 export type TilawaLoadProgress = LoadProgress;
@@ -129,10 +133,17 @@ export async function getTilawaInstance(): Promise<Tilawa> {
             instance = await attemptLoad('https://tilawa.dev/v2/');
           } catch (fallbackErr) {
             const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
-            const detailed = `Tilawa (${profile.recommendedTier}) failed on /models/tilawa/ (${primaryMsg}) and fallback https://tilawa.dev/v2/ (${fbMsg})`;
-            useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'error' });
-            useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Tilawa load failed', detailed);
-            throw new Error(detailed);
+            // On iPadOS/iOS Safari, if both /models/tilawa/ and CDN fail, try self-hosted /api/v1/proxy/models/
+            const serverHealth = profile.isAppleMobileOrIPad ? await checkServerHealth() : null;
+            if (serverHealth?.status === 'ok') {
+              resolvedBase = getServerProxyModelBaseUrl();
+              instance = await attemptLoad(resolvedBase);
+            } else {
+              const detailed = `Tilawa (${profile.recommendedTier}) failed on /models/tilawa/ (${primaryMsg}) and fallback https://tilawa.dev/v2/ (${fbMsg})`;
+              useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'error' });
+              useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Tilawa load failed', detailed);
+              throw new Error(detailed);
+            }
           }
         } else {
           const detailed = `Tilawa (${profile.recommendedTier}) failed on ${resolvedBase}: ${primaryMsg}`;

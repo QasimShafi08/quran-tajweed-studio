@@ -1,0 +1,13 @@
+{$DOMAIN:localhost} {
+	encode gzip zstd
+
+	@api_v1 path /v1/* /api/v1/*
+	handle @api_v1 {
+		uri strip_prefix /api
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

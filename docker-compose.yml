@@ -1,0 +1,97 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+  web:
+    image: ghcr.io/qasimshafi08/quran-tajweed-studio-web:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_SERVER_API_URL: /api/v1
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    expose:
+      - "3000"
+
+  api:
+    image: ghcr.io/qasimshafi08/quran-tajweed-studio-api:latest
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_VERSION: ${APP_VERSION:-2.0.0}
+      CACHE_DIR: /data/cache
+      DATABASE_URL: postgresql://quran:${POSTGRES_PASSWORD:-quran_secret_change_me}@postgres:5432/quran_studio
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - api_cache:/data/cache
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: quran
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quran_secret_change_me}
+      POSTGRES_DB: quran_studio
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quran -d quran_studio"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_POLL_INTERVAL: 300
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_LABEL_ENABLE: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  caddy_data:
+  caddy_config:
+  api_cache:
+  pg_data:
+  redis_data:

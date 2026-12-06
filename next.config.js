@@ -70,7 +70,7 @@ const nextConfig = {
     }
     return config;
   },
-  ...(isNativeExport ? { output: 'export' } : {}),
+  ...(isNativeExport ? { output: 'export' } : { output: 'standalone' }),
   images: {
     ...(isNativeExport ? { unoptimized: true } : {}),
     remotePatterns: [
