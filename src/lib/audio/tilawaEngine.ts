@@ -37,6 +37,12 @@ import {
   ONNX_ASR_UPDATED_EVENT,
 } from './quranAsrClient';
 
+import {
+  detectTilawaDeviceProfile,
+  type TilawaDeviceProfile,
+} from './tilawaDeviceProfile';
+export { detectTilawaDeviceProfile, type TilawaDeviceProfile };
+
 export type TilawaLoadProgress = LoadProgress;
 
 let tilawaPromise: Promise<Tilawa> | null = null;
@@ -69,27 +75,73 @@ export async function getTilawaInstance(): Promise<Tilawa> {
   if (!tilawaPromise) {
     tilawaPromise = (async () => {
       evictLegacyAsrCaches();
+      const profile = detectTilawaDeviceProfile(
+        typeof navigator !== 'undefined' ? navigator : undefined
+      );
       const ort = await import('onnxruntime-web');
       const canThread =
+        !profile.isAppleMobileOrIPad &&
         typeof SharedArrayBuffer !== 'undefined' &&
         Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated);
-      ort.env.wasm.wasmPaths = '/ort/';
-      if (!canThread) {
-        ort.env.wasm.numThreads = 1;
+
+      ort.env.wasm.wasmPaths = profile.wasmPaths;
+      ort.env.wasm.numThreads = canThread ? undefined : 1;
+      if (profile.isAppleMobileOrIPad) {
+        ort.env.wasm.proxy = false;
       }
 
       useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'loading' });
       const { cacheStorage, createTilawa } = await import('@tilawa/core/web');
-      const instance = await createTilawa({
-        tier: 'auto',
-        wasmPaths: '/ort/',
-        threads: canThread ? undefined : 1,
-        storage:
-          typeof caches !== 'undefined' ? cacheStorage(`${ENGINE_NAMESPACE}-tilawa`) : undefined,
-        onProgress: (p) => {
-          progressListeners.forEach((cb) => cb(p));
-        },
-      });
+
+      const storage =
+        typeof caches !== 'undefined' ? cacheStorage(`${ENGINE_NAMESPACE}-tilawa`) : undefined;
+      const attemptLoad = async (assetBase?: string) => {
+        return createTilawa({
+          tier: profile.recommendedTier,
+          ...(assetBase ? { assetBase } : {}),
+          wasmPaths: profile.wasmPaths,
+          threads: canThread ? undefined : 1,
+          providers: profile.executionProviders,
+          storage,
+          onProgress: (p) => {
+            progressListeners.forEach((cb) => cb(p));
+          },
+        });
+      };
+
+      let instance: Tilawa;
+      let resolvedBase = profile.recommendedTier === 'lite' ? '/models/tilawa/' : 'https://tilawa.dev/v2/';
+      try {
+        instance = await attemptLoad(
+          profile.recommendedTier === 'lite' ? '/models/tilawa/' : undefined
+        );
+      } catch (primaryErr) {
+        const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        useDevConsoleStore.getState().logEvent(
+          'TILAWA',
+          'tilawaV2',
+          `Primary Tilawa load failed (${resolvedBase}, tier=${profile.recommendedTier})`,
+          primaryMsg
+        );
+        if (profile.recommendedTier === 'lite') {
+          resolvedBase = 'https://tilawa.dev/v2/';
+          try {
+            instance = await attemptLoad('https://tilawa.dev/v2/');
+          } catch (fallbackErr) {
+            const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+            const detailed = `Tilawa (${profile.recommendedTier}) failed on /models/tilawa/ (${primaryMsg}) and fallback https://tilawa.dev/v2/ (${fbMsg})`;
+            useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'error' });
+            useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Tilawa load failed', detailed);
+            throw new Error(detailed);
+          }
+        } else {
+          const detailed = `Tilawa (${profile.recommendedTier}) failed on ${resolvedBase}: ${primaryMsg}`;
+          useDevConsoleStore.getState().pulseTilawaV2({ ortStatus: 'error' });
+          useDevConsoleStore.getState().logEvent('TILAWA', 'tilawaV2', 'Tilawa load failed', detailed);
+          throw new Error(detailed);
+        }
+      }
+
       const backend = instance.model?.backend ?? 'wasm';
       const executionProvider = backend.includes('webgpu')
         ? 'webgpu'
@@ -102,7 +154,12 @@ export async function getTilawaInstance(): Promise<Tilawa> {
       });
       useDevConsoleStore
         .getState()
-        .logEvent('TILAWA', 'tilawaV2', `Tilawa V2 initialized (${backend})`, `wasmPaths=/ort/`);
+        .logEvent(
+          'TILAWA',
+          'tilawaV2',
+          `Tilawa V2 initialized (${backend}, tier=${profile.recommendedTier}, base=${resolvedBase})`,
+          `wasmPaths=/ort/, threads=${canThread ? 'auto' : 1}, proxy=${String(ort.env.wasm.proxy ?? false)}`
+        );
       try {
         window.localStorage.setItem(ONNX_ASR_READY_KEY, '1');
         window.dispatchEvent(new CustomEvent(ONNX_ASR_UPDATED_EVENT, { detail: { ready: true } }));

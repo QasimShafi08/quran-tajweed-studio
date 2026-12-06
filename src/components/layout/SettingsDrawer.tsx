@@ -5,7 +5,7 @@ import { Check, Copy, Download, Mic, Upload, Volume2, Wrench } from 'lucide-reac
 import { Drawer } from '@/components/ui/Modal';
 import { RECITERS } from '@/types/quran';
 import { useAudioStore } from '@/store/audioStore';
-import { diagnoseTajweedClient } from '@/lib/quranlab/client';
+import { diagnoseTajweedClient, formatTajweedStatusBadge } from '@/lib/quranlab/client';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import { getDetectedAudioSampleRate } from '@/lib/audio/iosUnlock';
 import {
@@ -57,13 +57,7 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
 
     diagnoseTajweedClient()
       .then((diag) => {
-        setDspStatus(
-          diag.lastError
-            ? `Notice (${diag.lastError})`
-            : diag.model
-              ? `Ready (${diag.model.version} · ${diag.backend ?? 'wasm'})`
-              : `SDK v${diag.sdk.version} Initialized`
-        );
+        setDspStatus(formatTajweedStatusBadge(diag));
         setDspDetail(`mic=${diag.microphone} · keyAccepted=${String(diag.key.accepted)}`);
       })
       .catch(() => {

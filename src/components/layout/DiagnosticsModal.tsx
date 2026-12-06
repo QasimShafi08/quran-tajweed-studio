@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Copy, Check, Wrench } from 'lucide-react';
-import { diagnoseTajweedClient } from '@/lib/quranlab/client';
+import { diagnoseTajweedClient, formatTajweedStatusBadge } from '@/lib/quranlab/client';
 import { getDetectedAudioSampleRate } from '@/lib/audio/iosUnlock';
 
 interface DiagnosticSnapshot {
@@ -53,9 +53,7 @@ export function BetaDiagnosticsFooter() {
         if (!active) return;
         const statusText = diag.lastError
           ? `Warning (${diag.lastError})`
-          : diag.model
-          ? `Ready (${diag.model.version} · ${diag.backend ?? 'wasm'})`
-          : `Client SDK v${diag.sdk.version} Initialized`;
+          : formatTajweedStatusBadge(diag);
         const detailText = `keyAccepted=${String(diag.key.accepted)} | mic=${diag.microphone} | context=${
           diag.context ?? 'default'
         }${diag.key.reason ? ` | keyReason=${diag.key.reason}` : ''}`;

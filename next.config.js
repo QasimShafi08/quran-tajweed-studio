@@ -7,6 +7,7 @@ const withPWA = require('next-pwa')({
   register: true,
   skipWaiting: true,
   disable: process.env.NODE_ENV === 'development' || isNativeExport,
+  publicExcludes: ['!models/**/*', '!ort/**/*'],
   runtimeCaching: [
     {
       urlPattern: /^https:\/\/api\.alquran\.cloud\/.*/i,
@@ -86,6 +87,14 @@ const nextConfig = {
               source: '/ort/:path*',
               headers: [
                 { key: 'Access-Control-Allow-Origin', value: '*' },
+                { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+              ],
+            },
+            {
+              source: '/models/:path*',
+              headers: [
+                { key: 'Access-Control-Allow-Origin', value: '*' },
+                { key: 'Accept-Ranges', value: 'bytes' },
                 { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
               ],
             },

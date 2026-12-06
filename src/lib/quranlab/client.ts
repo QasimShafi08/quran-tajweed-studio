@@ -48,3 +48,8 @@ export async function diagnoseTajweedClient(): Promise<TajweedDiagnosis> {
   const client = await getTajweedClient();
   return client.diagnose();
 }
+
+export {
+  formatTajweedBackendLabel,
+  formatTajweedStatusBadge,
+} from '../audio/tilawaDeviceProfile';

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, Download, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
+  detectTilawaDeviceProfile,
   isTilawaEnabled,
   isTilawaCachedReady,
   setTilawaEnabled,
@@ -27,6 +28,14 @@ export function OnnxAsrOptInCard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const deepCheckEnabled = useAudioStore((s) => s.deepPronunciationCheckEnabled);
   const setDeepCheckEnabled = useAudioStore((s) => s.setDeepPronunciationCheckEnabled);
+  const [estimatedSizeMb, setEstimatedSizeMb] = useState(68);
+
+  useEffect(() => {
+    const profile = detectTilawaDeviceProfile(
+      typeof navigator !== 'undefined' ? navigator : undefined
+    );
+    setEstimatedSizeMb(profile.estimatedSizeMb);
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -153,7 +162,7 @@ export function OnnxAsrOptInCard({
           ) : (
             <>
               <Download className="w-3.5 h-3.5" />
-              <span>Enable (~68 MB)</span>
+              <span>Enable (~{estimatedSizeMb} MB)</span>
             </>
           )}
         </button>

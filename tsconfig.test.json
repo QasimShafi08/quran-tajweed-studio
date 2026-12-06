@@ -64,7 +64,9 @@
     "src/lib/__tests__/postTakePronunciationAnalyzer.test.ts",
     "src/lib/__tests__/studioDiagnostics.test.ts",
     "src/lib/__tests__/devConsoleStore.test.ts",
+    "src/lib/audio/tilawaDeviceProfile.ts",
     "src/lib/__tests__/engineSettingsStore.test.ts",
-    "src/lib/__tests__/maqamDetector.test.ts"
+    "src/lib/__tests__/maqamDetector.test.ts",
+    "src/lib/__tests__/tilawaEngine.test.ts"
   ]
 }
