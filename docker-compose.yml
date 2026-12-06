@@ -82,6 +82,7 @@ services:
   watchtower:
     image: containrrr/watchtower:latest
     restart: unless-stopped
+    command: ["--label-enable", "--cleanup", "--interval", "300"]
     environment:
       WATCHTOWER_POLL_INTERVAL: 300
       WATCHTOWER_CLEANUP: "true"
