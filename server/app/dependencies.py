@@ -7,6 +7,7 @@ import hmac
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 from collections import deque
@@ -23,11 +24,21 @@ from app.telemetry_store import NonPiiTelemetryAggregator
 
 wav2vec2_scorer = Wav2Vec2CtcScorer()
 
+_DEFAULT_CACHE_ROOT = (
+    Path.home() / ".cache" / "itqan" if sys.platform == "darwin" else Path("/data/cache")
+)
+_DEFAULT_HF_HOME = (
+    _DEFAULT_CACHE_ROOT / "hf-cache" if sys.platform == "darwin" else Path("/data/hf-cache")
+)
+_DEFAULT_QARI_CACHE_DIR = (
+    _DEFAULT_CACHE_ROOT / "qari-cache" if sys.platform == "darwin" else Path("/data/qari-cache")
+)
+
 START_TIME = time.monotonic()
 APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
-CACHE_ROOT = Path(os.getenv("CACHE_DIR", "/data/cache"))
-HF_HOME = Path(os.getenv("HF_HOME", "/data/hf-cache"))
-QARI_CACHE_DIR = Path(os.getenv("QARI_CACHE_DIR", "/data/qari-cache"))
+CACHE_ROOT = Path(os.getenv("CACHE_DIR") or _DEFAULT_CACHE_ROOT)
+HF_HOME = Path(os.getenv("HF_HOME") or _DEFAULT_HF_HOME)
+QARI_CACHE_DIR = Path(os.getenv("QARI_CACHE_DIR") or _DEFAULT_QARI_CACHE_DIR)
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 REDIS_URL = os.getenv("REDIS_URL", "")
 

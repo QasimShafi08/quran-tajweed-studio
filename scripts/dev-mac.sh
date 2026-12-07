@@ -22,12 +22,36 @@ cleanup() {
 
 trap cleanup INT TERM EXIT
 
+select_python310_plus() {
+  local cand
+  for cand in python3.12 python3.11 python3.10 /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      if "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+        command -v "$cand"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
 if [[ ! -d "$VENV_DIR" ]]; then
-  echo "[dev:mac] Creating Python virtual environment at server/.venv..."
-  python3 -m venv "$VENV_DIR"
+  PYTHON_BIN="$(select_python310_plus || true)"
+  if [[ -z "$PYTHON_BIN" ]]; then
+    echo "[dev:mac] Error: Python 3.10+ is required (macOS system Python 3.9 is not supported)." >&2
+    echo "[dev:mac] Install Python 3.11+ (e.g. 'brew install python@3.11') and retry." >&2
+    exit 1
+  fi
+  echo "[dev:mac] Creating Python virtual environment at server/.venv using $PYTHON_BIN..."
+  "$PYTHON_BIN" -m venv "$VENV_DIR"
   "$VENV_DIR/bin/pip" install --upgrade pip
   "$VENV_DIR/bin/pip" install -r "$SERVER_DIR/requirements.txt"
 fi
+
+export CACHE_DIR="${CACHE_DIR:-$HOME/.cache/itqan}"
+export HF_HOME="${HF_HOME:-$HOME/.cache/itqan/hf-cache}"
+export QARI_CACHE_DIR="${QARI_CACHE_DIR:-$HOME/.cache/itqan/qari-cache}"
+mkdir -p "$CACHE_DIR" "$HF_HOME" "$QARI_CACHE_DIR"
 
 echo "[dev:mac] Starting native FastAPI ai-server on http://localhost:8000 (DEVICE=auto)..."
 (
