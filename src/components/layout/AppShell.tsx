@@ -426,8 +426,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* Right: About + Simple | Studio Mode Toggle + Status Strip + Theme Toggle */}
+          {/* Right: Learn + About + Simple | Studio Mode Toggle + Status Strip + Theme Toggle */}
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/learn"
+              className="px-2 py-1 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors hidden sm:inline"
+            >
+              Learn
+            </Link>
             <Link
               href="/about"
               className="px-2 py-1 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors"

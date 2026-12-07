@@ -815,6 +815,13 @@ export function SimpleReciteView({
 
         <div className="flex items-center gap-4 text-xs text-[var(--ink-muted)]">
           <Link
+            href="/learn"
+            className="hover:text-[var(--ink-primary)] py-1 transition-colors"
+          >
+            Learn Qaida
+          </Link>
+          <span>·</span>
+          <Link
             href="/about"
             className="hover:text-[var(--ink-primary)] py-1 transition-colors"
           >

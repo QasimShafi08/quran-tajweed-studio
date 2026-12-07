@@ -21,6 +21,8 @@ import { StudyPlanDashboard } from '@/components/planner/StudyPlanDashboard';
 import { RecitationMechanicsStudio } from '@/components/learn/RecitationMechanicsStudio';
 import { HifzBlindReviewStudio } from '@/components/hifz/HifzBlindReviewStudio';
 import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
+import { QaidaLadderView } from '@/components/learn/QaidaLadderView';
+import { useUiMode } from '@/context/UiModeContext';
 
 type LearnSectionTab = 'curriculum' | 'foundations' | 'hifz' | 'arabic' | 'vocab' | 'planner';
 
@@ -108,6 +110,7 @@ const SAMPLE_QUIZ_QUESTIONS: QuizQuestion[] = [
 ];
 
 export default function LearnPage() {
+  const { uiMode } = useUiMode();
   const [sectionTab, setSectionTab] = useState<LearnSectionTab>('curriculum');
   const [activeTab, setActiveTab] = useState<'syllabus' | 'flashcards' | 'quiz'>('syllabus');
   const [showAnswer, setShowAnswer] = useState(false);
@@ -275,6 +278,10 @@ export default function LearnPage() {
     : null;
   const weakestAxisId: DiagnosticAxisId | null =
     weakestTestStage?.axis ?? latestBaseline?.weakestAxis ?? null;
+
+  if (uiMode === 'simple') {
+    return <QaidaLadderView />;
+  }
 
   return (
     <div
