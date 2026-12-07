@@ -275,15 +275,15 @@ export function buildMushafPageFromPayloads(
     });
   }
 
-  return {
+  return Object.freeze({
     pageNumber,
     juzNumber,
     headerSurahName: headerSurahName || 'سُورَة',
     hasExactLines,
-    words,
-    ayahs,
-    reconciliationWarnings,
-  };
+    words: Object.freeze(words.map((w) => Object.freeze(w))) as MushafWord[],
+    ayahs: Object.freeze(ayahs.map((a) => Object.freeze(a))) as MushafAyahMeta[],
+    reconciliationWarnings: Object.freeze(reconciliationWarnings) as string[],
+  });
 }
 
 export async function prefetchPageQariAudio(

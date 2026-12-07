@@ -4,9 +4,13 @@ import type { MushafWord, MushafWordStatus } from './mushafLoader';
 export type RecitationMode = 'read' | 'recite' | 'memorize';
 export type HifzHideLevel = 'show' | 'half' | 'all';
 
+export type WordMistakeReason = 'substituted' | 'skipped' | 'tajweed';
+
 export interface WordRecitationState {
-  status?: 'ok' | 'near' | 'bad';
+  status?: 'ok' | 'near' | 'bad' | 'missed';
   heardText?: string;
+  spokenText?: string;
+  mistakeReason?: WordMistakeReason;
   tajweedHint?: string;
   locked?: boolean;
   flashUntil?: number;
@@ -15,6 +19,8 @@ export interface WordRecitationState {
 export interface HydratedMushafWord extends MushafWord {
   recitationStatus?: MushafWordStatus;
   heardText?: string;
+  spokenText?: string;
+  mistakeReason?: WordMistakeReason;
   tajweedHint?: string;
   locked?: boolean;
   isFlashing?: boolean;
@@ -100,12 +106,26 @@ export function projectHydratedMushafWords(
       resolvedStatus = 'memorized';
     }
 
+    const resolvedTajweedHint = live?.tajweedHint ?? extractTajweedHint(w.text);
+    const isMistake = resolvedStatus === 'bad' || resolvedStatus === 'missed';
+    const resolvedSpokenText = isMistake ? (live?.spokenText ?? live?.heardText) : live?.heardText;
+    const resolvedMistakeReason: WordMistakeReason | undefined = isMistake
+      ? (live?.mistakeReason ??
+        (resolvedStatus === 'missed'
+          ? 'skipped'
+          : live?.tajweedHint
+            ? 'tajweed'
+            : 'substituted'))
+      : undefined;
+
     return {
       ...w,
       status: resolvedStatus,
       recitationStatus: resolvedStatus,
-      heardText: live?.heardText,
-      tajweedHint: live?.tajweedHint ?? extractTajweedHint(w.text),
+      heardText: live?.heardText ?? resolvedSpokenText,
+      spokenText: isMistake ? resolvedSpokenText : undefined,
+      mistakeReason: resolvedMistakeReason,
+      tajweedHint: resolvedTajweedHint,
       locked: live?.locked,
       isFlashing: typeof live?.flashUntil === 'number' && live.flashUntil > nowMs,
     };

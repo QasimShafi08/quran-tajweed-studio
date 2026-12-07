@@ -13,11 +13,13 @@ import {
   applySlidingWindowLock,
   computeRepeatFromWordState,
   findSmartRepeatTarget,
+  type HydratedMushafWord,
   useHydratedMushafWords,
   type HifzHideLevel,
   type RecitationMode,
   type WordRecitationState,
 } from '@/lib/quran/mushafHydration';
+import { WordMistakePopover } from './WordMistakePopover';
 import { MushafLineLayout, type MadaniLineWord } from '@/components/mushaf/MushafLineLayout';
 import { getQuranIndex, type QuranMatch } from '@/lib/quran/quranIndex';
 import { SurahSwitchModal } from '@/components/recitation/SurahSwitchModal';
@@ -181,6 +183,7 @@ export function MadaniMushafPageReader({
   const [skippedAyahKeys, setSkippedAyahKeys] = useState<Set<string>>(() => new Set());
   const [pendingSwitchMatch, setPendingSwitchMatch] = useState<QuranMatch | null>(null);
   const [dismissedSwitchKeys, setDismissedSwitchKeys] = useState<Set<string>>(() => new Set());
+  const [selectedMistakeWord, setSelectedMistakeWord] = useState<HydratedMushafWord | null>(null);
   const transcriptCutIndexRef = useRef<number>(0);
 
   // Pre-warm whole-Quran index when entering Recite or Memorize mode
@@ -358,6 +361,12 @@ export function MadaniMushafPageReader({
         return;
       }
 
+      const hydrated = hydratedWords.find((hw) => hw.id === word.id) ?? (word as HydratedMushafWord);
+      if (hydrated.status === 'bad' || hydrated.status === 'missed') {
+        setSelectedMistakeWord(hydrated);
+        return;
+      }
+
       if (mode === 'recite' || mode === 'memorize') {
         setStartAnchorWordId(word.id);
         setCursorWordId(word.id);
@@ -372,7 +381,7 @@ export function MadaniMushafPageReader({
         ayah: word.ayahNumber,
       });
     },
-    [isReciting, mode, repeatFromWord, activeReciter.id]
+    [isReciting, hydratedWords, mode, repeatFromWord, activeReciter.id]
   );
 
   const handleAyahBadgeClick = useCallback(
@@ -571,6 +580,21 @@ export function MadaniMushafPageReader({
         startAnchorWordId={startAnchorWordId}
         onWordClick={handleWordClick}
         onAyahBadgeClick={handleAyahBadgeClick}
+      />
+
+      <WordMistakePopover
+        word={selectedMistakeWord}
+        isReciting={isReciting}
+        onHearQari={(w) => {
+          unlockAudioSync();
+          playQariAyahSync({
+            reciterIdOrSlug: activeReciter.id,
+            surah: w.surahNumber,
+            ayah: w.ayahNumber,
+          });
+        }}
+        onRepeatFromHere={repeatFromWord}
+        onClose={() => setSelectedMistakeWord(null)}
       />
 
       <SurahSwitchModal

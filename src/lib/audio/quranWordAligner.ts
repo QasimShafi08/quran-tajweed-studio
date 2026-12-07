@@ -64,6 +64,8 @@ export interface AlignedWordToken {
   expectedIndex: number;
   expectedWord: string;
   spokenWord: string | null;
+  spokenText?: string;
+  mistakeReason?: 'substituted' | 'skipped' | 'tajweed';
   status: WordAlignmentStatus;
   similarity: number;
 }
@@ -249,6 +251,9 @@ export function alignSpokenWordsToTarget(
           expectedIndex: i - 1,
           expectedWord: expectedWords[i - 1],
           spokenWord: spokenRaw[j - 1],
+          ...(status === 'substituted'
+            ? { spokenText: spokenRaw[j - 1], mistakeReason: 'substituted' as const }
+            : {}),
           status,
           similarity: sim,
         };
@@ -262,6 +267,8 @@ export function alignSpokenWordsToTarget(
         expectedIndex: i - 1,
         expectedWord: expectedWords[i - 1],
         spokenWord: null,
+        spokenText: undefined,
+        mistakeReason: 'skipped',
         status: 'skipped',
         similarity: 0,
       };

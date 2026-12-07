@@ -118,6 +118,8 @@
     "src/lib/audio/audioAnalysisProcessor.ts",
     "src/lib/audio/audioWorkerClient.ts",
     "src/lib/__tests__/parallelPhase1.test.ts",
-    "src/lib/__tests__/audioWorkerClient.test.ts"
+    "src/components/mushaf/WordMistakePopover.tsx",
+    "src/lib/__tests__/audioWorkerClient.test.ts",
+    "src/lib/__tests__/wordMistakePopover.test.ts"
   ]
 }
