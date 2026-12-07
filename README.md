@@ -9,77 +9,78 @@ An offline-capable, local-first and self-hostable Quranic reading, recitation, *
 ## 1. Core Reading, Recitation & Verse Study
 
 - **604-Page Madani Mushaf (`/surah/[id]`):**
-  - Archival *"Raw Cotton Paper & Sumi Ink"*, *Sepia*, and *"Lampblack & Warm Vellum"* themes, Juz scrubber, bookmarks, live word-by-word recitation highlighting, ayah auto-scroll, *Waqf* & *Ibtida* guidance, and shareable verse cards.
-  - **Ayah Study Sheet:** Sahih International translation, concise **Al-Mukhtasar Tafsir**, and per-word morphology/root lookup.
-  - **Khatmah Tracker & Range Player:** Daily Khatmah reading progress tracker alongside range playback with pause-between-ayahs shadowing.
+  - Rendered via `MushafPage.tsx`, `MushafViewer.tsx`, and `MushafLineLayout.tsx` with archival themes, bookmarks, and daily reading progress (`KhatmahProgressBar.tsx`, `khatmahPlanner.ts`).
+  - **Ayah Study Sheet (`AyahStudySheet.tsx`):** Displays Sahih International translation, collapsible **Al-Mukhtasar Tafsir**, per-word morphology/root lookup, and shareable verse card export.
 - **Real-Time Recitation, Tajweed & Maqam Feedback:**
-  - Single shared `MediaStream` architecture (`micStreamManager.ts`) with everyday plain-language feedback on normal screens and a rich **Developer X-Ray Technical Glossary** (`DevTelemetryDrawer`) for technical inspection.
-  - Modular `VoiceRecorder` studio (`VoiceCoachingGauges`, `VoiceTakeSummaryPanel`, `VoiceFloatingMicDock`), 20 ms `TajweedFormer V4` acoustic telemetry, ZCR-gated `pitchEngine` with relative cent interval tracking for *Maqam* analysis, and confidence-gated separation between word/ayah alignment and rule-specific Tajweed cues plus non-PII weak-spot tracking (`unifiedRecitationEvaluator.ts`).
-- **Hifz, Spot-Test & Mutashabihat Drills (`/learn`, `/hifz`):**
-  - Blind recall modes (*First-Word Anchor*, *First-Letter Cue*, *Pure Blind*), Qari reference playback (`0.75x / 1.0x / 1.25x` with `1x / 3x` loop), self-recitation replay with 2-second mistake clips, Spot-Test prompts, and *Mutashabihat* similar-verse diff highlighting.
+  - `SimpleReciteView.tsx` and modular `VoiceRecorder.tsx` (`VoiceCoachingGauges.tsx`, `VoiceTakeSummaryPanel.tsx`, `VoiceFloatingMicDock.tsx`, `VoiceMutashabihDrawer.tsx`, `VoiceHeardTranscriptPanel.tsx`).
+  - `pitchEngine.ts` provides YIN $F_0$ estimation, zero-crossing rate (ZCR) gating, octave-outlier smoothing, relative cent interval tracking, Maqam identification, and LPC formants.
+  - `unifiedRecitationEvaluator.ts` separates word/ayah `alignmentStatus` from confidence-gated `ruleCues` (*Ghunnah*, *Tafkheem*, *Madd*, *Qalqalah*) and tracks non-PII per-rule/per-ayah weak-spot stats.
+- **Hifz & Study Planning (`/learn`, `/hifz`):**
+  - `HifzBlindReviewStudio.tsx`, `hifzReviewEngine.ts`, and `studyPlannerEngine.ts` support blind recall modes, Qari playback, self-recitation replay, Spot-Test prompts, and *Mutashabihat* comparisons.
 
 ---
 
 ## 2. Arabic Learning & Comprehension Studio
 
-- **Unified Learn Arabic Pathways (`/arabic`, `/learn`):**
-  - Connected via `LearnArabicModeBar` across **High-Yield Vocab & Roots**, **Grammar & Pattern Foundations**, **Comprehension & Recall**, and **FSRS Review Queue**.
-- **Word-by-Word Glosses, Triliteral Roots & Recall Toggles:**
-  - Interactive study cards and verse breakdowns with `showWordGloss`, `showRootFamilies`, `showPartOfSpeech`, and `hideTranslationForRecall` scaffolding toggles (`QuranicComprehensionView.tsx`).
-- **High-Yield Vocabulary & Unified FSRS Mastery:**
-  - 320 high-frequency Quranic words and roots (`HighYieldVocabStudio`, `QuranicArabicStudio`) backed by unified `fsrsEngine.ts` + `arabicComprehensionStore.ts` persistence with automatic legacy `localStorage` migration.
+- **Unified Pathways (`/learn`, `/arabic`):**
+  - `LearnArabicModeBar.tsx` and `learnArabicModes.ts` connect **High-Yield Vocab & Roots**, **Grammar & Pattern Foundations**, **Comprehension & Recall**, and **FSRS Review Queue**.
+- **Interactive Studios & Morphology:**
+  - `QuranicComprehensionView.tsx`, `QuranicArabicStudio.tsx`, `HighYieldVocabStudio.tsx`, and `morphologyService.ts` provide word-by-word glosses, triliteral root families, and active recall toggles.
+- **Unified Spaced-Repetition Mastery:**
+  - `fsrsEngine.ts` and `arabicComprehensionStore.ts` share a bidirectional mastery adapter with automatic legacy `localStorage` migration.
 
 ---
 
 ## 3. Real-World & Accessibility Modes
 
-- **Tarawih Mode (`tarawihTracker.ts`, `TarawihModeView.tsx`):** Hands-free 30-night Ramadan tracker (8/20 Raka'at) with live Imam auto-following across Surahs and zero mistake alerts.
-- **Live Khutbah Mode (`khutbahLiveEngine.ts`):** Rolling voiced audio slices over the shared `MediaStream` sent to `/v1/khutbah/transcribe-chunk` for real-time Arabic transcription/translation and automatic Quran verse detection (`quranIndex.ts`).
-- **Senior Comfort Mode:** Dedicated high-legibility accessibility controls for comfortable reading and navigation.
+- **Tarawih Mode (`TarawihModeView.tsx`, `tarawihTracker.ts`):** Hands-free 30-night Ramadan tracker (8/20 Raka'at) with live Imam auto-following across Surahs and zero mistake alerts.
+- **Live Khutbah Mode (`LiveKhutbahView.tsx`, `khutbahLiveEngine.ts`):** Captures rolling voiced audio slices over the shared `MediaStream` for `/v1/khutbah/transcribe-chunk` transcription/translation and automatic Quran verse detection.
+- **Everyday Clarity & Developer X-Ray:** Plain-language everyday notices across normal views paired with `XRAY_TECH_GLOSSARY` inside `DevTelemetryDrawer.tsx`.
+- **Password-Gated Beta Mode (`BetaModePanel.tsx` in `SettingsDrawer.tsx`):**
+  - Backed by `betaModeStore.ts` and `snapshotReportGenerator.ts`, unlocking `abPhraseLoop`, `hideMeaningRecall`, and `experimentalTafsirControls`, plus non-PII JSON/Markdown snapshot & report exports.
 
 ---
 
 ## 4. Reliability, Offline & Engine Architecture
 
-- **Offline / No-Wi-Fi Support:**
-  - PWA service worker registration (`registerServiceWorker.ts`) in `AppShell` keeps saved Mushaf pages, Arabic vocabulary, FSRS/comprehension progress, and browser-side audio/study features working offline, shows a clear offline notice, and automatically re-checks backend connectivity when `'online'` returns.
+- **Offline / No-Wi-Fi Persistence:**
+  - `AppShell.tsx` registers `/sw.js` (`registerServiceWorker.ts`), renders a plain-language offline banner when disconnected, and re-checks `/v1/health` automatically on reconnection.
+  - IndexedDB and `localStorage` persistence via `offline/storage.ts`, `mushafLoader.ts`, and `tafsirService.ts` (with server-cache-first lookup and Quran.com v4 fallback).
 - **Browser + Server Engine Verification (`/engines`):**
-  - Verifies both **Browser** engines (`/ort/` WASM, `AudioContext`, `CacheStorage`, `@tilawa/core`, `TajweedFormer V4`, Qari singleton playback) and **Server** `/v1/health` with round-trip timing.
-  - Displays clear partial/fallback notices explaining which side is unavailable and noting that accuracy, features, or speed may differ while allowing continued use.
-- **Off-Thread Audio & Frontend Hardening:**
-  - `AudioWorkerClient` offloads VAD/DSP frames in `SimpleReciteView` with automatic main-thread fallback and clean worker/timer disposal on stop and unmount.
-  - SSR-safe `localStorage` hydration (`MushafPage`, `KhatmahProgressBar`) and top-level Next.js error boundaries (`src/app/error.tsx`, `src/app/global-error.tsx`).
-- **FastAPI Backend Guardrails (`server/app/main.py`):**
-  - Lazy `WhisperModel` loading with idle unloading, per-IP sliding-window rate limiting, audio payload size limits, optional HMAC-protected `/v1/fsrs-sync`, and bounded TTL/LRU + disk caching (`content_cache.py`) for Quran.com v4 Mushaf layouts (`/v1/mushaf/page/{page}`) and Al-Mukhtasar Tafsir (`/v1/tafsir/mukhtasar/{surah}/{ayah}`).
+  - `evaluateVerificationSummary` (`engineVerification.ts`) classifies `full_hybrid`, `browser_only`, `server_only`, and `limited` states with clear partial/fallback notices.
+  - `serverComputeClient.ts` uses a 4.5 s request timeout and 30 s circuit breaker to fall back cleanly to browser engines.
+- **Single-Stream Audio, Workers & Error Boundaries:**
+  - `micStreamManager.ts` enforces a single shared `MediaStream`; `audioWorkerClient.ts` + `createAudioWorker.ts` offload VAD/DSP frames with main-thread fallback and deterministic teardown.
+  - Top-level Next.js error boundaries in `src/app/error.tsx` and `src/app/global-error.tsx`.
+- **FastAPI Compute & Cache Guardrails (`server/app/main.py`):**
+  - `ModelLifecycleManager` (CUDA/MPS/CPU detection, `MAX_CONCURRENT_INFERENCE` semaphore, `MIN_FREE_DISK_GB` check, lazy `WhisperModel` loading under `model_lock`, `IDLE_UNLOAD_SECONDS`).
+  - `_SlidingWindowRateLimiter`, `MAX_AUDIO_BASE64_BYTES` payload guards, optional `FSRS_SYNC_TOKEN` HMAC verification, and `BoundedTTLCache` (`content_cache.py`) for `/v1/mushaf/page/{page}`, `/v1/tafsir/mukhtasar/{surah}/{ayah}`, and `/v1/tafsir/{edition}/{surah}/{ayah}`.
 
 ---
 
 ## 5. Privacy, Ethics, Support & Self-Hosting
 
-- **Privacy & Non-PII Telemetry:**
-  - Optional cookie-free Umami page views and sanitized non-PII event aggregation (`usageMetrics.ts`, `POST /v1/telemetry/events`, `telemetry_store.py`) surfaced in `/metrics/summary` and `/v1/metrics/summary` without storing user IDs, audio, or raw text.
-- **Legal Disclosures & Support (`/legal`, `/about`):**
-  - Dedicated `/legal` page covering Sharia & *Adab al-Quran* methodology, microphone audio policy, data attributions, and terms, plus an App Store–compliant **Support Itqan** modal (`SupportItqanModal.tsx`) using optional `NEXT_PUBLIC_DONATE_URL` or share/GitHub fallbacks.
-- **Stack, CI/CD & Multi-Arch Deployment:**
-  - Next.js 14 (App Router), TypeScript, Capacitor iOS support, FastAPI (`server/`), Docker, `.github/workflows/ci.yml` (`type-check`, `test`, `build`), and `.github/workflows/docker-publish.yml` (multi-arch `linux/amd64` + `linux/arm64` GHCR publishing).
-
-### Local Verification & Readiness Commands
+- **Legal, Ethics & Support (`/about`, `/legal`):**
+  - `/legal` documents Sharia & *Adab al-Quran* methodology, microphone audio policy, data attributions, and terms; `SupportItqanModal.tsx` provides optional `NEXT_PUBLIC_DONATE_URL` or share/GitHub fallbacks.
+- **Non-PII Telemetry:**
+  - `usageMetrics.ts` forwards sanitized aggregate events (including `beta_report_exported` without report contents) to `POST /v1/telemetry/events` (`NonPiiTelemetryAggregator` in `telemetry_store.py`), surfaced in `/metrics/summary` and `/v1/metrics/summary`.
+- **Stack, CI/CD & Self-Hosting:**
+  - Next.js 14 + FastAPI (`server/app/main.py`) with `Dockerfile`, `server/Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`, and `.github/workflows/docker-publish.yml` (`linux/amd64` + `linux/arm64` images published to `ghcr.io`).
+  - Helper scripts: `scripts/check-itqan-status.sh`, `scripts/copy-ort-wasm.mjs`, and `scripts/dev-mac.sh`.
 
 ```bash
-# Frontend
+# Frontend checks & build
 npm install
-npm run dev
 npm run type-check
 npm test
 npm run build
 
-# Backend (server/)
+# Backend checks
 python3 -m py_compile server/app/main.py server/app/content_cache.py server/app/telemetry_store.py
 python3 -m unittest discover -s server/tests -v
 
-# Readiness check (optional --server URL)
+# Readiness check
 ./scripts/check-itqan-status.sh
-./scripts/check-itqan-status.sh --server https://your-api-host.example.com
 ```
 
 ---
