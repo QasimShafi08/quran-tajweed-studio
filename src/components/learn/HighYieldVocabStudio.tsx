@@ -28,16 +28,12 @@ import {
 } from '@/data/highYieldVocab';
 import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import {
-  applyFsrsReviewToDeck,
-  buildInitialFsrsDeck,
-  FSRS_UPDATED_EVENT,
-  loadFsrsDeck,
-  previewFsrsIntervals,
-  saveFsrsDeck,
   type FsrsDeckState,
   type FsrsMasteryState,
   type FsrsRating,
 } from '@/lib/arabic/fsrsEngine';
+import { useArabicDrillState } from '@/lib/arabic/useArabicDrillState';
+import { HighYieldVocabCard } from '@/components/arabic/HighYieldVocabCard';
 import { calculateSurahComprehension } from '@/lib/arabic/comprehensionEngine';
 import {
   buildHighYieldStudyQueue,
@@ -58,22 +54,12 @@ type StudioStudyMode = 'flashcards' | 'mcq' | 'cloze' | 'typed';
 type LedgerStatusFilter = 'all' | FsrsMasteryState | 'starred';
 
 export function HighYieldVocabStudio() {
-  const [fsrsDeck, setFsrsDeck] = useState<FsrsDeckState>(() => buildInitialFsrsDeck(0));
   const [studyMode, setStudyMode] = useState<StudioStudyMode>('flashcards');
   const [filterMode, setFilterMode] = useState<VocabFilterMode>('due');
   const [selectedSurahId, setSelectedSurahId] = useState<number>(1);
   const [starredIds, setStarredIds] = useState<string[]>([]);
   const [weakIds, setWeakIds] = useState<string[]>([]);
-
-  // Active Queue State
-  const [queue, setQueue] = useState<HighYieldVocabEntry[]>(() => HIGH_YIELD_VOCAB_320.slice(0, 25));
-  const [cardIdx, setCardIdx] = useState(0);
   const [seedOffset, setSeedOffset] = useState(0);
-  const [sessionReviewed, setSessionReviewed] = useState(0);
-  const [sessionCorrect, setSessionCorrect] = useState(0);
-
-  // Mode 1: Flashcards
-  const [isFlipped, setIsFlipped] = useState(false);
 
   // Mode 2: Multiple Choice
   const [mcqSelectedId, setMcqSelectedId] = useState<string | null>(null);
@@ -104,47 +90,6 @@ export function HighYieldVocabStudio() {
     staleTime: Infinity,
   });
 
-  // Load persisted FSRS deck + starred/weak IDs
-  useEffect(() => {
-    const loadedDeck = loadFsrsDeck();
-    setFsrsDeck(loadedDeck);
-
-    let loadedStarred: string[] = [];
-    let loadedWeak: string[] = [];
-    try {
-      const rawStarred = window.localStorage.getItem(STARRED_VOCAB_STORAGE_KEY);
-      if (rawStarred) {
-        const parsed = JSON.parse(rawStarred);
-        if (Array.isArray(parsed)) loadedStarred = parsed.filter((x) => typeof x === 'string');
-      }
-      const rawWeak = window.localStorage.getItem(WEAK_VOCAB_STORAGE_KEY);
-      if (rawWeak) {
-        const parsedW = JSON.parse(rawWeak);
-        if (Array.isArray(parsedW)) loadedWeak = parsedW.filter((x) => typeof x === 'string');
-      }
-    } catch {
-      // ignore storage issues
-    }
-    setStarredIds(loadedStarred);
-    setWeakIds(loadedWeak);
-    setQueue(
-      buildHighYieldStudyQueue({
-        filterMode: 'due',
-        surahId: 1,
-        fsrsDeck: loadedDeck,
-        weakIds: loadedWeak,
-        starredIds: loadedStarred,
-      })
-    );
-
-    const onUpdated = () => setFsrsDeck(loadFsrsDeck());
-    window.addEventListener(FSRS_UPDATED_EVENT, onUpdated);
-    return () => {
-      window.removeEventListener(FSRS_UPDATED_EVENT, onUpdated);
-      audioRef.current?.pause();
-    };
-  }, []);
-
   const persistList = (key: string, next: string[]) => {
     try {
       window.localStorage.setItem(key, JSON.stringify(next));
@@ -170,7 +115,6 @@ export function HighYieldVocabStudio() {
   }, []);
 
   const clearCardInteractionState = useCallback(() => {
-    setIsFlipped(false);
     setMcqSelectedId(null);
     setMcqMissedThisCard(false);
     setClozeTapId(null);
@@ -180,6 +124,76 @@ export function HighYieldVocabStudio() {
     setTypedGrade(null);
     audioRef.current?.pause();
     setPlayingAudioKey(null);
+  }, []);
+
+  const {
+    deck: fsrsDeck,
+    queue,
+    setQueue,
+    cardIdx,
+    setCardIdx,
+    isFlipped,
+    setIsFlipped,
+    sessionReviewed,
+    sessionCorrect,
+    currentItem,
+    currentFsrsCard,
+    intervalPreviews,
+    replaceQueue,
+    gradeItem,
+    advanceToNextCard: advanceDrillCard,
+  } = useArabicDrillState<HighYieldVocabEntry>({
+    initialQueue: HIGH_YIELD_VOCAB_320.slice(0, 25),
+    keyboardShortcutsEnabled: studyMode === 'flashcards',
+    onHydrated: (loadedDeck) => {
+      let loadedStarred: string[] = [];
+      let loadedWeak: string[] = [];
+      try {
+        const rawStarred = window.localStorage.getItem(STARRED_VOCAB_STORAGE_KEY);
+        if (rawStarred) {
+          const parsed = JSON.parse(rawStarred);
+          if (Array.isArray(parsed)) loadedStarred = parsed.filter((x) => typeof x === 'string');
+        }
+        const rawWeak = window.localStorage.getItem(WEAK_VOCAB_STORAGE_KEY);
+        if (rawWeak) {
+          const parsedW = JSON.parse(rawWeak);
+          if (Array.isArray(parsedW)) loadedWeak = parsedW.filter((x) => typeof x === 'string');
+        }
+      } catch {
+        // ignore storage issues
+      }
+      setStarredIds(loadedStarred);
+      setWeakIds(loadedWeak);
+      setQueue(
+        buildHighYieldStudyQueue({
+          filterMode: 'due',
+          surahId: 1,
+          fsrsDeck: loadedDeck,
+          weakIds: loadedWeak,
+          starredIds: loadedStarred,
+        })
+      );
+    },
+    onBuildQueue: (targetDeck) =>
+      buildHighYieldStudyQueue({
+        filterMode,
+        surahId: selectedSurahId,
+        fsrsDeck: targetDeck,
+        weakIds,
+        starredIds,
+      }),
+    onCardGraded: (item, rating) => {
+      if (rating === 'again') {
+        recordWeakWord(item.id);
+      }
+      clearCardInteractionState();
+    },
+  });
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+    };
   }, []);
 
   const refreshQueue = useCallback(
@@ -196,26 +210,17 @@ export function HighYieldVocabStudio() {
         weakIds: overrideWeakIds ?? weakIds,
         starredIds,
       });
-      setQueue(q);
-      setCardIdx(0);
+      replaceQueue(q);
       setSeedOffset((s) => s + 1);
       clearCardInteractionState();
     },
-    [clearCardInteractionState, fsrsDeck, starredIds, weakIds]
+    [clearCardInteractionState, fsrsDeck, replaceQueue, starredIds, weakIds]
   );
-
-  const currentItem: HighYieldVocabEntry | null = queue[cardIdx] ?? null;
-  const currentFsrsCard = currentItem ? fsrsDeck.cards[currentItem.id] ?? null : null;
 
   const stats = useMemo(() => getHighYieldVocabStats(fsrsDeck), [fsrsDeck]);
   const selectedSurahComp = useMemo(
     () => calculateSurahComprehension(selectedSurahId, fsrsDeck, 5),
     [fsrsDeck, selectedSurahId]
-  );
-
-  const intervalPreviews = useMemo(
-    () => (currentFsrsCard ? previewFsrsIntervals(currentFsrsCard) : []),
-    [currentFsrsCard]
   );
 
   const currentChoices = useMemo(
@@ -226,67 +231,36 @@ export function HighYieldVocabStudio() {
 
   const commitFsrsOutcome = useCallback(
     (item: HighYieldVocabEntry, rating: FsrsRating, advanceImmediately: boolean) => {
-      const now = Date.now();
-      const updated = applyFsrsReviewToDeck(fsrsDeck, item.id, rating, now);
-      saveFsrsDeck(updated);
-      setFsrsDeck(updated);
-      setSessionReviewed((r) => r + 1);
-      if (rating !== 'again') {
-        setSessionCorrect((c) => c + 1);
-      } else {
-        recordWeakWord(item.id);
-      }
-
-      if (advanceImmediately) {
-        clearCardInteractionState();
-        if (cardIdx + 1 < queue.length) {
-          setCardIdx((i) => i + 1);
-        } else {
-          refreshQueue(filterMode, selectedSurahId, updated);
-        }
-      }
+      gradeItem(item, rating, {
+        advanceImmediately,
+        rebuildQueue: (updatedDeck) => {
+          setSeedOffset((s) => s + 1);
+          return buildHighYieldStudyQueue({
+            filterMode,
+            surahId: selectedSurahId,
+            fsrsDeck: updatedDeck,
+            weakIds,
+            starredIds,
+          });
+        },
+      });
     },
-    [
-      cardIdx,
-      clearCardInteractionState,
-      filterMode,
-      fsrsDeck,
-      queue.length,
-      recordWeakWord,
-      refreshQueue,
-      selectedSurahId,
-    ]
+    [filterMode, gradeItem, selectedSurahId, starredIds, weakIds]
   );
 
   const advanceToNextCard = useCallback(() => {
     clearCardInteractionState();
-    if (cardIdx + 1 < queue.length) {
-      setCardIdx((i) => i + 1);
-    } else {
-      refreshQueue(filterMode, selectedSurahId, fsrsDeck);
-    }
-  }, [cardIdx, clearCardInteractionState, filterMode, fsrsDeck, queue.length, refreshQueue, selectedSurahId]);
-
-  // Keyboard shortcuts for Flashcards mode ('Space' to flip, '1'-'4' to grade)
-  useEffect(() => {
-    if (studyMode !== 'flashcards' || !currentItem) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setIsFlipped((f) => !f);
-      } else if (isFlipped) {
-        if (e.key === '1') commitFsrsOutcome(currentItem, 'again', true);
-        else if (e.key === '2') commitFsrsOutcome(currentItem, 'hard', true);
-        else if (e.key === '3') commitFsrsOutcome(currentItem, 'good', true);
-        else if (e.key === '4') commitFsrsOutcome(currentItem, 'easy', true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commitFsrsOutcome, currentItem, isFlipped, studyMode]);
+    advanceDrillCard((currentDeck) => {
+      setSeedOffset((s) => s + 1);
+      return buildHighYieldStudyQueue({
+        filterMode,
+        surahId: selectedSurahId,
+        fsrsDeck: currentDeck,
+        weakIds,
+        starredIds,
+      });
+    });
+  }, [advanceDrillCard, clearCardInteractionState, filterMode, selectedSurahId, starredIds, weakIds]);
 
   const handleToggleAyahAudio = (surah: number, ayah: number, key: string) => {
     if (playingAudioKey === key) {
@@ -613,119 +587,15 @@ export function HighYieldVocabStudio() {
           <div className="p-5 sm:p-7 space-y-5">
             {/* MODE 1: FSRS FLASHCARDS */}
             {studyMode === 'flashcards' && (
-              <div className="text-center space-y-4">
-                <div
-                  dir="rtl"
-                  lang="ar"
-                  className="font-quran text-[36px] sm:text-[46px] leading-[1.9] text-[#181715] dark:text-[#EDE8DE]"
-                >
-                  {currentItem.arabic}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs">
-                  <span
-                    dir="rtl"
-                    lang="ar"
-                    className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] text-[#B57C24] rounded-[2px]"
-                  >
-                    Root: {currentItem.root}
-                  </span>
-                  <span className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px]">
-                    {currentItem.transliteration}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleToggleAyahAudio(
-                        currentItem.sampleAyah.surah,
-                        currentItem.sampleAyah.ayah,
-                        `fc-${currentItem.id}`
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px] hover:border-[#B57C24] cursor-pointer"
-                  >
-                    {playingAudioKey === `fc-${currentItem.id}` ? (
-                      <Square className="w-3 h-3 text-[#A8382B] fill-current" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-[#B57C24]" strokeWidth={1.5} />
-                    )}
-                    <span>Listen</span>
-                  </button>
-                </div>
-
-                {!isFlipped ? (
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsFlipped(true)}
-                      className="w-full sm:w-auto min-h-[48px] px-6 py-3 bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110] font-mono text-xs uppercase tracking-wider rounded-[2px] cursor-pointer"
-                    >
-                      Show Meaning &amp; Ayah Context (Space)
-                    </button>
-                  </div>
-                ) : (
-                  <div className="pt-4 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-4">
-                    <div className="space-y-1">
-                      <div className="text-xl font-semibold text-[#236B4E]">
-                        {currentItem.primaryMeaning}
-                      </div>
-                      {currentItem.acceptedSynonyms.length > 1 && (
-                        <div className="text-xs text-[#635E56] dark:text-[#968E82]">
-                          Also: {currentItem.acceptedSynonyms.slice(0, 4).join(' · ')}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px] text-left space-y-2">
-                      <p
-                        dir="rtl"
-                        lang="ar"
-                        className="font-quran text-[24px] leading-[2.1] text-right text-[#181715] dark:text-[#EDE8DE]"
-                      >
-                        {currentItem.sampleAyah.arabicSnippet}
-                      </p>
-                      <p className="text-xs text-[#635E56] dark:text-[#968E82]">
-                        {currentItem.sampleAyah.englishTranslation}
-                      </p>
-                      <Link
-                        href={`/surah/${currentItem.sampleAyah.surah}?ayah=${currentItem.sampleAyah.ayah}`}
-                        className="inline-block font-mono text-[10px] text-[#236B4E] hover:underline"
-                      >
-                        Open Surah {currentItem.sampleAyah.surah}:{currentItem.sampleAyah.ayah} →
-                      </Link>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {intervalPreviews.map((iv, idx) => {
-                        const cls: Record<FsrsRating, string> = {
-                          again: 'border-[#A8382B] text-[#A8382B] hover:bg-[#A8382B] hover:text-white',
-                          hard: 'border-[#B57C24] text-[#B57C24] hover:bg-[#B57C24] hover:text-white',
-                          good: 'border-[#236B4E] bg-[#236B4E] text-[#F6F3EC] hover:opacity-90',
-                          easy: 'border-[#236B4E] text-[#236B4E] hover:bg-[#236B4E] hover:text-white',
-                        };
-                        return (
-                          <button
-                            key={iv.rating}
-                            type="button"
-                            onClick={() => commitFsrsOutcome(currentItem, iv.rating, true)}
-                            className={cn(
-                              'min-h-[48px] px-3 py-2 border rounded-[2px] flex flex-col items-center justify-center cursor-pointer transition-colors',
-                              cls[iv.rating]
-                            )}
-                          >
-                            <span className="font-mono text-xs uppercase font-semibold">
-                              {idx + 1}. {iv.rating}
-                            </span>
-                            <span className="font-mono text-[10px] opacity-85 tabular-nums">
-                              {iv.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <HighYieldVocabCard
+                item={currentItem}
+                isFlipped={isFlipped}
+                intervalPreviews={intervalPreviews}
+                isPlayingAudio={playingAudioKey === `fc-${currentItem.id}`}
+                onFlip={() => setIsFlipped(true)}
+                onRate={(rating) => commitFsrsOutcome(currentItem, rating, true)}
+                onToggleAudio={handleToggleAyahAudio}
+              />
             )}
 
             {/* MODE 2: MULTIPLE CHOICE TEST */}

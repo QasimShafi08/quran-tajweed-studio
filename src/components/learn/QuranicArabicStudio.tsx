@@ -29,21 +29,18 @@ import {
 import { QURANIC_ROOTS_BY_COMPACT } from '@/data/quranicRoots';
 import { playAudioUrlSync, stopSharedAudio } from '@/lib/audio/iosUnlock';
 import {
-  applyFsrsReviewToDeck,
-  buildInitialFsrsDeck,
   exportFsrsDeckJson,
-  FSRS_UPDATED_EVENT,
   getDeckSummaryStats,
   getDueFsrsCards,
   importFsrsDeckJson,
-  loadFsrsDeck,
-  previewFsrsIntervals,
   saveFsrsDeck,
   type FsrsCard,
   type FsrsDeckState,
   type FsrsRating,
   type FsrsTier,
 } from '@/lib/arabic/fsrsEngine';
+import { useArabicDrillState } from '@/lib/arabic/useArabicDrillState';
+import { ArabicRootCard } from '@/components/arabic/ArabicRootCard';
 import { calculateGlobalQuranComprehension } from '@/lib/arabic/comprehensionEngine';
 import { cn } from '@/lib/utils';
 
@@ -83,13 +80,8 @@ export function QuranicArabicStudio({
   const [decoderTargetIdx, setDecoderTargetIdx] = useState(3); // Form IV (أَنْزَلْنَا)
 
   // Stage 3: FSRS Deck & Review Queue state
-  const [deck, setDeck] = useState<FsrsDeckState>(() => buildInitialFsrsDeck(0));
   const [tierFilter, setTierFilter] = useState<FsrsTier | 'all'>('all');
   const [activeFocusIds, setActiveFocusIds] = useState<string[]>(focusRootIds);
-  const [queue, setQueue] = useState<FsrsCard[]>([]);
-  const [cardIdx, setCardIdx] = useState(0);
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [sessionReviewed, setSessionReviewed] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
@@ -98,18 +90,41 @@ export function QuranicArabicStudio({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
-  // Hydrate module completion & FSRS deck on client
-  useEffect(() => {
-    const loaded = loadFsrsDeck();
-    setDeck(loaded);
-    setQueue(
-      getDueFsrsCards(loaded, {
-        tier: tierFilter,
-        focusIds: activeFocusIds.length > 0 ? activeFocusIds : undefined,
+  const buildStage3Queue = useCallback(
+    (targetDeck: FsrsDeckState, nextTier: FsrsTier | 'all' = tierFilter, focusIds: string[] = activeFocusIds) =>
+      getDueFsrsCards(targetDeck, {
+        tier: nextTier,
+        focusIds: focusIds.length > 0 ? focusIds : undefined,
         limit: 25,
-      })
-    );
+      }),
+    [activeFocusIds, tierFilter]
+  );
 
+  const {
+    deck,
+    setDeck,
+    queue,
+    cardIdx,
+    isFlipped,
+    setIsFlipped,
+    sessionReviewed,
+    currentItem: currentCard,
+    intervalPreviews: intervals,
+    replaceQueue,
+    gradeItem,
+  } = useArabicDrillState<FsrsCard>({
+    keyboardShortcutsEnabled: activeStage === 3,
+    requeueOnAgain: true,
+    onBuildQueue: (loaded) => buildStage3Queue(loaded, tierFilter, activeFocusIds),
+    getUpdatedQueueItem: (updatedDeck, card) => updatedDeck.cards[card.id] ?? card,
+    onCardGraded: () => {
+      audioRef.current?.pause();
+      setPlayingCardId(null);
+    },
+  });
+
+  // Hydrate module completion on client
+  useEffect(() => {
     try {
       const raw = window.localStorage.getItem(ARABIC_MASTERY_STORAGE_KEY);
       if (raw) {
@@ -120,16 +135,9 @@ export function QuranicArabicStudio({
       // Ignore storage errors
     }
 
-    const onUpdated = () => {
-      const fresh = loadFsrsDeck();
-      setDeck(fresh);
-    };
-    window.addEventListener(FSRS_UPDATED_EVENT, onUpdated);
     return () => {
-      window.removeEventListener(FSRS_UPDATED_EVENT, onUpdated);
       audioRef.current?.pause();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -145,75 +153,24 @@ export function QuranicArabicStudio({
 
   const rebuildQueue = useCallback(
     (nextDeck: FsrsDeckState, nextTier: FsrsTier | 'all', focusIds: string[]) => {
-      const nextQ = getDueFsrsCards(nextDeck, {
-        tier: nextTier,
-        focusIds: focusIds.length > 0 ? focusIds : undefined,
-        limit: 25,
-      });
-      setQueue(nextQ);
-      setCardIdx(0);
-      setIsFlipped(false);
+      replaceQueue(buildStage3Queue(nextDeck, nextTier, focusIds));
     },
-    []
+    [buildStage3Queue, replaceQueue]
   );
 
   const summary = useMemo(() => getDeckSummaryStats(deck), [deck]);
   const globalComp = useMemo(() => calculateGlobalQuranComprehension(deck), [deck]);
-  const currentCard = queue[cardIdx] ?? null;
-
-  const intervals = useMemo(
-    () => (currentCard ? previewFsrsIntervals(currentCard) : []),
-    [currentCard]
-  );
 
   const handleRateCard = useCallback(
     (rating: FsrsRating) => {
       if (!currentCard) return;
-      const now = Date.now();
-      const updatedDeck = applyFsrsReviewToDeck(deck, currentCard.id, rating, now);
-      saveFsrsDeck(updatedDeck);
-      setDeck(updatedDeck);
-      setSessionReviewed((c) => c + 1);
-      setIsFlipped(false);
-      audioRef.current?.pause();
-      setPlayingCardId(null);
-
-      // If 'again', re-insert card 2 steps later in the current queue
-      if (rating === 'again' && queue.length > 1) {
-        const updatedCard = updatedDeck.cards[currentCard.id];
-        const nextQueue = [...queue];
-        nextQueue.splice(Math.min(nextQueue.length, cardIdx + 3), 0, updatedCard);
-        setQueue(nextQueue);
-        setCardIdx((i) => i + 1);
-      } else if (cardIdx + 1 < queue.length) {
-        setCardIdx((i) => i + 1);
-      } else {
-        rebuildQueue(updatedDeck, tierFilter, activeFocusIds);
-      }
+      gradeItem(currentCard, rating, {
+        advanceImmediately: true,
+        rebuildQueue: (updatedDeck) => buildStage3Queue(updatedDeck, tierFilter, activeFocusIds),
+      });
     },
-    [activeFocusIds, cardIdx, currentCard, deck, queue, rebuildQueue, tierFilter]
+    [activeFocusIds, buildStage3Queue, currentCard, gradeItem, tierFilter]
   );
-
-  // Keyboard ergonomics on Stage 3: Space to flip, 1-4 to grade Again/Hard/Good/Easy
-  useEffect(() => {
-    if (activeStage !== 3 || !currentCard) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setIsFlipped((f) => !f);
-      } else if (isFlipped) {
-        if (e.key === '1') handleRateCard('again');
-        else if (e.key === '2') handleRateCard('hard');
-        else if (e.key === '3') handleRateCard('good');
-        else if (e.key === '4') handleRateCard('easy');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeStage, currentCard, handleRateCard, isFlipped]);
 
   const handleToggleCardAudio = (card: FsrsCard) => {
     if (playingCardId === card.id) {
@@ -1051,146 +1008,15 @@ export function QuranicArabicStudio({
 
           {/* Active FSRS Flashcard */}
           {currentCard ? (
-            <div className="max-w-2xl mx-auto border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] overflow-hidden">
-              {/* Card Metadata Header */}
-              <div className="px-4 py-2.5 bg-[#F6F3EC] dark:bg-[#121110] border-b border-[#DCD6C8] dark:border-[#2B2824] flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 border border-[#DCD6C8] dark:border-[#2B2824] uppercase tracking-wider">
-                    {currentCard.tierLabel}
-                  </span>
-                  <span className="text-[#B57C24] tabular-nums">
-                    {currentCard.frequency}× in Quran
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[#635E56] dark:text-[#968E82] tabular-nums">
-                  <span>S: {currentCard.stability.toFixed(1)}d</span>
-                  <span>·</span>
-                  <span>D: {currentCard.difficulty.toFixed(1)}</span>
-                  <span>·</span>
-                  <span
-                    className={cn(
-                      'uppercase',
-                      currentCard.state === 'mastered'
-                        ? 'text-[#236B4E]'
-                        : currentCard.state === 'learning'
-                        ? 'text-[#B57C24]'
-                        : ''
-                    )}
-                  >
-                    {currentCard.state}
-                  </span>
-                </div>
-              </div>
-
-              {/* Card Body */}
-              <div className="p-6 sm:p-8 text-center space-y-4">
-                <div
-                  dir="rtl"
-                  lang="ar"
-                  className="font-quran text-[34px] sm:text-[44px] leading-[1.9] text-[#181715] dark:text-[#EDE8DE]"
-                >
-                  {currentCard.arabic}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs">
-                  <span
-                    dir="rtl"
-                    lang="ar"
-                    className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] text-[#B57C24] rounded-[2px]"
-                  >
-                    جذر: {currentCard.rootSpaced}
-                  </span>
-                  <span className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] uppercase text-[10px] rounded-[2px]">
-                    {currentCard.posCategory}
-                  </span>
-                </div>
-
-                {!isFlipped ? (
-                  <div className="pt-4">
-                    <button
-                      type="button"
-                      onClick={() => setIsFlipped(true)}
-                      className="w-full sm:w-auto min-h-[48px] px-6 py-3 bg-[#181715] dark:bg-[#EDE8DE] text-[#F6F3EC] dark:text-[#121110] font-mono text-xs uppercase tracking-wider rounded-[2px] cursor-pointer"
-                    >
-                      Reveal Meaning &amp; Ayah Context (Space)
-                    </button>
-                  </div>
-                ) : (
-                  <div className="pt-4 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-4 text-left">
-                    <div className="text-center space-y-1">
-                      <div className="text-lg font-semibold text-[#236B4E]">
-                        {currentCard.meaning}
-                      </div>
-                      {currentCard.verbForms.length > 0 && (
-                        <div className="font-mono text-[11px] text-[#635E56] dark:text-[#968E82]">
-                          Forms / Patterns: {currentCard.verbForms.join(' · ')}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Sibling Ayah Context + Human Qari Audio */}
-                    <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] rounded-[2px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <div className="text-xs font-medium">{currentCard.exampleTranslation}</div>
-                        <Link
-                          href={`/surah/${currentCard.surah}?ayah=${currentCard.ayah}`}
-                          className="font-mono text-[10px] text-[#236B4E] hover:underline"
-                        >
-                          Surah {currentCard.surah}:{currentCard.ayah} →
-                        </Link>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span dir="rtl" lang="ar" className="font-quran text-xl">
-                          {currentCard.exampleArabic}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleCardAudio(currentCard)}
-                          aria-label="Listen to Qari recitation of this Ayah"
-                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] hover:border-[#B57C24] cursor-pointer"
-                        >
-                          {playingCardId === currentCard.id ? (
-                            <Square className="w-3.5 h-3.5 text-[#A8382B] fill-current" />
-                          ) : (
-                            <Volume2 className="w-4 h-4 text-[#B57C24]" strokeWidth={1.5} />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 4 FSRS Rating Buttons (Thumb-Friendly + Keys 1–4) */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                      {intervals.map((iv, idx) => {
-                        const colors: Record<FsrsRating, string> = {
-                          again: 'border-[#A8382B] text-[#A8382B] hover:bg-[#A8382B] hover:text-white',
-                          hard: 'border-[#B57C24] text-[#B57C24] hover:bg-[#B57C24] hover:text-white',
-                          good: 'border-[#236B4E] bg-[#236B4E] text-[#F6F3EC] hover:opacity-90',
-                          easy: 'border-[#236B4E] text-[#236B4E] hover:bg-[#236B4E] hover:text-white',
-                        };
-                        return (
-                          <button
-                            key={iv.rating}
-                            type="button"
-                            onClick={() => handleRateCard(iv.rating)}
-                            className={cn(
-                              'min-h-[48px] px-3 py-2 border rounded-[2px] flex flex-col items-center justify-center transition-colors cursor-pointer',
-                              colors[iv.rating]
-                            )}
-                          >
-                            <span className="font-mono text-xs uppercase font-semibold">
-                              {idx + 1}. {iv.rating}
-                            </span>
-                            <span className="font-mono text-[10px] opacity-85 tabular-nums">
-                              {iv.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <ArabicRootCard
+              card={currentCard}
+              isFlipped={isFlipped}
+              intervals={intervals}
+              isPlayingAudio={playingCardId === currentCard.id}
+              onFlip={() => setIsFlipped(true)}
+              onRate={handleRateCard}
+              onToggleAudio={handleToggleCardAudio}
+            />
           ) : (
             <div className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] p-8 text-center space-y-3 rounded-[2px]">
               <p className="text-sm font-medium">All cards in this filter reviewed!</p>
