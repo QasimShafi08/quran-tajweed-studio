@@ -28,7 +28,6 @@ services:
       NEXT_PUBLIC_API_BASE_URL: ""
       NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
       DEV_CONSOLE_PASSWORD: ${DEV_CONSOLE_PASSWORD:-}
-      GITHUB_BUG_TOKEN: ${GITHUB_BUG_TOKEN:-}
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     security_opt:

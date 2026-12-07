@@ -14,8 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 
+ARG INSTALL_CUDA=false
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN if [ "$INSTALL_CUDA" = "true" ]; then \
+      pip install --no-cache-dir -r requirements.txt; \
+    else \
+      pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.3.0,<3.0.0" && \
+      pip install --no-cache-dir -r requirements.txt; \
+    fi
 
 COPY app ./app
 

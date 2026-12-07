@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   BUG_REPORT_CATEGORIES,
-  buildGitHubFallbackUrl,
   checkBugReportRateLimit,
   formatBugReportIssue,
   GITHUB_REPO_NAME,
   GITHUB_REPO_OWNER,
+  sanitizeReportText,
   type BugReportCategory,
   type SimpleReadinessSnapshot,
 } from '@/lib/ui/simpleDiagnostics';
@@ -36,12 +36,13 @@ export async function POST(request: NextRequest) {
   try {
     payload = (await request.json()) as Record<string, unknown>;
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   }
 
-  const description = typeof payload.description === 'string' ? payload.description.trim() : '';
+  const description =
+    typeof payload.description === 'string' ? sanitizeReportText(payload.description, 2000) : '';
   if (!description) {
-    return NextResponse.json({ error: 'Description is required.' }, { status: 400 });
+    return NextResponse.json({ error: 'Please describe what happened.' }, { status: 400 });
   }
 
   const rawCategory = typeof payload.category === 'string' ? payload.category : 'Other';
@@ -51,8 +52,14 @@ export async function POST(request: NextRequest) {
     ? (rawCategory as BugReportCategory)
     : 'Other';
 
-  const surah = typeof payload.surah === 'number' && Number.isFinite(payload.surah) ? payload.surah : 1;
-  const ayah = typeof payload.ayah === 'number' && Number.isFinite(payload.ayah) ? payload.ayah : 1;
+  const surah =
+    typeof payload.surah === 'number' && Number.isFinite(payload.surah)
+      ? Math.max(1, Math.min(114, Math.floor(payload.surah)))
+      : 1;
+  const ayah =
+    typeof payload.ayah === 'number' && Number.isFinite(payload.ayah)
+      ? Math.max(1, Math.min(286, Math.floor(payload.ayah)))
+      : 1;
   const uiMode = typeof payload.uiMode === 'string' ? payload.uiMode : 'simple';
   const userAgent = typeof payload.userAgent === 'string' ? payload.userAgent : 'unknown';
   const recentLogs = Array.isArray(payload.recentLogs)
@@ -60,7 +67,10 @@ export async function POST(request: NextRequest) {
     : [];
   const readiness =
     payload.readiness && typeof payload.readiness === 'object'
-      ? ({ ...DEFAULT_SNAPSHOT, ...(payload.readiness as Partial<SimpleReadinessSnapshot>) } as SimpleReadinessSnapshot)
+      ? ({
+          ...DEFAULT_SNAPSHOT,
+          ...(payload.readiness as Partial<SimpleReadinessSnapshot>),
+        } as SimpleReadinessSnapshot)
       : DEFAULT_SNAPSHOT;
 
   const { title, body } = formatBugReportIssue({
@@ -74,11 +84,11 @@ export async function POST(request: NextRequest) {
     recentLogs,
   });
 
-  const token = process.env.GITHUB_BUG_TOKEN?.trim();
+  const token = (process.env.BUG_REPORT_TOKEN || process.env.GITHUB_BUG_TOKEN || '').trim();
   if (!token) {
     return NextResponse.json(
-      { ok: true, fallbackUrl: buildGitHubFallbackUrl(title, body) },
-      { status: 200 }
+      { error: 'Direct reporting is not enabled on this preview.' },
+      { status: 503 }
     );
   }
 
@@ -86,7 +96,7 @@ export async function POST(request: NextRequest) {
   const rate = checkBugReportRateLimit(ip);
   if (!rate.allowed) {
     return NextResponse.json(
-      { error: 'Rate limit exceeded (max 5 reports per hour). Please try again later.' },
+      { error: 'You have sent several reports recently. Please try again in an hour.' },
       {
         status: 429,
         headers: { 'Retry-After': String(rate.retryAfterSeconds) },
@@ -115,19 +125,15 @@ export async function POST(request: NextRequest) {
 
     if (!ghResponse.ok) {
       return NextResponse.json(
-        { error: 'Unable to submit bug report automatically right now.' },
+        { error: 'Could not send your report right now. Please try again later.' },
         { status: 502 }
       );
     }
 
-    const created = (await ghResponse.json()) as { html_url?: string };
-    return NextResponse.json(
-      { ok: true, issueUrl: created.html_url || '' },
-      { status: 201 }
-    );
+    return NextResponse.json({ ok: true }, { status: 201 });
   } catch {
     return NextResponse.json(
-      { error: 'Failed to reach GitHub API.' },
+      { error: 'Could not send your report right now. Please try again later.' },
       { status: 502 }
     );
   }

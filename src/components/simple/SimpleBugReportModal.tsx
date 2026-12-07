@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, Send, CheckCircle2, ExternalLink } from 'lucide-react';
+import { X, Send, CheckCircle2 } from 'lucide-react';
 import {
   BUG_REPORT_CATEGORIES,
   getRecentDiagnosticLogs,
@@ -29,7 +29,7 @@ export function SimpleBugReportModal({
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [sentIssueUrl, setSentIssueUrl] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
 
   if (!open) return null;
 
@@ -59,27 +59,16 @@ export function SimpleBugReportModal({
         }),
       });
 
-      const data = (await res.json()) as {
-        ok?: boolean;
-        issueUrl?: string;
-        fallbackUrl?: string;
-        error?: string;
-      };
+      const data = (await res.json()) as { ok?: boolean; error?: string };
 
       if (!res.ok) {
-        setErrorMsg(data.error || 'Could not send report right now. Please try again shortly.');
+        setErrorMsg(data.error || 'Could not send your report right now. Please try again shortly.');
         return;
       }
 
-      if (data.fallbackUrl) {
-        window.open(data.fallbackUrl, '_blank', 'noopener,noreferrer');
-        setSentIssueUrl(data.fallbackUrl);
-        return;
-      }
-
-      setSentIssueUrl(data.issueUrl || '');
+      setSubmitted(true);
     } catch {
-      setErrorMsg('Network error while sending report. Please check your connection.');
+      setErrorMsg('Could not send your report right now. Please check your connection.');
     } finally {
       setSubmitting(false);
     }
@@ -87,7 +76,7 @@ export function SimpleBugReportModal({
 
   const handleClose = () => {
     setErrorMsg(null);
-    setSentIssueUrl(null);
+    setSubmitted(false);
     setDescription('');
     onClose();
   };
@@ -113,28 +102,20 @@ export function SimpleBugReportModal({
           </button>
         </div>
 
-        {sentIssueUrl !== null ? (
+        {submitted ? (
           <div className="space-y-4 py-2">
             <div className="flex items-start gap-2.5 text-sm text-[#236B4E]">
               <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-medium">Thank you — your report was submitted.</p>
+                <p className="font-medium">
+                  Thank you! Your report has been sent directly to the developer.
+                </p>
                 <p className="text-xs text-[var(--ink-secondary)]">
-                  We included your active Surah ({surah}:{ayah}) and readiness info automatically.
+                  No sign-in needed — we included your active Surah ({surah}:{ayah}) and audio
+                  readiness details automatically.
                 </p>
               </div>
             </div>
-            {sentIssueUrl && (
-              <a
-                href={sentIssueUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-[#236B4E] hover:underline"
-              >
-                <span>View report on GitHub</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
             <div className="flex justify-end">
               <button
                 type="button"
@@ -181,7 +162,7 @@ export function SimpleBugReportModal({
                 className="w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[#236B4E]"
               />
               <p className="text-[11px] text-[var(--ink-muted)]">
-                Automatically attaches Surah {surah}:{ayah}, engine status, and recent warnings.
+                Automatically attaches Surah {surah}:{ayah} and audio readiness details.
               </p>
             </div>
 

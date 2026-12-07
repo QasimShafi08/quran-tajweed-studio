@@ -73,9 +73,17 @@ export interface FormattedBugReportIssue {
   body: string;
 }
 
+export function sanitizeReportText(input: string, maxLength = 2000): string {
+  return input
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
 export function formatBugReportIssue(input: BugReportPayloadInput): FormattedBugReportIssue {
   const category = input.category ?? 'Other';
-  const cleanDescription = input.description.trim() || 'No description provided.';
+  const cleanDescription = sanitizeReportText(input.description, 2000) || 'No description provided.';
   const firstLine = cleanDescription.split(/\r?\n/)[0].slice(0, 72);
   const title = `[Simple Mode: ${category}] ${firstLine}`;
 
@@ -83,7 +91,7 @@ export function formatBugReportIssue(input: BugReportPayloadInput): FormattedBug
     input.recentLogs.length > 0
       ? input.recentLogs
           .slice(-10)
-          .map((line) => `- ${line}`)
+          .map((line) => `- ${sanitizeReportText(line, 320)}`)
           .join('\n')
       : '- (none captured)';
 
@@ -94,8 +102,8 @@ export function formatBugReportIssue(input: BugReportPayloadInput): FormattedBug
     `### Context`,
     `- **Category:** ${category}`,
     `- **Surah:Ayah:** ${input.surah}:${input.ayah}`,
-    `- **UI Mode:** ${input.uiMode}`,
-    `- **Browser / Device:** ${input.userAgent || 'unknown'}`,
+    `- **UI Mode:** ${sanitizeReportText(input.uiMode, 32)}`,
+    `- **Browser / Device:** ${sanitizeReportText(input.userAgent || 'unknown', 240)}`,
     ``,
     `### System Readiness Snapshot`,
     `- **Microphone Access:** ${input.readiness.mic} (${input.readiness.micDetail})`,
