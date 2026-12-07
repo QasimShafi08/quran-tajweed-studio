@@ -30,6 +30,14 @@ import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
 import { downsampleMonoPCM } from '@/lib/audio/pitchEngine';
 import { getTajweedModel } from '@/lib/quranlab/client';
 import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
+import {
+  checkServerHealth,
+  resetServerCircuitBreaker,
+} from '@/lib/api/serverComputeClient';
+import {
+  evaluateVerificationSummary,
+  type EngineVerificationSummary,
+} from '@/lib/diagnostics/engineVerification';
 import { cn } from '@/lib/utils';
 
 interface SweepItem {
@@ -139,6 +147,9 @@ export default function EnginesPage() {
 
   const [sweeping, setSweeping] = useState(false);
   const [sweepResults, setSweepResults] = useState<SweepItem[] | null>(null);
+  const [verificationSummary, setVerificationSummary] = useState<EngineVerificationSummary | null>(
+    null
+  );
   const [micProbeMsg, setMicProbeMsg] = useState<string | null>(null);
   const [probingMic, setProbingMic] = useState(false);
   const [tilawaProbeMsg, setTilawaProbeMsg] = useState<string | null>(null);
@@ -197,6 +208,7 @@ export default function EnginesPage() {
 
   const handleRunFullSweep = async () => {
     setSweeping(true);
+    setVerificationSummary(null);
     const items: SweepItem[] = [];
 
     // 1. /ort/ WASM assets
@@ -287,7 +299,24 @@ export default function EnginesPage() {
       detail: audioEl ? 'window.__quranSingletonAudio mounted' : 'No HTMLAudioElement',
     });
 
+    // 7. Server Compute Backend (/v1/health)
+    resetServerCircuitBreaker();
+    const serverT0 = performance.now();
+    const serverHealth = await checkServerHealth();
+    const serverRttMs = Math.round(performance.now() - serverT0);
+    const serverOk = Boolean(serverHealth && serverHealth.status === 'ok');
+    const summary = evaluateVerificationSummary(items, serverHealth, serverOk ? serverRttMs : null);
+    items.push({
+      id: 'server',
+      label: '7. Server Backend (/v1/health)',
+      passed: serverOk,
+      detail: serverOk
+        ? `OK (${serverHealth?.device ?? 'cpu'}) · RTT ${serverRttMs}ms`
+        : 'Unreachable or timed out — continuing with browser fallback',
+    });
+
     setSweepResults(items);
+    setVerificationSummary(summary);
     setSweeping(false);
   };
 
@@ -318,7 +347,7 @@ export default function EnginesPage() {
                 className="px-4 py-2.5 min-h-[42px] bg-[#236B4E] text-[#FAF8F2] rounded-[4px] font-mono text-xs inline-flex items-center gap-2 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>{sweeping ? 'Running Sweep...' : 'Run Full 6-Engine Diagnostic Sweep'}</span>
+                <span>{sweeping ? 'Verifying Engines...' : 'Verify Browser + Server Engines'}</span>
               </button>
               <button
                 type="button"
@@ -341,6 +370,32 @@ export default function EnginesPage() {
               </button>
             </div>
           </div>
+
+          {verificationSummary && (
+            <div
+              className={cn(
+                'p-3.5 border rounded-[4px] space-y-1',
+                verificationSummary.mode === 'full_hybrid'
+                  ? 'border-[#236B4E]/60 bg-[#236B4E]/10'
+                  : verificationSummary.mode === 'limited'
+                  ? 'border-[#A8382B]/60 bg-[#A8382B]/10'
+                  : 'border-[#B57C24]/60 bg-[#B57C24]/10'
+              )}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">{verificationSummary.noticeTitle}</span>
+                <span className="font-mono text-[10px] text-[var(--ink-secondary)]">
+                  Browser {verificationSummary.browserPassedCount}/{verificationSummary.browserTotalCount} · Server{' '}
+                  {verificationSummary.serverReady
+                    ? `Ready (${verificationSummary.serverLatencyMs ?? 0}ms)`
+                    : 'Unavailable'}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                {verificationSummary.noticeBody}
+              </p>
+            </div>
+          )}
 
           {sweepResults && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-3 border-t border-[var(--border-hairline)]">

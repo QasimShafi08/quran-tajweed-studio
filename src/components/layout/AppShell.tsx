@@ -54,6 +54,12 @@ import { CommandPalette } from './CommandPalette';
 import { SettingsDrawer } from './SettingsDrawer';
 import { useUiMode } from '@/context/UiModeContext';
 import { DevTelemetryDrawer, DevXRaySidebarPill } from '@/components/dev/DevTelemetryDrawer';
+import { registerServiceWorker } from '@/lib/pwa/registerServiceWorker';
+import {
+  checkServerHealth,
+  resetServerCircuitBreaker,
+} from '@/lib/api/serverComputeClient';
+import { PLAIN_LANGUAGE_NOTICES } from '@/lib/diagnostics/xrayGlossary';
 
 const SIDEBAR_COLLAPSED_KEY = 'quranlab_sidebar_collapsed_v1';
 const MASTERY_STORAGE_KEY = 'quranlab_ayah_mastery_v1';
@@ -148,12 +154,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     syncMetrics();
     syncSnippets();
     syncNetworkAndMic();
+    void registerServiceWorker();
+
+    const handleOnline = () => {
+      syncNetworkAndMic();
+      syncMetrics();
+      resetServerCircuitBreaker();
+      void checkServerHealth();
+    };
 
     window.addEventListener(FSRS_UPDATED_EVENT, syncMetrics);
     window.addEventListener(PLANNER_UPDATED_EVENT, syncMetrics);
     window.addEventListener('storage', syncMetrics);
     window.addEventListener('tajweed:mistake-snippets-updated', syncSnippets);
-    window.addEventListener('online', syncNetworkAndMic);
+    window.addEventListener('online', handleOnline);
     window.addEventListener('offline', syncNetworkAndMic);
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -182,7 +196,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener(PLANNER_UPDATED_EVENT, syncMetrics);
       window.removeEventListener('storage', syncMetrics);
       window.removeEventListener('tajweed:mistake-snippets-updated', syncSnippets);
-      window.removeEventListener('online', syncNetworkAndMic);
+      window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', syncNetworkAndMic);
       window.removeEventListener('keydown', onKeyDown);
     };
@@ -519,6 +533,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Body */}
         <main className="flex-1 min-w-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-8">
+          {!isOnline && (
+            <div
+              role="status"
+              className="mx-4 mt-3 mb-1 px-3.5 py-2 border border-[#B57C24]/50 bg-[#B57C24]/10 rounded-[4px] text-xs text-[var(--ink-primary)]"
+            >
+              {PLAIN_LANGUAGE_NOTICES.offlineReady}
+            </div>
+          )}
           {children}
         </main>
       </div>

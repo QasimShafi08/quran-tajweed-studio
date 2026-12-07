@@ -29,6 +29,7 @@ import { useQuranStore } from '@/store/quranStore';
 import { useEngineConfig, type EngineToggleKey } from '@/context/EngineConfigContext';
 import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
 import { checkServerHealth } from '@/lib/api/serverComputeClient';
+import { XRAY_TECH_GLOSSARY } from '@/lib/diagnostics/xrayGlossary';
 import { NeuralNetworkPrintout } from '@/components/studio/NeuralNetworkPrintout';
 import { cn } from '@/lib/utils';
 
@@ -929,6 +930,28 @@ export function DevTelemetryDrawer() {
               )}
             </div>
           </div>
+
+          <details className="border border-[#2B2824] bg-[#0B0A09] rounded-[2px] p-3">
+            <summary className="cursor-pointer select-none font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
+              X-Ray Technical Glossary ({XRAY_TECH_GLOSSARY.length} Concepts)
+            </summary>
+            <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-2">
+              {XRAY_TECH_GLOSSARY.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="p-2 border border-[#2B2824] bg-[#141210] rounded-[2px] space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#EDE8DE]">{entry.term}</span>
+                    <span className="px-1 py-0.5 text-[9px] font-mono bg-[#2B2824] text-[#B57C24] rounded-[1px]">
+                      {entry.shortTag}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[#968E82] leading-relaxed">{entry.definition}</p>
+                </div>
+              ))}
+            </div>
+          </details>
         </div>
       </aside>
     </div>
