@@ -66,9 +66,12 @@ An offline-capable, local-first and self-hostable Quranic reading, recitation, *
   - `usageMetrics.ts` forwards sanitized aggregate events (including `beta_report_exported` without report contents) to `POST /v1/telemetry/events` (`NonPiiTelemetryAggregator` in `telemetry_store.py`), surfaced in `/metrics/summary` and `/v1/metrics/summary`.
 - **Stack, CI/CD & Self-Hosting:**
   - Next.js 14 + FastAPI (`server/app/main.py`) with `Dockerfile`, `server/Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`, and `.github/workflows/docker-publish.yml` (`linux/amd64` + `linux/arm64` images published to `ghcr.io`).
-  - Helper scripts: `scripts/check-itqan-status.sh`, `scripts/copy-ort-wasm.mjs`, and `scripts/dev-mac.sh`.
+  - Helper scripts: `scripts/deploy-itqan.sh` (adaptive main `3000`/`8000` or non-conflicting fallback port deployment on shared hosts), `scripts/check-itqan-status.sh`, `scripts/copy-ort-wasm.mjs`, and `scripts/dev-mac.sh`.
 
 ```bash
+# Adaptive self-hosted deployment (uses 3000/8000 if free, else picks fallback ports)
+./scripts/deploy-itqan.sh
+
 # Frontend checks & build
 npm install
 npm run type-check

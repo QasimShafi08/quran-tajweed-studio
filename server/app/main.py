@@ -47,6 +47,11 @@ RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "60"))
 RATE_LIMIT_WINDOW_SEC = float(os.getenv("RATE_LIMIT_WINDOW_SEC", "60.0"))
 MAX_AUDIO_BASE64_BYTES = int(os.getenv("MAX_AUDIO_BASE64_BYTES", str(8 * 1024 * 1024)))
 FSRS_SYNC_TOKEN = os.getenv("FSRS_SYNC_TOKEN", "").strip()
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",")
+    if origin.strip()
+] or ["*"]
 QURANCOM_CACHE_DIR = Path(os.getenv("QURANCOM_CACHE_DIR", str(CACHE_ROOT / "qurancom")))
 QURANCOM_CACHE_TTL_SEC = max(60.0, float(os.getenv("QURANCOM_CACHE_TTL_SEC", "86400")))
 QURANCOM_CACHE_MAX_ENTRIES = max(16, int(os.getenv("QURANCOM_CACHE_MAX_ENTRIES", "1024")))
@@ -320,7 +325,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
