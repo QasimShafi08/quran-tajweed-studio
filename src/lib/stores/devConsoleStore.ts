@@ -151,6 +151,12 @@ export interface AbDebugToggles {
   mistakeAlerts: boolean;
   mistakeAlertSound: boolean;
   selfPlayback: boolean;
+  offloadAudioWorker: boolean;
+}
+
+export interface AudioWorkerTelemetrySnapshot {
+  mode: 'worker' | 'main-thread';
+  workerRttMs: number;
 }
 
 const AB_TOGGLES_STORAGE_KEY = 'itqan_xray_ab_toggles_v1';
@@ -167,6 +173,7 @@ const DEFAULT_AB_DEBUG_TOGGLES: AbDebugToggles = {
   mistakeAlerts: true,
   mistakeAlertSound: false,
   selfPlayback: true,
+  offloadAudioWorker: true,
 };
 
 function loadPersistedAbDebugToggles(): AbDebugToggles {
@@ -267,6 +274,7 @@ export interface DevConsoleStoreState {
   rangePlayerTelemetry: RangePlayerTelemetrySnapshot;
   maqamPitchTelemetry: MaqamPitchTelemetrySnapshot;
   recitationGateTelemetry: RecitationGateTelemetrySnapshot;
+  audioWorkerTelemetry: AudioWorkerTelemetrySnapshot;
   abDebugToggles: AbDebugToggles;
   integrity: ReaderIntegrityState;
   anomalies: StateAnomaly[];
@@ -306,6 +314,7 @@ export interface DevConsoleStoreState {
   pulseRangePlayerTelemetry: (data: RangePlayerTelemetrySnapshot) => void;
   pulseMaqamPitchTelemetry: (data: Partial<MaqamPitchTelemetrySnapshot>) => void;
   pulseRecitationGateTelemetry: (data: Partial<RecitationGateTelemetrySnapshot>) => void;
+  pulseAudioWorkerTelemetry: (data: AudioWorkerTelemetrySnapshot) => void;
   setAbDebugToggle: (key: keyof AbDebugToggles, value: boolean) => void;
   formatAiDebugReportMarkdown: (ctx?: {
     pathname?: string;
@@ -424,6 +433,10 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
     quranIndexLoadMs: 0,
     driftRatio: '0/0',
     lastCandidate: null,
+  },
+  audioWorkerTelemetry: {
+    mode: 'main-thread',
+    workerRttMs: 0,
   },
   abDebugToggles: loadPersistedAbDebugToggles(),
   integrity: INITIAL_INTEGRITY,
@@ -599,6 +612,7 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
     set((s) => ({
       recitationGateTelemetry: { ...s.recitationGateTelemetry, ...data },
     })),
+  pulseAudioWorkerTelemetry: (data) => set({ audioWorkerTelemetry: data }),
   setAbDebugToggle: (key, value) =>
     set((s) => {
       const next: AbDebugToggles = { ...s.abDebugToggles, [key]: value };
@@ -623,6 +637,7 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
         reshapeTelemetry: st.reshapeTelemetry,
         maqamPitchTelemetry: st.maqamPitchTelemetry,
         recitationGateTelemetry: st.recitationGateTelemetry,
+        audioWorkerTelemetry: st.audioWorkerTelemetry,
         wordAlignmentTelemetry: st.wordAlignmentTelemetry,
         integrity: st.integrity,
         anomalies: st.anomalies,

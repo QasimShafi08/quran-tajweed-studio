@@ -115,6 +115,9 @@
     "src/hooks/useMushafSwipeNavigation.ts",
     "src/lib/__tests__/recitationGateAndIndex.test.ts",
     "src/lib/__tests__/mistakeAlertAndSwipe.test.ts",
-    "src/lib/__tests__/parallelPhase1.test.ts"
+    "src/lib/audio/audioAnalysisProcessor.ts",
+    "src/lib/audio/audioWorkerClient.ts",
+    "src/lib/__tests__/parallelPhase1.test.ts",
+    "src/lib/__tests__/audioWorkerClient.test.ts"
   ]
 }

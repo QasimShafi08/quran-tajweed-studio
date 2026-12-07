@@ -58,6 +58,7 @@ export function DevTelemetryDrawer() {
     rangePlayerTelemetry,
     maqamPitchTelemetry,
     recitationGateTelemetry,
+    audioWorkerTelemetry,
     abDebugToggles,
     setAbDebugToggle,
     integrity,
@@ -764,7 +765,8 @@ export function DevTelemetryDrawer() {
               </span>
               <span className="text-[10px] text-[#968E82]">
                 Batch16k: {pipelinePulse.batch16k.chunksSent} · Reshape: {reshapeTelemetry.reshapedCount} ·
-                Maqam Frames: {maqamPitchTelemetry.voicedFrames}
+                Maqam Frames: {maqamPitchTelemetry.voicedFrames} · DSP: {audioWorkerTelemetry.mode} (
+                {audioWorkerTelemetry.workerRttMs}ms)
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -777,6 +779,7 @@ export function DevTelemetryDrawer() {
                   { key: 'mistakeAlerts', label: 'mistakeAlerts' },
                   { key: 'mistakeAlertSound', label: 'mistakeAlertSound' },
                   { key: 'selfPlayback', label: 'selfPlayback' },
+                  { key: 'offloadAudioWorker', label: 'offloadAudioWorker' },
                 ] as const
               ).map(({ key, label }) => {
                 const active = Boolean(abDebugToggles[key]);

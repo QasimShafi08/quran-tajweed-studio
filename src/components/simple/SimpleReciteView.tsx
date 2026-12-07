@@ -64,6 +64,8 @@ import {
 import { MistakeAlertController } from '@/lib/audio/mistakeAlert';
 import { MistakeAlertOverlay } from '@/components/recitation/MistakeAlertOverlay';
 import { RecitationSelfRecorder } from '@/lib/audio/recitationRecorder';
+import { registerDefaultAudioWorkerFactory } from '@/lib/audio/audioWorkerClient';
+import { createDefaultAudioWorker } from '@/lib/audio/createAudioWorker';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
 import { useAudioStore } from '@/store/audioStore';
@@ -151,6 +153,7 @@ export function SimpleReciteView({
   const prevMistakeCountRef = useRef<number>(0);
 
   useEffect(() => {
+    registerDefaultAudioWorkerFactory(createDefaultAudioWorker);
     return () => {
       mistakeAlertRef.current?.dispose();
       selfRecorderRef.current?.dispose();
