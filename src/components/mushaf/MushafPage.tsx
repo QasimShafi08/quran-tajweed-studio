@@ -20,6 +20,13 @@ import {
   type WordRecitationState,
 } from '@/lib/quran/mushafHydration';
 import { WordMistakePopover } from './WordMistakePopover';
+import { AyahStudySheet, type AyahStudyTarget } from './AyahStudySheet';
+import {
+  MUSHAF_THEME_STYLES,
+  loadMushafTheme,
+  saveMushafTheme,
+  type MushafTheme,
+} from '@/lib/mushaf/mushafTheme';
 import { MushafLineLayout, type MadaniLineWord } from '@/components/mushaf/MushafLineLayout';
 import { getQuranIndex, type QuranMatch } from '@/lib/quran/quranIndex';
 import { SurahSwitchModal } from '@/components/recitation/SurahSwitchModal';
@@ -53,6 +60,7 @@ export function MushafPage({
   skippedAyahKeys,
   cursorWordId,
   startAnchorWordId,
+  theme,
   onWordClick,
   onAyahBadgeClick,
 }: {
@@ -67,10 +75,12 @@ export function MushafPage({
   skippedAyahKeys?: ReadonlySet<string>;
   cursorWordId?: string | null;
   startAnchorWordId?: string | null;
+  theme?: MushafTheme;
   onWordClick?: (word: MushafWord) => void;
   onAyahBadgeClick?: (surah: number, ayah: number, ayahKey: string) => void;
 }) {
   const liveRecitedWord = useAudioStore((s) => s.liveRecitedWord);
+  const themeStyle = theme ? MUSHAF_THEME_STYLES[theme] : null;
 
   const lineWords: MadaniLineWord[] = useMemo(() => {
     return words.map((w) => {
@@ -110,13 +120,34 @@ export function MushafPage({
   }, [words, liveRecitedWord, playingAyahKey, cursorWordId, startAnchorWordId]);
 
   return (
-    <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] p-5 sm:p-8 space-y-4">
+    <div
+      className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] p-5 sm:p-8 space-y-4 transition-colors"
+      style={
+        themeStyle
+          ? {
+              backgroundColor: themeStyle.containerBg,
+              color: themeStyle.textColor,
+              borderColor: themeStyle.borderColor,
+            }
+          : undefined
+      }
+    >
       <div
         dir="ltr"
-        className="flex items-center justify-between text-xs font-mono text-[var(--ink-secondary)] border-b border-[var(--border-hairline)] pb-2.5"
+        className="flex items-center justify-between text-xs font-mono border-b pb-2.5"
+        style={
+          themeStyle
+            ? { borderColor: themeStyle.borderColor, color: themeStyle.ayahMarkerColor }
+            : undefined
+        }
       >
         <span>{juzNumber ? `Juz ${juzNumber}` : 'Madani Mushaf'}</span>
-        <span className="font-arabic text-sm text-[var(--ink-primary)]">{headerSurahName}</span>
+        <span
+          className="font-arabic text-sm"
+          style={themeStyle ? { color: themeStyle.textColor } : undefined}
+        >
+          {headerSurahName}
+        </span>
         <span>Page {pageNumber} / 604</span>
       </div>
 
@@ -184,6 +215,8 @@ export function MadaniMushafPageReader({
   const [pendingSwitchMatch, setPendingSwitchMatch] = useState<QuranMatch | null>(null);
   const [dismissedSwitchKeys, setDismissedSwitchKeys] = useState<Set<string>>(() => new Set());
   const [selectedMistakeWord, setSelectedMistakeWord] = useState<HydratedMushafWord | null>(null);
+  const [studyTarget, setStudyTarget] = useState<AyahStudyTarget | null>(null);
+  const [mushafTheme, setMushafTheme] = useState<MushafTheme>(() => loadMushafTheme('recite'));
   const transcriptCutIndexRef = useRef<number>(0);
 
   // Pre-warm whole-Quran index when entering Recite or Memorize mode
@@ -390,14 +423,10 @@ export function MadaniMushafPageReader({
         repeatFromWord(ayahKey, 0);
         return;
       }
-      unlockAudioSync();
-      playQariAyahSync({
-        reciterIdOrSlug: activeReciter.id,
-        surah,
-        ayah,
-      });
+      const ayahWords = (data?.words ?? []).filter((w) => w.ayahKey === ayahKey);
+      setStudyTarget({ surah, ayah, words: ayahWords });
     },
-    [isReciting, repeatFromWord, activeReciter.id]
+    [isReciting, repeatFromWord, data?.words]
   );
 
   if (loading) {
@@ -450,6 +479,27 @@ export function MadaniMushafPageReader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] overflow-hidden">
+            {(['light', 'sepia', 'dark'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  setMushafTheme(t);
+                  saveMushafTheme(t);
+                }}
+                className={cn(
+                  'px-2 py-1 capitalize cursor-pointer',
+                  mushafTheme === t
+                    ? 'bg-[#B57C24] text-[#FAF8F2]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
           {mode === 'memorize' && (
             <>
               <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] overflow-hidden">
@@ -581,8 +631,23 @@ export function MadaniMushafPageReader({
         skippedAyahKeys={skippedAyahKeys}
         cursorWordId={cursorWordId}
         startAnchorWordId={startAnchorWordId}
+        theme={mushafTheme}
         onWordClick={handleWordClick}
         onAyahBadgeClick={handleAyahBadgeClick}
+      />
+
+      <AyahStudySheet
+        target={studyTarget}
+        isReciting={isReciting}
+        onPlayAyah={(s, a) => {
+          unlockAudioSync();
+          playQariAyahSync({
+            reciterIdOrSlug: activeReciter.id,
+            surah: s,
+            ayah: a,
+          });
+        }}
+        onClose={() => setStudyTarget(null)}
       />
 
       <WordMistakePopover

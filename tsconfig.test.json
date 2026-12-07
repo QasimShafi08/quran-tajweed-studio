@@ -126,6 +126,10 @@
     "src/data/mutashabihat.ts",
     "src/lib/quran/mutashabihatDrills.ts",
     "src/lib/__tests__/rangeShadowPause.test.ts",
-    "src/lib/__tests__/spotTestAndMutashabihat.test.ts"
+    "src/lib/mushaf/mushafTheme.ts",
+    "src/lib/api/tafsirService.ts",
+    "src/lib/stores/mushafStudyStore.ts",
+    "src/lib/__tests__/spotTestAndMutashabihat.test.ts",
+    "src/lib/__tests__/mushafStudyExperience.test.ts"
   ]
 }
