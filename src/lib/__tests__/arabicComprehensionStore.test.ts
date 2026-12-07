@@ -5,6 +5,11 @@ import {
   useArabicComprehensionStore,
 } from '../study/arabicComprehensionStore';
 import {
+  buildUnifiedArabicMasterySnapshot,
+  LEARN_ARABIC_MODES,
+  resolveLearnArabicMode,
+} from '../study/learnArabicModes';
+import {
   applyComprehensionMasteryToCard,
   buildInitialFsrsDeck,
   fsrsCardToComprehensionLevel,
@@ -105,4 +110,31 @@ test('bidirectional FSRS <-> comprehension mastery adapter migrates legacy keys 
   assert.equal(merged.wordMastery[idNeedsReview], 'mastered');
   assert.equal(merged.wordMastery[idFamiliar], 'familiar');
   assert.ok(merged.studiedRootIds.includes(idNeedsReview));
+});
+
+test('learnArabicModes resolves pathways and computes unified mastery snapshot without double-counting', () => {
+  assert.equal(LEARN_ARABIC_MODES.length, 4);
+  assert.equal(resolveLearnArabicMode(null, '/arabic'), 'comprehension');
+  assert.equal(resolveLearnArabicMode('comprehension', '/learn'), 'comprehension');
+  assert.equal(resolveLearnArabicMode('vocab', '/learn'), 'vocab');
+  assert.equal(resolveLearnArabicMode('fsrs', '/learn'), 'fsrs_review');
+  assert.equal(resolveLearnArabicMode('arabic', '/learn'), 'patterns');
+
+  const nowMs = 1_700_000_000_000;
+  const deck = buildInitialFsrsDeck(nowMs);
+  const firstId = Object.keys(deck.cards)[0];
+  deck.cards[firstId] = applyComprehensionMasteryToCard(deck.cards[firstId], 'mastered', nowMs);
+
+  const snapshot = buildUnifiedArabicMasterySnapshot(
+    deck,
+    {
+      [firstId]: 'mastered', // same card in FSRS -> should NOT double count
+      'custom-verse-word': 'familiar', // extra non-FSRS key -> counted as learning
+    },
+    nowMs
+  );
+
+  assert.equal(snapshot.masteredCount, 1);
+  assert.equal(snapshot.learningCount, 1);
+  assert.equal(snapshot.totalTracked, 2);
 });

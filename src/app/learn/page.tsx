@@ -17,6 +17,9 @@ import {
 import { loadTajweedTestStorage, type TajweedTestReport } from '@/lib/tajweedTest';
 import { QuranicArabicStudio } from '@/components/learn/QuranicArabicStudio';
 import { HighYieldVocabStudio } from '@/components/learn/HighYieldVocabStudio';
+import { QuranicComprehensionView } from '@/components/arabic/QuranicComprehensionView';
+import { LearnArabicModeBar } from '@/components/arabic/LearnArabicModeBar';
+import type { LearnArabicModeId } from '@/lib/study/learnArabicModes';
 import { StudyPlanDashboard } from '@/components/planner/StudyPlanDashboard';
 import { RecitationMechanicsStudio } from '@/components/learn/RecitationMechanicsStudio';
 import { HifzBlindReviewStudio } from '@/components/hifz/HifzBlindReviewStudio';
@@ -24,7 +27,14 @@ import { UstadhGuideBanner } from '@/components/ui/UstadhGuideBanner';
 import { QaidaLadderView } from '@/components/learn/QaidaLadderView';
 import { useUiMode } from '@/context/UiModeContext';
 
-type LearnSectionTab = 'curriculum' | 'foundations' | 'hifz' | 'arabic' | 'vocab' | 'planner';
+type LearnSectionTab =
+  | 'curriculum'
+  | 'foundations'
+  | 'hifz'
+  | 'arabic'
+  | 'vocab'
+  | 'comprehension'
+  | 'planner';
 
 function LearnQuerySync({
   onSync,
@@ -52,6 +62,7 @@ function LearnQuerySync({
     else if (tabParam === 'foundations' || tabParam === 'mechanics') tab = 'foundations';
     else if (tabParam === 'hifz' || tabParam === 'blind') tab = 'hifz';
     else if (tabParam === 'vocab' || tabParam === 'high-yield') tab = 'vocab';
+    else if (tabParam === 'comprehension') tab = 'comprehension';
     else if (tabParam === 'planner' || tabParam === 'plan' || tabParam === 'analytics') tab = 'planner';
     else if (tabParam === 'curriculum') tab = 'curriculum';
 
@@ -150,36 +161,6 @@ export default function LearnPage() {
     setLatestBaseline(base.latest);
     const tTest = loadTajweedTestStorage();
     setLatestTest(tTest.latest);
-
-    if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get('tab') === 'arabic') {
-        setSectionTab('arabic');
-      } else if (sp.get('tab') === 'vocab' || sp.get('tab') === 'high-yield') {
-        setSectionTab('vocab');
-      } else if (
-        sp.get('tab') === 'planner' ||
-        sp.get('tab') === 'plan' ||
-        sp.get('tab') === 'analytics'
-      ) {
-        setSectionTab('planner');
-      }
-      const st = Number(sp.get('stage'));
-      if (st === 1 || st === 2 || st === 3) {
-        setArabicStageParam(st);
-      }
-      const roots = sp.get('roots');
-      if (roots) {
-        setArabicFocusRoots(
-          roots
-            .split(',')
-            .map((r) => r.trim())
-            .filter(Boolean)
-        );
-        setSectionTab('arabic');
-        setArabicStageParam(3);
-      }
-    }
 
     try {
       const raw = window.localStorage.getItem(MASTERY_STORAGE_KEY);
@@ -382,6 +363,8 @@ export default function LearnPage() {
                 ? 'Academy · Hifz Blind Review & Memory Recall'
                 : sectionTab === 'vocab'
                 ? 'Academy · High-Yield Vocab Vault (320 Core Roots)'
+                : sectionTab === 'comprehension'
+                ? 'Academy · Quranic Comprehension & Active Recall'
                 : sectionTab === 'planner'
                 ? 'Academy · Progress, Heatmap & Analytics'
                 : 'Academy · Tajweed Concepts & Teach-Back'}
@@ -936,6 +919,33 @@ export default function LearnPage() {
           <HifzBlindReviewStudio initialSurah={hifzSurahParam} initialAyah={hifzAyahParam} />
         )}
 
+        {(sectionTab === 'arabic' || sectionTab === 'vocab' || sectionTab === 'comprehension') && (
+          <LearnArabicModeBar
+            activeMode={
+              sectionTab === 'vocab'
+                ? 'vocab'
+                : sectionTab === 'comprehension'
+                ? 'comprehension'
+                : arabicStageParam === 3
+                ? 'fsrs_review'
+                : 'patterns'
+            }
+            onSelectMode={(mode: LearnArabicModeId) => {
+              if (mode === 'vocab') {
+                setSectionTab('vocab');
+              } else if (mode === 'comprehension') {
+                setSectionTab('comprehension');
+              } else if (mode === 'fsrs_review') {
+                setArabicStageParam(3);
+                setSectionTab('arabic');
+              } else {
+                setArabicStageParam(1);
+                setSectionTab('arabic');
+              }
+            }}
+          />
+        )}
+
         {/* Sub-track B: 3-Stage Quranic Arabic Engine & FSRS Trainer */}
         {sectionTab === 'arabic' && (
           <QuranicArabicStudio
@@ -946,6 +956,9 @@ export default function LearnPage() {
 
         {/* Sub-track C: High-Yield Vocab Vault & 4-Mode Testing Studio */}
         {sectionTab === 'vocab' && <HighYieldVocabStudio />}
+
+        {/* Sub-track C2: Quranic Comprehension & Active Recall Studio */}
+        {sectionTab === 'comprehension' && <QuranicComprehensionView />}
 
         {/* Sub-track D: Unified Progress Ledger & Adaptive Study Planner */}
         {sectionTab === 'planner' && <StudyPlanDashboard />}
