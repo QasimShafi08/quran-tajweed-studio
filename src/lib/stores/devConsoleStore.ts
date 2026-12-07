@@ -143,6 +143,20 @@ export interface AbDebugToggles {
   tokenReshapingEnabled: boolean;
   pauseFreePaceEnabled: boolean;
   maqamPitchTrackerEnabled: boolean;
+  autoSwitchSurahEnabled: boolean;
+}
+
+export interface RecitationGateTelemetrySnapshot {
+  gateStatus: 'gating' | 'locked' | 'skipped_ayahs' | 'cross_surah_switch';
+  lockedAt: string | null;
+  istiMatched: boolean;
+  basmMatched: boolean;
+  transcriptCutIndex: number;
+  quranIndexStatus: 'unloaded' | 'building' | 'ready';
+  quranIndexWordCount: number;
+  quranIndexLoadMs: number;
+  driftRatio: string;
+  lastCandidate: string | null;
 }
 
 export interface MaqamPitchTelemetrySnapshot {
@@ -208,6 +222,7 @@ export interface DevConsoleStoreState {
   wordAlignmentTelemetry: WordAlignmentTelemetrySnapshot;
   rangePlayerTelemetry: RangePlayerTelemetrySnapshot;
   maqamPitchTelemetry: MaqamPitchTelemetrySnapshot;
+  recitationGateTelemetry: RecitationGateTelemetrySnapshot;
   abDebugToggles: AbDebugToggles;
   integrity: ReaderIntegrityState;
   anomalies: StateAnomaly[];
@@ -246,6 +261,7 @@ export interface DevConsoleStoreState {
   logRepeatTrigger: (wordId: string, rewoundWords: number) => void;
   pulseRangePlayerTelemetry: (data: RangePlayerTelemetrySnapshot) => void;
   pulseMaqamPitchTelemetry: (data: Partial<MaqamPitchTelemetrySnapshot>) => void;
+  pulseRecitationGateTelemetry: (data: Partial<RecitationGateTelemetrySnapshot>) => void;
   setAbDebugToggle: (key: keyof AbDebugToggles, value: boolean) => void;
   formatAiDebugReportMarkdown: (ctx?: {
     pathname?: string;
@@ -353,10 +369,23 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
     autoDisabled: false,
     allScores: null,
   },
+  recitationGateTelemetry: {
+    gateStatus: 'gating',
+    lockedAt: null,
+    istiMatched: false,
+    basmMatched: false,
+    transcriptCutIndex: 0,
+    quranIndexStatus: 'unloaded',
+    quranIndexWordCount: 0,
+    quranIndexLoadMs: 0,
+    driftRatio: '0/0',
+    lastCandidate: null,
+  },
   abDebugToggles: {
     tokenReshapingEnabled: true,
     pauseFreePaceEnabled: true,
     maqamPitchTrackerEnabled: true,
+    autoSwitchSurahEnabled: true,
   },
   integrity: INITIAL_INTEGRITY,
   anomalies: [],
@@ -526,6 +555,10 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   pulseMaqamPitchTelemetry: (data) =>
     set((s) => ({
       maqamPitchTelemetry: { ...s.maqamPitchTelemetry, ...data },
+    })),
+  pulseRecitationGateTelemetry: (data) =>
+    set((s) => ({
+      recitationGateTelemetry: { ...s.recitationGateTelemetry, ...data },
     })),
   setAbDebugToggle: (key, value) =>
     set((s) => ({

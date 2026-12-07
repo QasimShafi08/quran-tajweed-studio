@@ -61,6 +61,10 @@
     "src/lib/mushaf/tajweedClusters.ts",
     "src/lib/quran/mushafLoader.ts",
     "src/lib/quran/mushafHydration.ts",
+    "src/lib/quran/quranIndex.ts",
+    "src/lib/asr/recitationGate.ts",
+    "src/lib/hifz/hifzReviewEngine.ts",
+    "src/components/recitation/SurahSwitchModal.tsx",
     "src/lib/audio/postTakePronunciationAnalyzer.ts",
     "src/lib/audio/studioDiagnostics.ts",
     "src/lib/audio/unifiedRecitationEvaluator.ts",
@@ -105,6 +109,7 @@
     "src/lib/__tests__/mushafLoader.test.ts",
     "src/lib/__tests__/mushafHydration.test.ts",
     "src/lib/__tests__/rangePlayer.test.ts",
-    "src/lib/__tests__/maqamPitch.test.ts"
+    "src/lib/__tests__/maqamPitch.test.ts",
+    "src/lib/__tests__/recitationGateAndIndex.test.ts"
   ]
 }

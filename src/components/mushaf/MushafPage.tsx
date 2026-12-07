@@ -19,6 +19,8 @@ import {
   type WordRecitationState,
 } from '@/lib/quran/mushafHydration';
 import { MushafLineLayout, type MadaniLineWord } from '@/components/mushaf/MushafLineLayout';
+import { getQuranIndex, type QuranMatch } from '@/lib/quran/quranIndex';
+import { SurahSwitchModal } from '@/components/recitation/SurahSwitchModal';
 import { useQuranRangePlayer } from '@/hooks/useQuranRangePlayer';
 import { ListenRangeModal } from '@/components/audio/ListenRangeModal';
 import { RangePlayerBar } from '@/components/audio/RangePlayerBar';
@@ -46,6 +48,7 @@ export function MushafPage({
   baseFontSizePx = 28,
   isReciting = false,
   playingAyahKey,
+  skippedAyahKeys,
   cursorWordId,
   startAnchorWordId,
   onWordClick,
@@ -59,6 +62,7 @@ export function MushafPage({
   baseFontSizePx?: number;
   isReciting?: boolean;
   playingAyahKey?: string | null;
+  skippedAyahKeys?: ReadonlySet<string>;
   cursorWordId?: string | null;
   startAnchorWordId?: string | null;
   onWordClick?: (word: MushafWord) => void;
@@ -75,11 +79,14 @@ export function MushafPage({
         w.wordIndex
       );
       const isPlayingWord = Boolean(playingAyahKey && w.ayahKey === playingAyahKey);
+      const isSkippedWord = Boolean(skippedAyahKeys?.has(w.ayahKey));
       const status = isPlayingWord
         ? 'playing'
-        : w.status !== undefined && w.status !== 'idle'
-          ? w.status
-          : mapHighlightToMushafStatus(highlight);
+        : isSkippedWord
+          ? 'missed'
+          : w.status !== undefined && w.status !== 'idle'
+            ? w.status
+            : mapHighlightToMushafStatus(highlight);
       return {
         id: w.id,
         text: w.text,
@@ -89,6 +96,7 @@ export function MushafPage({
         isLastWordInAyah: w.isAyahEnd,
         isHighlighted: status === 'ok' || status === 'near',
         hasError: status === 'bad',
+        isMissed: status === 'missed',
         isHidden: status === 'hidden',
         isMemorized: status === 'memorized',
         isPlaying: status === 'playing',
@@ -168,7 +176,24 @@ export function MadaniMushafPageReader({
   );
   const [startAnchorWordId, setStartAnchorWordId] = useState<string | null>(null);
   const [cursorWordId, setCursorWordId] = useState<string | null>(null);
+  const [istiMatched, setIstiMatched] = useState(false);
+  const [basmMatched, setBasmMatched] = useState(false);
+  const [skippedAyahKeys, setSkippedAyahKeys] = useState<Set<string>>(() => new Set());
+  const [pendingSwitchMatch, setPendingSwitchMatch] = useState<QuranMatch | null>(null);
+  const [dismissedSwitchKeys, setDismissedSwitchKeys] = useState<Set<string>>(() => new Set());
   const transcriptCutIndexRef = useRef<number>(0);
+
+  // Pre-warm whole-Quran index when entering Recite or Memorize mode
+  useEffect(() => {
+    if (mode !== 'recite' && mode !== 'memorize') return;
+    void getQuranIndex((st) => {
+      useDevConsoleStore.getState().pulseRecitationGateTelemetry({
+        quranIndexStatus: st.state,
+        quranIndexWordCount: st.wordCount,
+        quranIndexLoadMs: st.loadTimeMs,
+      });
+    }).catch(() => {});
+  }, [mode]);
 
   const retry = useCallback(() => setReloadNonce((n) => n + 1), []);
 
@@ -496,6 +521,39 @@ export function MadaniMushafPageReader({
         onStop={rangePlayer.stop}
       />
 
+      {/* Isti'adha & Basmalah Pre-Recitation Status Chips */}
+      {(mode === 'recite' || mode === 'memorize') && (
+        <div dir="rtl" lang="ar" className="flex flex-wrap items-center gap-2 text-xs">
+          <span
+            className={cn(
+              'px-2.5 py-1 rounded-full border font-arabic transition-colors',
+              istiMatched
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
+            )}
+          >
+            أعوذ بالله من الشيطان الرجيم
+          </span>
+          {!(
+            data.ayahs[0]?.surahNumber === 1 && data.ayahs[0]?.ayahNumber === 1
+          ) &&
+            !(
+              data.ayahs[0]?.surahNumber === 9 && data.ayahs[0]?.ayahNumber === 1
+            ) && (
+              <span
+                className={cn(
+                  'px-2.5 py-1 rounded-full border font-arabic transition-colors',
+                  basmMatched
+                    ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
+                )}
+              >
+                بسم الله الرحمن الرحيم
+              </span>
+            )}
+        </div>
+      )}
+
       <MushafPage
         pageNumber={data.pageNumber}
         juzNumber={data.juzNumber}
@@ -508,10 +566,27 @@ export function MadaniMushafPageReader({
             ? `${rangePlayer.current.surah}:${rangePlayer.current.ayah}`
             : null
         }
+        skippedAyahKeys={skippedAyahKeys}
         cursorWordId={cursorWordId}
         startAnchorWordId={startAnchorWordId}
         onWordClick={handleWordClick}
         onAyahBadgeClick={handleAyahBadgeClick}
+      />
+
+      <SurahSwitchModal
+        match={pendingSwitchMatch}
+        onConfirm={(match) => {
+          setPendingSwitchMatch(null);
+          setIstiMatched(true);
+          setBasmMatched(true);
+          setSkippedAyahKeys(new Set());
+          onNavigatePageSilent?.(match.ref.page);
+        }}
+        onStay={(match) => {
+          const key = `${match.ref.surah}:${match.ref.ayah}`;
+          setDismissedSwitchKeys((prev) => new Set(prev).add(key));
+          setPendingSwitchMatch(null);
+        }}
       />
 
       <ListenRangeModal

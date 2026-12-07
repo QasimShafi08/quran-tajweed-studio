@@ -17,6 +17,7 @@ export interface MadaniLineWord {
   isLastWordInAyah?: boolean;
   isHighlighted?: boolean;
   hasError?: boolean;
+  isMissed?: boolean;
   isHidden?: boolean;
   isMemorized?: boolean;
   isPlaying?: boolean;
@@ -165,7 +166,9 @@ export function MushafLineLayout({
                 w.isFlashing && 'animate-pulse bg-[#A8382B]/25',
                 w.hasError
                   ? 'border-b-2 border-[#D97706] bg-[#D97706]/10'
-                  : w.isPlaying
+                  : w.isMissed
+                    ? 'bg-[#A8382B]/15 text-[#A8382B] border-b border-[#A8382B]/50'
+                    : w.isPlaying
                     ? 'bg-[#B57C24]/25 text-[var(--ink-primary)]'
                     : w.isHighlighted || w.isMemorized
                       ? 'bg-[#236B4E]/20 text-[#236B4E]'
@@ -239,7 +242,9 @@ export function MushafLineLayout({
                     w.isFlashing && 'animate-pulse bg-[#A8382B]/25',
                     w.hasError
                       ? 'border-b-2 border-[#D97706] bg-[#D97706]/10'
-                      : w.isPlaying
+                      : w.isMissed
+                        ? 'bg-[#A8382B]/15 text-[#A8382B] border-b border-[#A8382B]/50'
+                        : w.isPlaying
                         ? 'bg-[#B57C24]/25 text-[var(--ink-primary)]'
                         : w.isHighlighted || w.isMemorized
                           ? 'bg-[#236B4E]/20 text-[#236B4E]'

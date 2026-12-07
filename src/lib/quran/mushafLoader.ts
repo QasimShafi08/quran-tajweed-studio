@@ -1,6 +1,14 @@
 import { normalizeArabicSkeleton } from '../asr/reshape';
 
-export type MushafWordStatus = 'ok' | 'near' | 'bad' | 'hidden' | 'memorized' | 'playing' | 'idle';
+export type MushafWordStatus =
+  | 'ok'
+  | 'near'
+  | 'bad'
+  | 'missed'
+  | 'hidden'
+  | 'memorized'
+  | 'playing'
+  | 'idle';
 
 export interface MushafWord {
   id: string;

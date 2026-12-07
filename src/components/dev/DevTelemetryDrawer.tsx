@@ -57,6 +57,7 @@ export function DevTelemetryDrawer() {
     wordAlignmentTelemetry,
     rangePlayerTelemetry,
     maqamPitchTelemetry,
+    recitationGateTelemetry,
     abDebugToggles,
     setAbDebugToggle,
     integrity,
@@ -713,6 +714,46 @@ export function DevTelemetryDrawer() {
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Recitation Gate & Cross-Surah Index Telemetry */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase text-[#B57C24]">
+                11. Recitation Gate &amp; Cross-Surah Index
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setAbDebugToggle(
+                    'autoSwitchSurahEnabled',
+                    !abDebugToggles.autoSwitchSurahEnabled
+                  )
+                }
+                className={cn(
+                  'px-2 py-0.5 rounded-[2px] border text-[10px] cursor-pointer',
+                  abDebugToggles.autoSwitchSurahEnabled
+                    ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                    : 'border-[#2B2824] text-[#968E82]'
+                )}
+              >
+                Auto-Switch Surah: {abDebugToggles.autoSwitchSurahEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <div>
+              Gate: {recitationGateTelemetry.gateStatus} · Lock:{' '}
+              {recitationGateTelemetry.lockedAt ?? '—'} · Cut:{' '}
+              {recitationGateTelemetry.transcriptCutIndex} · Isti:{' '}
+              {recitationGateTelemetry.istiMatched ? 'YES' : 'no'} · Basm:{' '}
+              {recitationGateTelemetry.basmMatched ? 'YES' : 'no'}
+            </div>
+            <div>
+              Index: {recitationGateTelemetry.quranIndexStatus} (
+              {recitationGateTelemetry.quranIndexWordCount} words ·{' '}
+              {recitationGateTelemetry.quranIndexLoadMs}ms) · Drift:{' '}
+              {recitationGateTelemetry.driftRatio} · Candidate:{' '}
+              {recitationGateTelemetry.lastCandidate ?? '—'}
+            </div>
           </div>
 
           {/* 1-Click Action Bar */}
