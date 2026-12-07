@@ -12,6 +12,8 @@ import {
   splitUthmaniAyahWords,
   clampAyahToSurah,
   applyAtomicSurahAyahSelection,
+  updateWeakSpotStats,
+  type WeakSpotStatsState,
 } from '../audio/unifiedRecitationEvaluator';
 import { useEngineSettingsStore } from '../stores/engineSettingsStore';
 import {
@@ -883,4 +885,54 @@ test('Isti\'adhah and Bismillah preamble before Surah 78:1 and 2:255 produces 0 
 
   assert.equal(replay.replayMistakesCount, 0);
   assert.deepEqual(replay.trackingState.unlockedWordIndices, [0, 1, 2, 3, 4]);
+});
+
+test('evaluateRecitationTake separates alignmentStatus from confidence-gated ruleCues', () => {
+  const expectedWords = ['بِسْمِ', 'اللَّهِ', 'الرَّحْمَٰنِ', 'الرَّحِيمِ'];
+
+  // High-confidence rule feedback with exact word alignment match
+  const highConf = evaluateRecitationTake({
+    expectedWords,
+    surahNumber: 1,
+    ayahNumber: 1,
+    spokenText: 'بسم الله الرحمن الرحيم',
+    avgGhunnahPct: 58,
+    avgMaddPct: 86,
+    avgQalqalahPct: 90,
+    ruleCueConfidence: 0.85,
+  });
+
+  assert.equal(highConf.alignmentStatus.status, 'matched');
+  assert.equal(highConf.alignmentStatus.hasLahnJali, false);
+  const ghunnahCue = highConf.ruleCues.find((c) => c.category === 'ghunnah');
+  const maddCue = highConf.ruleCues.find((c) => c.category === 'madd');
+  assert.equal(ghunnahCue?.status, 'needs_attention');
+  assert.equal(maddCue?.status, 'verified');
+  assert.equal(highConf.flaggedWeakness?.ruleId, 'hafs-01-ghunnah');
+
+  // Low-confidence acoustic take should NOT falsely flag Tajweed rule errors
+  const lowConf = evaluateRecitationTake({
+    expectedWords,
+    surahNumber: 1,
+    ayahNumber: 1,
+    spokenText: 'بسم الله الرحمن الرحيم',
+    avgGhunnahPct: 45,
+    ruleCueConfidence: 0.35,
+  });
+  assert.equal(lowConf.alignmentStatus.status, 'matched');
+  assert.equal(lowConf.ruleCues[0]?.status, 'insufficient_confidence');
+  assert.equal(lowConf.flaggedWeakness, null);
+});
+
+test('updateWeakSpotStats aggregates non-PII per-rule and per-ayah counts', () => {
+  let stats: WeakSpotStatsState = { byRule: {}, byAyah: {}, totalFlags: 0, updatedAt: 0 };
+  stats = updateWeakSpotStats(stats, { ruleId: 'hafs-01-ghunnah', surahNumber: 1, ayahNumber: 1 }, 100);
+  stats = updateWeakSpotStats(stats, { ruleId: 'hafs-01-ghunnah', surahNumber: 1, ayahNumber: 1 }, 200);
+  stats = updateWeakSpotStats(stats, { ruleId: 'hafs-08-madd-muttasil', surahNumber: 2, ayahNumber: 255 }, 300);
+
+  assert.equal(stats.totalFlags, 3);
+  assert.equal(stats.byRule['hafs-01-ghunnah'], 2);
+  assert.equal(stats.byRule['hafs-08-madd-muttasil'], 1);
+  assert.equal(stats.byAyah['1:1'], 2);
+  assert.equal(stats.byAyah['2:255'], 1);
 });

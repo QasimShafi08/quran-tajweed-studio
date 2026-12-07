@@ -80,9 +80,42 @@ export interface TajweedFormerWordFlags {
   telemetry?: FrameTelemetry | null;
 }
 
+export interface AlignmentStatusSummary {
+  status: 'matched' | 'partial' | 'unverified';
+  accuracyPct: number | null;
+  matchedWords: number;
+  totalWords: number;
+  hasLahnJali: boolean;
+  confidence: number;
+}
+
+export type TajweedRuleCueCategory = 'ghunnah' | 'madd' | 'qalqalah' | 'tafkheem';
+
+export interface RuleCueFinding {
+  category: TajweedRuleCueCategory;
+  ruleId: string;
+  label: string;
+  status: 'verified' | 'needs_attention' | 'insufficient_confidence';
+  confidence: number;
+  scorePct: number | null;
+  message: string;
+}
+
+export interface WeakSpotStatsState {
+  byRule: Record<string, number>;
+  byAyah: Record<string, number>;
+  totalFlags: number;
+  updatedAt: number;
+}
+
+export const TAJWEED_WEAK_SPOT_STATS_KEY = 'qts_tajweed_weak_spots_v1';
+export const MIN_RULE_CUE_CONFIDENCE = 0.55;
+
 export interface UnifiedRecitationEvaluation {
   analysis: AyahTajweedAnalysis;
   alignment: QuranWordAlignmentResult | null;
+  alignmentStatus: AlignmentStatusSummary;
+  ruleCues: RuleCueFinding[];
   nextDualModeState?: DualModeAlignerState;
   letterDiffs: LahnJaliLetterDiff[];
   crossReferencedFindings: CrossReferencedWordFinding[];
@@ -120,6 +153,78 @@ export function recordTajweedWeaknessForPlanner(action: TajweedWeaknessAction): 
   }
 }
 
+export function updateWeakSpotStats(
+  current: WeakSpotStatsState,
+  input: { ruleId?: string | null; surahNumber: number; ayahNumber: number },
+  nowMs: number = Date.now()
+): WeakSpotStatsState {
+  const byRule = { ...current.byRule };
+  const byAyah = { ...current.byAyah };
+
+  if (input.ruleId && input.ruleId.trim()) {
+    const safeRule = input.ruleId.trim().slice(0, 64);
+    if (safeRule in byRule || Object.keys(byRule).length < 64) {
+      byRule[safeRule] = (byRule[safeRule] ?? 0) + 1;
+    }
+  }
+
+  const ayahKey = `${input.surahNumber}:${input.ayahNumber}`;
+  if (ayahKey in byAyah || Object.keys(byAyah).length < 256) {
+    byAyah[ayahKey] = (byAyah[ayahKey] ?? 0) + 1;
+  }
+
+  return {
+    byRule,
+    byAyah,
+    totalFlags: current.totalFlags + 1,
+    updatedAt: nowMs,
+  };
+}
+
+export function loadWeakSpotStats(): WeakSpotStatsState {
+  const empty: WeakSpotStatsState = { byRule: {}, byAyah: {}, totalFlags: 0, updatedAt: 0 };
+  if (typeof window === 'undefined') return empty;
+  try {
+    const raw = window.localStorage.getItem(TAJWEED_WEAK_SPOT_STATS_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<WeakSpotStatsState>;
+    return {
+      byRule: parsed.byRule && typeof parsed.byRule === 'object' ? parsed.byRule : {},
+      byAyah: parsed.byAyah && typeof parsed.byAyah === 'object' ? parsed.byAyah : {},
+      totalFlags: typeof parsed.totalFlags === 'number' ? parsed.totalFlags : 0,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function recordWeakSpot(input: {
+  ruleId?: string | null;
+  surahNumber: number;
+  ayahNumber: number;
+}): WeakSpotStatsState {
+  const current = loadWeakSpotStats();
+  const next = updateWeakSpotStats(current, input);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(TAJWEED_WEAK_SPOT_STATS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
+
+export function resetWeakSpotStats(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(TAJWEED_WEAK_SPOT_STATS_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export type RecitationScoringMode = 'tajweed_full' | 'hifz_recall';
 
 export interface EvaluateRecitationTakeParams {
@@ -131,6 +236,9 @@ export interface EvaluateRecitationTakeParams {
   dualModeState?: DualModeAlignerState;
   avgGhunnahPct?: number | null;
   avgTafkheemPct?: number | null;
+  avgMaddPct?: number | null;
+  avgQalqalahPct?: number | null;
+  ruleCueConfidence?: number;
   pausedWordIndex?: number;
   resumedWordIndex?: number;
   mutashabihatEntries?: MutashabihatEntryLike[];
@@ -338,6 +446,129 @@ export function evaluateRecitationTake(
         })
       : null;
 
+  const totalExpectedWords = params.expectedWords.length;
+  const matchedWords = alignment
+    ? alignment.matchedIndices.length
+    : params.tilawaTrackingState
+    ? params.tilawaTrackingState.unlockedWordIndices.length
+    : 0;
+  const hasLahnJali = letterDiffs.length > 0 || lahnJaliFindings.length > 0;
+  const alignmentConfidence = alignment
+    ? 0.9
+    : params.tilawaTrackingState && params.tilawaTrackingState.unlockedWordIndices.length > 0
+    ? 0.78
+    : 0;
+  const alignmentAccuracyPct = alignment
+    ? alignment.accuracyPct
+    : totalExpectedWords > 0 &&
+      params.tilawaTrackingState &&
+      params.tilawaTrackingState.unlockedWordIndices.length > 0
+    ? Math.round((matchedWords / totalExpectedWords) * 100)
+    : null;
+  const alignmentStatus: AlignmentStatusSummary = {
+    status:
+      alignmentAccuracyPct === null
+        ? 'unverified'
+        : !hasLahnJali && alignmentAccuracyPct >= 85
+        ? 'matched'
+        : 'partial',
+    accuracyPct: alignmentAccuracyPct,
+    matchedWords,
+    totalWords: totalExpectedWords,
+    hasLahnJali,
+    confidence: alignmentConfidence,
+  };
+
+  const sampleConfidence =
+    typeof params.ruleCueConfidence === 'number'
+      ? Math.max(0, Math.min(1, params.ruleCueConfidence))
+      : params.timedTelemetrySamples && params.timedTelemetrySamples.length >= 3
+      ? 0.8
+      : typeof params.avgGhunnahPct === 'number' ||
+        typeof params.avgTafkheemPct === 'number' ||
+        typeof params.avgMaddPct === 'number' ||
+        typeof params.avgQalqalahPct === 'number'
+      ? 0.75
+      : 0.4;
+
+  const maddFlagCount = Object.values(params.tajweedFormerFlagsByWord ?? {}).filter(
+    (f) => f.maddFlagged
+  ).length;
+  const qalqalahFlagCount = Object.values(params.tajweedFormerFlagsByWord ?? {}).filter(
+    (f) => f.qalqalahFlagged
+  ).length;
+
+  const buildRuleCue = (
+    category: TajweedRuleCueCategory,
+    scorePct: number | null | undefined,
+    flaggedCount: number,
+    lowMsg: string,
+    okMsg: string
+  ): RuleCueFinding | null => {
+    if (typeof scorePct !== 'number' && flaggedCount === 0) return null;
+    const mapped = RULE_FAMILY_TO_LAB_ID[category];
+    const resolvedScore =
+      typeof scorePct === 'number' ? Math.round(scorePct) : flaggedCount > 0 ? 60 : 90;
+    const needsAttention = resolvedScore < 75 || flaggedCount > 0;
+    const status: RuleCueFinding['status'] =
+      sampleConfidence < MIN_RULE_CUE_CONFIDENCE
+        ? 'insufficient_confidence'
+        : needsAttention
+        ? 'needs_attention'
+        : 'verified';
+    return {
+      category,
+      ruleId: mapped.ruleId,
+      label: mapped.label,
+      status,
+      confidence: Number(sampleConfidence.toFixed(2)),
+      scorePct: typeof scorePct === 'number' ? Math.round(scorePct) : null,
+      message:
+        status === 'insufficient_confidence'
+          ? `${mapped.label} confidence too low to grade (${Math.round(sampleConfidence * 100)}%).`
+          : needsAttention
+          ? lowMsg
+          : okMsg,
+    };
+  };
+
+  const ruleCues: RuleCueFinding[] = isHifzRecall
+    ? []
+    : ([
+        buildRuleCue(
+          'ghunnah',
+          params.avgGhunnahPct,
+          0,
+          `Nasal Ghunnah hold averaged ${Math.round(params.avgGhunnahPct ?? 0)}%`,
+          'Ghunnah nasalization within target range.'
+        ),
+        buildRuleCue(
+          'tafkheem',
+          params.avgTafkheemPct,
+          0,
+          `Heavy-letter Tafkheem averaged ${Math.round(params.avgTafkheemPct ?? 0)}%`,
+          'Tafkheem elevation within target range.'
+        ),
+        buildRuleCue(
+          'madd',
+          params.avgMaddPct,
+          maddFlagCount,
+          maddFlagCount > 0
+            ? `Madd elongation flagged on ${maddFlagCount} word(s).`
+            : `Madd elongation averaged ${Math.round(params.avgMaddPct ?? 0)}%`,
+          'Madd beat counts within target range.'
+        ),
+        buildRuleCue(
+          'qalqalah',
+          params.avgQalqalahPct,
+          qalqalahFlagCount,
+          qalqalahFlagCount > 0
+            ? `Qalqalah release burst flagged on ${qalqalahFlagCount} word(s).`
+            : `Qalqalah release clarity averaged ${Math.round(params.avgQalqalahPct ?? 0)}%`,
+          'Qalqalah echo bursts clear.'
+        ),
+      ].filter((c): c is RuleCueFinding => c !== null));
+
   let flaggedWeakness: TajweedWeaknessAction | null = null;
   if (letterDiffs.length > 0) {
     const firstDiff = letterDiffs[0];
@@ -357,35 +588,36 @@ export function evaluateRecitationTake(
       reason: first.reason,
       drillHref: first.drillHref,
     };
-  } else if (!isHifzRecall && lahnKhafiNotes.length > 0) {
-    const firstNote = lahnKhafiNotes[0];
-    const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
-    flaggedWeakness = {
-      ruleId: mapped.ruleId,
-      label: mapped.label,
-      reason: firstNote.reason,
-      drillHref: firstNote.drillHref,
-    };
-  } else if (!isHifzRecall && typeof params.avgGhunnahPct === 'number' && params.avgGhunnahPct < 75) {
-    const mapped = RULE_FAMILY_TO_LAB_ID.ghunnah;
-    flaggedWeakness = {
-      ruleId: mapped.ruleId,
-      label: mapped.label,
-      reason: `Nasal Ghunnah hold averaged ${Math.round(params.avgGhunnahPct)}%`,
-      drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
-    };
-  } else if (!isHifzRecall && typeof params.avgTafkheemPct === 'number' && params.avgTafkheemPct < 75) {
-    const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
-    flaggedWeakness = {
-      ruleId: mapped.ruleId,
-      label: mapped.label,
-      reason: `Heavy-letter Tafkheem averaged ${Math.round(params.avgTafkheemPct)}%`,
-      drillHref: `/tajweed-test?rule=${mapped.ruleId}`,
-    };
+  } else if (!isHifzRecall && sampleConfidence >= MIN_RULE_CUE_CONFIDENCE) {
+    const firstRuleCue = ruleCues.find((c) => c.status === 'needs_attention');
+    if (firstRuleCue) {
+      flaggedWeakness = {
+        ruleId: firstRuleCue.ruleId,
+        label: firstRuleCue.label,
+        reason: firstRuleCue.message,
+        drillHref: `/tajweed-test?rule=${firstRuleCue.ruleId}`,
+      };
+    } else if (lahnKhafiNotes.length > 0) {
+      const firstNote = lahnKhafiNotes[0];
+      const mapped = RULE_FAMILY_TO_LAB_ID.tafkheem;
+      flaggedWeakness = {
+        ruleId: mapped.ruleId,
+        label: mapped.label,
+        reason: firstNote.reason,
+        drillHref: firstNote.drillHref,
+      };
+    }
   }
 
   if (flaggedWeakness) {
     recordTajweedWeaknessForPlanner(flaggedWeakness);
+    if (!params.isLiveRecordingTick) {
+      recordWeakSpot({
+        ruleId: flaggedWeakness.ruleId,
+        surahNumber: params.surahNumber,
+        ayahNumber: params.ayahNumber,
+      });
+    }
   }
 
   const wordAcc = alignment ? alignment.accuracyPct : 92;
@@ -403,6 +635,8 @@ export function evaluateRecitationTake(
   return {
     analysis,
     alignment,
+    alignmentStatus,
+    ruleCues,
     nextDualModeState,
     letterDiffs,
     crossReferencedFindings,
