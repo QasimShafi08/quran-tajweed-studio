@@ -20,7 +20,6 @@ import {
   detectWordTajweedRules,
   segmentWordByTajweedRules,
   extract20msFrameTelemetry,
-  computeCompositeWordScore,
   detectWaqfMarksInAyah,
   computeIbtidaResumptionIndex,
   shouldShowIbtidaGuidance,
@@ -82,6 +81,11 @@ import { VoiceTakeSummaryPanel } from './VoiceTakeSummaryPanel';
 import { VoiceFloatingMicDock } from './VoiceFloatingMicDock';
 import { VoiceMutashabihDrawer } from './VoiceMutashabihDrawer';
 import { VoiceHeardTranscriptPanel } from './VoiceHeardTranscriptPanel';
+import {
+  buildCompositeWordScoresFromTake,
+  buildWordFlagsFromEngineResult,
+  deriveCoachingMetricsSummary,
+} from './voiceTakeSummaryHelper';
 import {
   type StudioAyahPageItem,
   type VoiceRecorderProps,
@@ -1067,30 +1071,11 @@ export function VoiceRecorder({
                 void closeTilawaSession(tilawaSessionRef.current);
                 tilawaSessionRef.current = null;
               }
-              const tajweedFormerFlagsByWord: Record<number, {
-                wordFlagged?: boolean;
-                qalqalahFlagged?: boolean;
-                maddFlagged?: boolean;
-                reasons?: string[];
-              }> = {};
-              for (let wi = 0; wi < curWords.length; wi++) {
-                const wEng = result.words.find((w) => w.word === wi);
-                const reasons: string[] = [];
-                for (const [siteIdx, cls] of result.must_flag.strict) {
-                  const site = result.sites.find((s) => s.i === siteIdx);
-                  if (site && site.word === wi) {
-                    reasons.push(SITE_CLASS_LABELS[cls] ?? cls);
-                  }
-                }
-                const maddOnWord = result.madd.items.find((m) => result.path_word[m.i] === wi);
-                const qalOnWord = result.qalqalah.find((q) => result.path_word[q.i] === wi);
-                tajweedFormerFlagsByWord[wi] = {
-                  wordFlagged: Boolean(wEng?.flagged.strict),
-                  qalqalahFlagged: Boolean(qalOnWord?.flagged),
-                  maddFlagged: Boolean(maddOnWord?.flagged),
-                  reasons,
-                };
-              }
+              const tajweedFormerFlagsByWord = buildWordFlagsFromEngineResult(
+                curWords.length,
+                result,
+                SITE_CLASS_LABELS
+              );
               const takeEndMs = pcmRingBufferRef.current.currentElapsedMs;
               const takePcm =
                 !fromClip && pcmRingBufferRef.current.totalSamplesPushed > 1600
@@ -1111,48 +1096,21 @@ export function VoiceRecorder({
               });
               setPostTakeReport(postEval.postTakePronunciationReport);
 
-              const wordCount = Math.max(curWords.length, result.words.length);
-              const spokenCutoff =
-                lastObservedWordCount > 0
-                  ? Math.max(lastObservedWordCount, finalSettledWordsCount)
-                  : wordCount;
-              const scores: CompositeWordScore[] = [];
-              for (let wi = 0; wi < wordCount; wi++) {
-                const isUngradedTrailing = wi >= spokenCutoff;
-                const wEngine = result.words.find((w) => w.word === wi);
-                const siteReasons: string[] = [];
-                for (const [siteIdx, cls] of result.must_flag.strict) {
-                  const site = result.sites.find((s) => s.i === siteIdx);
-                  if (site && site.word === wi) {
-                    siteReasons.push(SITE_CLASS_LABELS[cls] ?? cls);
-                  }
-                }
-                const maddOnWord = result.madd.items.find((m) => result.path_word[m.i] === wi);
-                const qalOnWord = result.qalqalah.find((q) => result.path_word[q.i] === wi);
+              const scoringSummary = buildCompositeWordScoresFromTake({
+                expectedWords: curWords,
+                ayahAnalysis: curAnalysis,
+                result,
+                lastObservedWordCount,
+                finalSettledWordsCount,
+                wordTelemetrySnapshots: wordTelemetrySnapshotsRef.current,
+                siteLabels: SITE_CLASS_LABELS,
+              });
+              setCompositeScores(scoringSummary.scores);
 
-                scores.push(
-                  computeCompositeWordScore({
-                    wordIndex: wi,
-                    rules: curAnalysis.words[wi]?.rules ?? [],
-                    phonemeSettled: !isUngradedTrailing,
-                    ungraded: isUngradedTrailing,
-                    engineWordFlagged: Boolean(wEngine?.flagged.strict),
-                    engineSiteReasons: siteReasons,
-                    engineMaddRatio: maddOnWord?.ratio ?? null,
-                    engineMaddFlagged: Boolean(maddOnWord?.flagged.strict),
-                    engineQalqalahFlagged: Boolean(qalOnWord?.flagged.strict),
-                    telemetrySnapshot: wordTelemetrySnapshotsRef.current.get(wi) ?? null,
-                  })
-                );
-              }
-              setCompositeScores(scores);
-
-              const gradedScores = scores.filter((s) => s.status !== 'ungraded');
-              const avgAccuracy =
-                gradedScores.length > 0
-                  ? Math.round(gradedScores.reduce((acc, s) => acc + s.score, 0) / gradedScores.length)
-                  : 100;
-              flaggedWordsCount = gradedScores.filter((s) => s.status !== 'mastered').length;
+              const avgAccuracy = scoringSummary.avgAccuracy;
+              const gradedScores = scoringSummary.gradedScores;
+              const wordCount = scoringSummary.wordCount;
+              flaggedWordsCount = scoringSummary.flaggedWordsCount;
 
               recordMastery(surahNumber, curAyah, avgAccuracy, flaggedWordsCount);
 
@@ -1581,16 +1539,11 @@ export function VoiceRecorder({
     return map;
   }, [compositeScores]);
 
-  const sessionAccuracy = useMemo(() => {
-    const graded = compositeScores.filter((s) => s.status !== 'ungraded');
-    if (graded.length === 0) return null;
-    return Math.round(graded.reduce((sum, s) => sum + s.score, 0) / graded.length);
-  }, [compositeScores]);
-
-  const maddBeatsRounded = telemetry?.maddBeats ?? 0;
-  const flaggedComposite = compositeScores.filter(
-    (c) => c.status !== 'ungraded' && c.reasons.length > 0
+  const coachingSummary = useMemo(
+    () => deriveCoachingMetricsSummary({ compositeScores, telemetry }),
+    [compositeScores, telemetry]
   );
+  const { sessionAccuracy, maddBeatsRounded, flaggedComposite } = coachingSummary;
 
   return (
     <div

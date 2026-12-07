@@ -7,7 +7,12 @@ import {
   loadJsonStorage,
   stripHarakat,
 } from '../../components/voice/voiceRecorderUtils';
-import type { DetectedTajweedRule } from '../tajweedRules';
+import {
+  buildWordFlagsFromEngineResult,
+  deriveCoachingMetricsSummary,
+} from '../../components/voice/voiceTakeSummaryHelper';
+import type { CompositeWordScore, DetectedTajweedRule, FrameTelemetry } from '../tajweedRules';
+import type { EngineResult } from '../feedback/engine';
 
 test('buildReferenceUrl zero-pads surah and ayah to SSSAAA.mp3', () => {
   assert.equal(
@@ -59,4 +64,56 @@ test('buildUstadhReportText formats accuracy, telemetry, and flagged words clean
 
 test('loadJsonStorage returns fallback safely in Node/SSR without window', () => {
   assert.deepEqual(loadJsonStorage('missing_key', { ok: true }), { ok: true });
+});
+
+test('deriveCoachingMetricsSummary handles empty takes and aggregates graded scores + telemetry', () => {
+  const empty = deriveCoachingMetricsSummary({
+    compositeScores: [],
+    telemetry: null,
+  });
+  assert.equal(empty.sessionAccuracy, null);
+  assert.equal(empty.maddBeatsRounded, 0);
+  assert.equal(empty.flaggedComposite.length, 0);
+  assert.equal(empty.ghunnahPct, null);
+
+  const scores: CompositeWordScore[] = [
+    { wordIndex: 0, score: 96, status: 'mastered', reasons: [] } as unknown as CompositeWordScore,
+    {
+      wordIndex: 1,
+      score: 72,
+      status: 'needs_polish',
+      reasons: ['Madd slightly short'],
+    } as unknown as CompositeWordScore,
+    { wordIndex: 2, score: 0, status: 'ungraded', reasons: ['Ignored'] } as unknown as CompositeWordScore,
+  ];
+  const telemetry = {
+    maddBeats: 4.2,
+    ghunnahPct: 88,
+    tafkheemPct: 85,
+    consonantClarityPct: 92,
+  } as unknown as FrameTelemetry;
+
+  const populated = deriveCoachingMetricsSummary({ compositeScores: scores, telemetry });
+  assert.equal(populated.sessionAccuracy, 84);
+  assert.equal(populated.maddBeatsRounded, 4.2);
+  assert.equal(populated.flaggedComposite.length, 1);
+  assert.equal(populated.ghunnahPct, 88);
+  assert.equal(populated.consonantClarityPct, 92);
+});
+
+test('buildWordFlagsFromEngineResult maps strict site flags, madd, and qalqalah per word', () => {
+  const mockResult = {
+    words: [{ word: 0, flagged: { strict: true } }],
+    sites: [{ i: 3, word: 0 }],
+    must_flag: { strict: [[3, 'vowel_sub']] },
+    madd: { items: [{ i: 5, flagged: true }] },
+    qalqalah: [{ i: 6, flagged: true }],
+    path_word: { 5: 1, 6: 1 },
+  } as unknown as EngineResult;
+
+  const flags = buildWordFlagsFromEngineResult(2, mockResult);
+  assert.equal(flags[0].wordFlagged, true);
+  assert.deepEqual(flags[0].reasons, ['Vowel substitution']);
+  assert.equal(flags[1].maddFlagged, true);
+  assert.equal(flags[1].qalqalahFlagged, true);
 });
