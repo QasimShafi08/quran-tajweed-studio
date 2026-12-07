@@ -4,6 +4,9 @@ export interface PitchFrame {
   timeSec: number;
   f0Hz: number | null;
   semitone: number | null;
+  centsFromTonic?: number | null;
+  runningTonicHz?: number | null;
+  confidence?: number;
 }
 
 export interface BreathPauseSpan {
@@ -35,11 +38,14 @@ export interface PitchContourResult {
   frames: PitchFrame[];
   f0Hz: (number | null)[];
   semitones: (number | null)[];
+  centsFromTonic?: (number | null)[];
+  runningTonicHz?: (number | null)[];
   tonicHz: number;
   durationSec: number;
   voicedDurationSec: number;
   voicingRatio: number;
   stabilityPct: number;
+  meanConfidence?: number;
   breathPauses: BreathPauseSpan[];
   hopMs: number;
 }
@@ -61,6 +67,8 @@ export interface MaqamIdentificationResult {
   jinsDegreesCents: number[];
   characterNote: string;
   histogram24: number[];
+  stabilityPct?: number;
+  voicedFrameCount?: number;
 }
 
 export interface LocalPitchComparison {
@@ -205,9 +213,58 @@ function medianFilter3(arr: (number | null)[]): (number | null)[] {
 export const MIN_VOCAL_RMS_DBFS = -38;
 export const MIN_VOCAL_RMS = Math.pow(10, MIN_VOCAL_RMS_DBFS / 20); // ~0.012589
 export const MIN_YIN_CLARITY = 0.72; // cmndf <= 0.28
+export const MAX_VOICED_ZCR = 0.35;
 export const VOCAL_F0_MIN_HZ = 75;
 export const VOCAL_F0_MAX_HZ = 480;
 export const MIN_VOICED_FRAMES_FOR_MATCH = 12;
+
+export function computeFrameZcr(samples: Float32Array, start: number, len: number): number {
+  if (len <= 1) return 0;
+  let crossings = 0;
+  let prev = samples[start];
+  for (let i = 1; i < len; i++) {
+    const curr = samples[start + i];
+    if ((prev >= 0 && curr < 0) || (prev < 0 && curr >= 0)) {
+      crossings++;
+    }
+    prev = curr;
+  }
+  return crossings / (len - 1);
+}
+
+export function suppressOctaveOutliers(series: (number | null)[]): (number | null)[] {
+  const out = series.slice();
+  for (let i = 0; i < series.length; i++) {
+    const hz = series[i];
+    if (hz === null) continue;
+    const neighbors: number[] = [];
+    for (let k = Math.max(0, i - 2); k <= Math.min(series.length - 1, i + 2); k++) {
+      if (k === i) continue;
+      const v = series[k];
+      if (v !== null) neighbors.push(v);
+    }
+    if (neighbors.length < 2) continue;
+    const localMed = median(neighbors);
+    if (localMed <= 0) continue;
+    const ratio = hz / localMed;
+    if (ratio > 1.82) {
+      const halved = hz / 2;
+      if (halved >= VOCAL_F0_MIN_HZ && Math.abs(halved / localMed - 1) <= 0.25) {
+        out[i] = halved;
+      } else {
+        out[i] = null;
+      }
+    } else if (ratio < 0.55) {
+      const doubled = hz * 2;
+      if (doubled <= VOCAL_F0_MAX_HZ && Math.abs(doubled / localMed - 1) <= 0.25) {
+        out[i] = doubled;
+      } else {
+        out[i] = null;
+      }
+    }
+  }
+  return out;
+}
 
 /**
  * Pure-TypeScript YIN fundamental frequency (F0) estimator operating on mono PCM samples.
@@ -225,11 +282,14 @@ export function extractPitchContourFromPCM(
       frames: [],
       f0Hz: [],
       semitones: [],
+      centsFromTonic: [],
+      runningTonicHz: [],
       tonicHz: 150,
       durationSec: 0,
       voicedDurationSec: 0,
       voicingRatio: 0,
       stabilityPct: 0,
+      meanConfidence: 0,
       breathPauses: [],
       hopMs,
     };
@@ -243,6 +303,7 @@ export function extractPitchContourFromPCM(
   const maxFallbackCmndf = 1 - MIN_YIN_CLARITY; // 0.28 -> clarity >= 0.72
 
   const rawF0: (number | null)[] = [];
+  const rawClarity: number[] = [];
   const diff = new Float32Array(tauMax + 2);
   const cmndf = new Float32Array(tauMax + 2);
 
@@ -253,8 +314,10 @@ export function extractPitchContourFromPCM(
       energy += s * s;
     }
     const rms = Math.sqrt(energy / winSamples);
-    if (rms < MIN_VOCAL_RMS) {
+    const zcr = computeFrameZcr(samples, start, winSamples);
+    if (rms < MIN_VOCAL_RMS || zcr > MAX_VOICED_ZCR) {
       rawF0.push(null);
+      rawClarity.push(0);
       continue;
     }
 
@@ -302,6 +365,7 @@ export function extractPitchContourFromPCM(
 
     if (bestTau <= 0) {
       rawF0.push(null);
+      rawClarity.push(0);
       continue;
     }
 
@@ -318,12 +382,31 @@ export function extractPitchContourFromPCM(
     }
 
     const freq = sampleRate / Math.max(tauMin, refinedTau);
-    rawF0.push(freq >= VOCAL_F0_MIN_HZ && freq <= VOCAL_F0_MAX_HZ ? freq : null);
+    const isValid = freq >= VOCAL_F0_MIN_HZ && freq <= VOCAL_F0_MAX_HZ;
+    rawF0.push(isValid ? freq : null);
+    rawClarity.push(isValid ? Number(Math.max(0, Math.min(1, 1 - cmndf[bestTau])).toFixed(3)) : 0);
   }
 
-  const smoothedF0 = medianFilter3(rawF0);
+  const smoothedF0 = suppressOctaveOutliers(medianFilter3(rawF0));
   const voicedHz = smoothedF0.filter((v): v is number => v !== null);
   const tonicHz = voicedHz.length > 0 ? median(voicedHz) : 150;
+
+  let causalTonic = voicedHz.length > 0 ? voicedHz[0] : tonicHz;
+  const runningTonicSeries: (number | null)[] = [];
+  const centsFromTonic: (number | null)[] = [];
+  for (let i = 0; i < smoothedF0.length; i++) {
+    const hz = smoothedF0[i];
+    if (hz === null || causalTonic <= 0) {
+      runningTonicSeries.push(null);
+      centsFromTonic.push(null);
+      continue;
+    }
+    causalTonic = causalTonic * 0.92 + hz * 0.08;
+    const roundedTonic = Number(causalTonic.toFixed(1));
+    runningTonicSeries.push(roundedTonic);
+    const cents = Math.round(Math.max(-1800, Math.min(1800, 1200 * Math.log2(hz / causalTonic))));
+    centsFromTonic.push(cents);
+  }
 
   const semitones: (number | null)[] = smoothedF0.map((hz) => {
     if (hz === null || tonicHz <= 0) return null;
@@ -335,7 +418,18 @@ export function extractPitchContourFromPCM(
     timeSec: Number(((idx * hopMs) / 1000).toFixed(3)),
     f0Hz: f0Hz !== null ? Number(f0Hz.toFixed(1)) : null,
     semitone: semitones[idx],
+    centsFromTonic: centsFromTonic[idx],
+    runningTonicHz: runningTonicSeries[idx],
+    confidence: f0Hz !== null ? rawClarity[idx] ?? 0 : 0,
   }));
+
+  const voicedConfidences = frames
+    .filter((f) => f.f0Hz !== null && typeof f.confidence === 'number')
+    .map((f) => f.confidence ?? 0);
+  const meanConfidence =
+    voicedConfidences.length > 0
+      ? Number((voicedConfidences.reduce((a, b) => a + b, 0) / voicedConfidences.length).toFixed(3))
+      : 0;
 
   // Compute consecutive semitone stability on voiced pairs
   const deltas: number[] = [];
@@ -387,11 +481,14 @@ export function extractPitchContourFromPCM(
     frames,
     f0Hz: smoothedF0,
     semitones,
+    centsFromTonic,
+    runningTonicHz: runningTonicSeries,
     tonicHz: Number(tonicHz.toFixed(1)),
     durationSec: Number(durationSec.toFixed(2)),
     voicedDurationSec: Number(voicedDurationSec.toFixed(2)),
     voicingRatio: Number(voicingRatio.toFixed(2)),
     stabilityPct,
+    meanConfidence,
     breathPauses,
     hopMs,
   };
@@ -457,6 +554,8 @@ export function identifyMaqam(f0Frames: (number | null)[]): MaqamIdentificationR
       jinsDegreesCents: bayati.jinsDegreesCents,
       characterNote: bayati.characterNote,
       histogram24: new Array<number>(24).fill(0),
+      stabilityPct: 0,
+      voicedFrameCount: voiced.length,
     };
   }
 
@@ -580,6 +679,14 @@ export function identifyMaqam(f0Frames: (number | null)[]): MaqamIdentificationR
     Math.max(5, Math.min(primaryConf - 2, second.cosine * 58 + prob2 * 34))
   );
 
+  const maqamDeltas: number[] = [];
+  for (let i = 1; i < voiced.length; i++) {
+    maqamDeltas.push(Math.abs(12 * Math.log2(voiced[i] / Math.max(1, voiced[i - 1]))));
+  }
+  const maqamMeanDelta =
+    maqamDeltas.length > 0 ? maqamDeltas.reduce((a, b) => a + b, 0) / maqamDeltas.length : 1;
+  const maqamStabilityPct = Math.round(Math.max(25, Math.min(100, 100 - maqamMeanDelta * 22)));
+
   return {
     id: best.tpl.id,
     primaryMaqam: best.tpl.primaryMaqam,
@@ -595,6 +702,8 @@ export function identifyMaqam(f0Frames: (number | null)[]): MaqamIdentificationR
     jinsDegreesCents: best.tpl.jinsDegreesCents,
     characterNote: best.tpl.characterNote,
     histogram24: alignedHist,
+    stabilityPct: maqamStabilityPct,
+    voicedFrameCount: voiced.length,
   };
 }
 

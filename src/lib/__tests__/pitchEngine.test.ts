@@ -9,6 +9,7 @@ import {
   encodePCMToWavBlob,
   RollingPCMRingBuffer,
   matchVoiceToQaris,
+  suppressOctaveOutliers,
 } from '../audio/pitchEngine';
 
 /**
@@ -296,4 +297,43 @@ test('RollingPCMRingBuffer keeps 4s circular window and slices 2s around mistake
   // First samples from 2.5s..3.0s had sec=3 (0.3), last samples from 4.0s..4.5s had sec=5 (0.5)
   assert.ok(Math.abs(slice[0] - 0.3) < 1e-4);
   assert.ok(Math.abs(slice[slice.length - 1] - 0.5) < 1e-4);
+});
+
+test('extractPitchContourFromPCM gates silent/noisy frames and tracks relative cents & confidence', () => {
+  const sr = 16000;
+  // Pure high-ZCR alternating noise (should be gated out as unvoiced)
+  const noisy = new Float32Array(sr * 0.5);
+  for (let i = 0; i < noisy.length; i++) {
+    noisy[i] = i % 2 === 0 ? 0.15 : -0.15;
+  }
+  const noisyContour = extractPitchContourFromPCM(noisy, sr, 20, 45);
+  assert.equal(noisyContour.voicingRatio, 0);
+  assert.equal(noisyContour.meanConfidence, 0);
+  assert.equal(noisyContour.stabilityPct, 0);
+
+  const maqamFallback = identifyMaqam(noisyContour.f0Hz);
+  assert.equal(maqamFallback.confidence, 0);
+  assert.equal(maqamFallback.stabilityPct, 0);
+  assert.equal(maqamFallback.voicedFrameCount, 0);
+
+  // Voiced phrase: 150 Hz -> 180 Hz (~+315 cents above 150 Hz)
+  const voicedPcm = buildVocalSegmentsPCM(sr, [
+    { durationSec: 0.4, freqHz: 150 },
+    { durationSec: 0.4, freqHz: 180 },
+  ]);
+  const voicedContour = extractPitchContourFromPCM(voicedPcm, sr, 20, 45);
+  assert.ok((voicedContour.meanConfidence ?? 0) >= 0.7);
+  assert.ok(Array.isArray(voicedContour.centsFromTonic) && voicedContour.centsFromTonic.length > 0);
+  const validCents = (voicedContour.centsFromTonic ?? []).filter((c): c is number => c !== null);
+  assert.ok(validCents.some((c) => c > 150 && c < 400), 'Expected positive cent interval on pitch rise');
+
+  const maqam = identifyMaqam(voicedContour.f0Hz);
+  assert.ok((maqam.stabilityPct ?? 0) >= 50);
+  assert.ok((maqam.voicedFrameCount ?? 0) >= 10);
+});
+
+test('suppressOctaveOutliers folds isolated octave jumps back to local register', () => {
+  const smoothed = suppressOctaveOutliers([140, 141, 280, 142, 139, 70, 141]);
+  assert.equal(smoothed[2], 140);
+  assert.equal(smoothed[5], 140);
 });
