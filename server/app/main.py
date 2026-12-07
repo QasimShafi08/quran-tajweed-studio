@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import gc
+import hmac
 import json
 import os
 import re
@@ -40,6 +41,10 @@ MAX_CONCURRENT_INFERENCE = max(1, int(os.getenv("MAX_CONCURRENT_INFERENCE", "2")
 MAX_AUDIO_SECONDS = float(os.getenv("MAX_AUDIO_SECONDS", "45"))
 MIN_FREE_DISK_GB = float(os.getenv("MIN_FREE_DISK_GB", "15"))
 MAX_QARI_CACHE_GB = float(os.getenv("MAX_QARI_CACHE_GB", "2"))
+RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "60"))
+RATE_LIMIT_WINDOW_SEC = float(os.getenv("RATE_LIMIT_WINDOW_SEC", "60.0"))
+MAX_AUDIO_BASE64_BYTES = int(os.getenv("MAX_AUDIO_BASE64_BYTES", str(8 * 1024 * 1024)))
+FSRS_SYNC_TOKEN = os.getenv("FSRS_SYNC_TOKEN", "").strip()
 
 ENABLE_MUAALEM_MODEL = os.getenv("ENABLE_MUAALEM_MODEL", "true").lower() == "true"
 ENABLE_WAQF_SEGMENTER = os.getenv("ENABLE_WAQF_SEGMENTER", "true").lower() == "true"
@@ -135,6 +140,42 @@ class ModelLifecycleManager:
         self.disk_guard_skipped = False
         self.mark_used()
         return self.neural_model_loaded, None
+
+    def ensure_whisper_loaded(self) -> tuple[Any | None, str | None]:
+        """
+        Lazy-loads faster-whisper WhisperModel into loaded_models["whisper"].
+        Caller should hold self.model_lock. Compatible with unload_idle_models().
+        """
+        ok_disk, free_gb = self.has_sufficient_disk()
+        if not ok_disk:
+            self.disk_guard_skipped = True
+            return (
+                None,
+                f"Free disk ({free_gb} GB) below MIN_FREE_DISK_GB ({MIN_FREE_DISK_GB} GB); falling back to local browser mode.",
+            )
+        self.disk_guard_skipped = False
+        self.mark_used()
+
+        existing = self.loaded_models.get("whisper")
+        if existing is not None:
+            self.neural_model_loaded = True
+            return existing, None
+
+        try:
+            from faster_whisper import WhisperModel  # type: ignore
+
+            model = WhisperModel(
+                self.neural_model_name,
+                device=self.whisper_device,
+                compute_type=self.whisper_compute_type,
+                download_root=str(HF_HOME),
+            )
+            self.loaded_models["whisper"] = model
+            self.neural_model_loaded = True
+            return model, None
+        except Exception as exc:
+            self.neural_model_loaded = False
+            return None, f"Whisper unavailable: {exc}"
 
     def unload_idle_models(self, now: float | None = None) -> bool:
         if not self.loaded_models and not self.neural_model_loaded:
@@ -317,6 +358,73 @@ class _OperationalMetrics:
 operational_metrics = _OperationalMetrics()
 
 
+class _SlidingWindowRateLimiter:
+    def __init__(self, max_requests: int, window_sec: float) -> None:
+        self._lock = threading.Lock()
+        self.max_requests = max(1, max_requests)
+        self.window_sec = max(1.0, window_sec)
+        self._hits: dict[str, deque[float]] = {}
+
+    def check(self, key: str, now: float | None = None) -> bool:
+        t = now if now is not None else time.monotonic()
+        cutoff = t - self.window_sec
+        with self._lock:
+            q = self._hits.get(key)
+            if q is None:
+                q = deque()
+                self._hits[key] = q
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                return False
+            q.append(t)
+            return True
+
+
+rate_limiter = _SlidingWindowRateLimiter(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
+
+
+def _enforce_rate_limit(request: Request) -> None:
+    fwd = request.headers.get("x-forwarded-for", "")
+    client_ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
+    if not rate_limiter.check(client_ip):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please retry shortly.")
+
+
+class _NonPiiTelemetryAggregator:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counters: dict[str, int] = {}
+
+    def record(self, event: str, count: int = 1) -> dict[str, Any]:
+        safe_event = re.sub(r"[^a-zA-Z0-9_.:-]", "_", event.strip())[:64]
+        if not safe_event:
+            raise HTTPException(status_code=400, detail="Invalid telemetry event name.")
+        with self._lock:
+            self._counters[safe_event] = self._counters.get(safe_event, 0) + max(1, count)
+            total = sum(self._counters.values())
+            snapshot = dict(self._counters)
+        return {"ok": True, "event": safe_event, "totalEvents": total, "counters": snapshot}
+
+    def snapshot(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._counters)
+
+
+usage_telemetry = _NonPiiTelemetryAggregator()
+
+
+class TelemetryEventRequest(BaseModel):
+    event: str = Field(min_length=1, max_length=64)
+    count: int = Field(default=1, ge=1, le=100)
+
+
+@app.post("/v1/telemetry/events")
+async def post_telemetry_event(req: TelemetryEventRequest, request: Request) -> dict[str, Any]:
+    _enforce_rate_limit(request)
+    return usage_telemetry.record(req.event, req.count)
+
+
 @app.middleware("http")
 async def _collect_operational_metrics(request: Request, call_next: Callable[[Request], Any]):
     t0 = time.perf_counter()
@@ -333,7 +441,9 @@ async def _collect_operational_metrics(request: Request, call_next: Callable[[Re
 @app.get("/metrics/summary")
 @app.get("/v1/metrics/summary")
 async def get_metrics_summary() -> dict[str, Any]:
-    return operational_metrics.summary()
+    out = operational_metrics.summary()
+    out["usageCounters"] = usage_telemetry.snapshot()
+    return out
 
 
 @app.get("/v1/health")
@@ -421,7 +531,8 @@ async def run_engines_parallel(
 
 
 @app.post("/v1/analyze")
-async def analyze_acoustics(req: AnalyzeRequest) -> dict[str, Any]:
+async def analyze_acoustics(req: AnalyzeRequest, request: Request) -> dict[str, Any]:
+    _enforce_rate_limit(request)
     _decode_and_validate_audio(req.audioBase64, req.sampleRate)
     import numpy as np
 
@@ -486,12 +597,20 @@ async def get_tajweed_oracle(
 def _decode_and_validate_audio(audio_b64: str | None, sample_rate: int) -> int:
     if not audio_b64:
         return 0
+    if len(audio_b64) > MAX_AUDIO_BASE64_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Audio payload exceeds MAX_AUDIO_BASE64_BYTES ({MAX_AUDIO_BASE64_BYTES}).",
+        )
     try:
         raw = base64.b64decode(audio_b64, validate=True)
-        sample_count = len(raw) // 2
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid audioBase64: {exc}") from exc
 
+    if len(raw) % 2 != 0:
+        raise HTTPException(status_code=400, detail="PCM16 audio payload must have even byte length.")
+
+    sample_count = len(raw) // 2
     duration_sec = sample_count / max(1, sample_rate)
     if duration_sec > MAX_AUDIO_SECONDS:
         raise HTTPException(
@@ -547,34 +666,20 @@ async def align_qari(req: AlignQariRequest) -> dict[str, Any]:
 
 
 @app.post("/v1/reverify-take")
-async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
+async def reverify_take(req: ReverifyTakeRequest, request: Request) -> dict[str, Any]:
     """
     Scaffolded full-context Quran ASR (tarteel-ai/whisper-base-ar-quran) +
     neural Tajweed Sifat (obadx/muaalem-model-v3_2) verification endpoint,
-    protected by audio duration cap (413) and concurrency semaphore.
+    protected by rate limiting, audio duration/byte caps (413), and concurrency semaphore.
     """
-    sample_count = 0
-    if req.audioBase64:
-        try:
-            raw = base64.b64decode(req.audioBase64, validate=True)
-            sample_count = len(raw) // 2
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid audioBase64: {exc}") from exc
-
-        duration_sec = sample_count / max(1, req.sampleRate)
-        if duration_sec > MAX_AUDIO_SECONDS:
-            raise HTTPException(
-                status_code=413,
-                detail=(
-                    f"Audio clip duration ({duration_sec:.1f}s) exceeds "
-                    f"MAX_AUDIO_SECONDS ({MAX_AUDIO_SECONDS:.0f}s)."
-                ),
-            )
+    _enforce_rate_limit(request)
+    sample_count = _decode_and_validate_audio(req.audioBase64, req.sampleRate)
 
     async with runtime.lifecycle.inference_semaphore:
         def _run_whisper_check() -> tuple[bool, str | None]:
             with runtime.lifecycle.model_lock:
-                return runtime.lifecycle.ensure_models_ready_or_skip()
+                model, skip_reason = runtime.lifecycle.ensure_whisper_loaded()
+                return model is not None, skip_reason
 
         def _run_p2g() -> dict[str, Any] | None:
             return tajweed_oracle.grade_phonemes_with_p2g(
@@ -682,7 +787,10 @@ def _preserve_islamic_terms_in_translation(arabic_text: str, target_lang: str) -
 
 
 @app.post("/v1/khutbah/transcribe-chunk")
-async def transcribe_khutbah_chunk(req: KhutbahTranscribeChunkRequest) -> dict[str, Any]:
+async def transcribe_khutbah_chunk(
+    req: KhutbahTranscribeChunkRequest, request: Request
+) -> dict[str, Any]:
+    _enforce_rate_limit(request)
     _decode_and_validate_audio(req.audioBase64, req.sampleRate)
     import numpy as np
 
@@ -703,10 +811,7 @@ async def transcribe_khutbah_chunk(req: KhutbahTranscribeChunkRequest) -> dict[s
     async with runtime.lifecycle.inference_semaphore:
         def _transcribe_sync() -> tuple[str, bool]:
             with runtime.lifecycle.model_lock:
-                ready, _ = runtime.lifecycle.ensure_models_ready_or_skip()
-                if not ready:
-                    return "", True
-                model = runtime.lifecycle.loaded_models.get("whisper")
+                model, _ = runtime.lifecycle.ensure_whisper_loaded()
                 if model is None:
                     return "", True
                 segments, _ = model.transcribe(
@@ -857,8 +962,21 @@ async def proxy_tilawa_model(filename: str) -> FileResponse:
     return await _fetch_and_cache_file(upstream, cache_path, media_type)
 
 
+def _verify_fsrs_sync_auth(request: Request) -> None:
+    if not FSRS_SYNC_TOKEN:
+        return
+    auth_header = request.headers.get("authorization", "")
+    bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+    provided = request.headers.get("x-sync-token", "").strip() or bearer
+    if not provided or not hmac.compare_digest(provided, FSRS_SYNC_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid or missing FSRS sync token.")
+
+
 @app.post("/v1/sync/fsrs")
+@app.post("/v1/fsrs-sync")
 async def sync_fsrs_post(payload: FsrsSyncPayload, request: Request) -> JSONResponse:
+    _verify_fsrs_sync_auth(request)
+    _enforce_rate_limit(request)
     user_id = request.headers.get("x-sync-user-id") or payload.userId
     data = payload.model_dump()
     data["userId"] = user_id
@@ -883,10 +1001,13 @@ async def sync_fsrs_post(payload: FsrsSyncPayload, request: Request) -> JSONResp
 
 
 @app.get("/v1/sync/fsrs")
+@app.get("/v1/fsrs-sync")
 async def sync_fsrs_get(
     request: Request,
     userId: str = Query(default="default", min_length=1, max_length=128),
 ) -> JSONResponse:
+    _verify_fsrs_sync_auth(request)
+    _enforce_rate_limit(request)
     resolved_user = request.headers.get("x-sync-user-id") or userId
     if runtime.pg_pool is not None:
         async with runtime.pg_pool.acquire() as conn:
