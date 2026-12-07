@@ -157,6 +157,18 @@ export function getReciterNetSeconds(
   return promise;
 }
 
+/**
+ * Pre-warms pause-free Qari reference durations in parallel via Promise.allSettled.
+ */
+export async function prefetchReciterNetSeconds(
+  audioUrls: string[],
+  sharedCtx?: AudioContext
+): Promise<PromiseSettledResult<number>[]> {
+  const unique = Array.from(new Set(audioUrls.filter(Boolean)));
+  if (unique.length === 0) return [];
+  return Promise.allSettled(unique.map((url) => getReciterNetSeconds(url, sharedCtx)));
+}
+
 export class AdaptiveVAD {
   private ctx: AudioContext | null = null;
   private ownsCtx = false;

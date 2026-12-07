@@ -76,6 +76,8 @@ export interface NeuralPrintoutTrace {
   consensus: CrossReferenceResult;
   nodes: NeuralNodeSummary[];
   rows: NeuralWordPrintoutRow[];
+  engineLatencyMs: Partial<Record<CrossRefEngineId, number>>;
+  totalWallClockMs: number;
 }
 
 export const ENGINE_DISPLAY_NAME: Record<CrossRefEngineId, string> = {
@@ -223,7 +225,8 @@ const ALL_ENGINES: CrossRefEngineId[] = [
 
 export function buildNeuralPrintoutTrace(
   predictions: EngineWordPrediction[],
-  enabledToggles: EngineToggleMap
+  enabledToggles: EngineToggleMap,
+  options?: { totalWallClockMs?: number }
 ): NeuralPrintoutTrace {
   const consensus = crossReferenceEnginePredictions(predictions, enabledToggles);
   const conflictWords = new Set(consensus.disagreements.map((d) => d.wordIndex0));
@@ -293,5 +296,18 @@ export function buildNeuralPrintoutTrace(
       };
     });
 
-  return { consensus, nodes, rows };
+  const engineLatencyMs: Partial<Record<CrossRefEngineId, number>> = {};
+  let maxActiveLatencyMs = 0;
+  for (const n of nodes) {
+    if (n.enabled) {
+      engineLatencyMs[n.engine] = n.latencyMs;
+      if (n.latencyMs > maxActiveLatencyMs) maxActiveLatencyMs = n.latencyMs;
+    }
+  }
+  const totalWallClockMs =
+    typeof options?.totalWallClockMs === 'number'
+      ? Math.max(0, Math.round(options.totalWallClockMs))
+      : maxActiveLatencyMs;
+
+  return { consensus, nodes, rows, engineLatencyMs, totalWallClockMs };
 }

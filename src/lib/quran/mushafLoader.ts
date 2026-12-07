@@ -1,4 +1,6 @@
 import { normalizeArabicSkeleton } from '../asr/reshape';
+import { prefetchReciterNetSeconds } from '../audio/pace';
+import { getEveryAyahAyahUrl } from '../audio/qariAudioResolver';
 
 export type MushafWordStatus =
   | 'ok'
@@ -284,10 +286,38 @@ export function buildMushafPageFromPayloads(
   };
 }
 
+export async function prefetchPageQariAudio(
+  ayahs: Pick<MushafAyahMeta, 'surahNumber' | 'ayahNumber'>[],
+  reciterIdOrSlug = 'alafasy',
+  prefetchFn: (urls: string[]) => Promise<PromiseSettledResult<number>[]> = prefetchReciterNetSeconds
+): Promise<PromiseSettledResult<number>[]> {
+  const firstTwo = ayahs.slice(0, 2);
+  if (firstTwo.length === 0) return [];
+  const urls = firstTwo.map((a) =>
+    getEveryAyahAyahUrl(reciterIdOrSlug, a.surahNumber, a.ayahNumber)
+  );
+  return prefetchFn(urls);
+}
+
+function scheduleBackgroundPrefetch(
+  page: number,
+  ayahs: MushafAyahMeta[],
+  reciterIdOrSlug: string
+): void {
+  if (typeof window === 'undefined') return;
+  setTimeout(() => {
+    if (page < 604) {
+      void loadMushafPage(page + 1, { prefetchNext: false }).catch(() => {});
+    }
+    void prefetchPageQariAudio(ayahs, reciterIdOrSlug).catch(() => {});
+  }, 1200);
+}
+
 export async function loadMushafPage(
   rawPage: number,
   options: {
     prefetchNext?: boolean;
+    reciterIdOrSlug?: string;
     onTelemetry?: (info: {
       pageNumber: number;
       cacheHit: boolean;
@@ -299,17 +329,15 @@ export async function loadMushafPage(
 ): Promise<MushafPageData> {
   const page = Math.max(1, Math.min(604, Math.floor(rawPage || 1)));
   const prefetchNext = options.prefetchNext !== false;
-
-  if (prefetchNext && page < 604 && typeof window !== 'undefined') {
-    setTimeout(() => {
-      void loadMushafPage(page + 1, { prefetchNext: false }).catch(() => {});
-    }, 1200);
-  }
+  const reciterIdOrSlug = options.reciterIdOrSlug ?? 'alafasy';
 
   const cacheHit = pageCache.has(page);
   const existing = pageCache.get(page);
   if (existing) {
     const resolved = await existing;
+    if (prefetchNext && page < 604) {
+      scheduleBackgroundPrefetch(page, resolved.ayahs, reciterIdOrSlug);
+    }
     options.onTelemetry?.({
       pageNumber: page,
       cacheHit: true,
@@ -342,6 +370,9 @@ export async function loadMushafPage(
 
   try {
     const data = await loadPromise;
+    if (prefetchNext && page < 604) {
+      scheduleBackgroundPrefetch(page, data.ayahs, reciterIdOrSlug);
+    }
     options.onTelemetry?.({
       pageNumber: page,
       cacheHit,

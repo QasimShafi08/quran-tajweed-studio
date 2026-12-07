@@ -161,7 +161,7 @@ export function NeuralNetworkPrintout({
           </div>
           <p className="text-[11px] text-[var(--ink-secondary)]">
             {trace.consensus.summaryLabel} · {activeNodes.length}/{trace.nodes.length} engines
-            active
+            active · Parallel Wall: {trace.totalWallClockMs}ms
           </p>
         </div>
 

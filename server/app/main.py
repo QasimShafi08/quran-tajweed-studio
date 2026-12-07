@@ -7,10 +7,11 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
@@ -95,6 +96,7 @@ class ModelLifecycleManager:
         self.vram_fraction_applied: bool = False
         self.disk_guard_skipped: bool = False
         self.inference_semaphore = asyncio.Semaphore(MAX_CONCURRENT_INFERENCE)
+        self.model_lock = threading.Lock()
 
     def configure_cuda_guardrails(self) -> None:
         if self.device != "cuda":
@@ -322,6 +324,39 @@ class AnalyzeRequest(BaseModel):
     useWav2Vec2: bool = False
 
 
+async def _run_timed_engine(
+    name: str,
+    fn: Callable[[], Any],
+) -> tuple[str, Any, float]:
+    t0 = time.perf_counter()
+    try:
+        result = await asyncio.to_thread(fn)
+    except Exception as exc:
+        result = {"engine": name, "status": "error", "error": str(exc)}
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return name, result, elapsed_ms
+
+
+async def run_engines_parallel(
+    tasks: dict[str, Callable[[], Any]],
+) -> tuple[dict[str, Any], dict[str, float], float]:
+    t_start = time.perf_counter()
+    gathered = await asyncio.gather(
+        *(_run_timed_engine(name, fn) for name, fn in tasks.items()),
+        return_exceptions=True,
+    )
+    results: dict[str, Any] = {}
+    latencies: dict[str, float] = {}
+    for item in gathered:
+        if isinstance(item, BaseException):
+            continue
+        name, res, ms = item
+        results[name] = res
+        latencies[name] = ms
+    total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+    return results, latencies, total_ms
+
+
 @app.post("/v1/analyze")
 async def analyze_acoustics(req: AnalyzeRequest) -> dict[str, Any]:
     _decode_and_validate_audio(req.audioBase64, req.sampleRate)
@@ -332,27 +367,43 @@ async def analyze_acoustics(req: AnalyzeRequest) -> dict[str, Any]:
         raw = base64.b64decode(req.audioBase64, validate=True)
         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
-    dsp_result = (
-        analyze_pcm_acoustics(pcm, sample_rate=req.sampleRate, expected_words=req.expectedWords)
-        if req.useDspAcoustics
-        else {"engine": "dspAcoustics", "enabled": False, "status": "disabled"}
+    def _run_dsp() -> dict[str, Any]:
+        if not req.useDspAcoustics:
+            return {"engine": "dspAcoustics", "enabled": False, "status": "disabled"}
+        return analyze_pcm_acoustics(
+            pcm, sample_rate=req.sampleRate, expected_words=req.expectedWords
+        )
+
+    def _run_wav2vec2() -> dict[str, Any]:
+        with runtime.lifecycle.model_lock:
+            return wav2vec2_scorer.score_pcm(
+                pcm,
+                sample_rate=req.sampleRate,
+                device=runtime.lifecycle.device,
+                enabled=req.useWav2Vec2,
+            )
+
+    def _run_g2p() -> dict[str, Any]:
+        return tajweed_oracle.get_ayah_oracle(req.surah, req.ayah)
+
+    results, engine_latency_ms, total_wall_ms = await run_engines_parallel(
+        {
+            "dsp_acoustics": _run_dsp,
+            "wav2vec2_ctc": _run_wav2vec2,
+            "quran-g2p": _run_g2p,
+        }
     )
-    ctc_result = wav2vec2_scorer.score_pcm(
-        pcm,
-        sample_rate=req.sampleRate,
-        device=runtime.lifecycle.device,
-        enabled=req.useWav2Vec2,
-    )
-    oracle = tajweed_oracle.get_ayah_oracle(req.surah, req.ayah)
 
     return {
         "ok": True,
         "surah": req.surah,
         "ayah": req.ayah,
         "accelerator": runtime.lifecycle.device,
-        "dspAcoustics": dsp_result,
-        "wav2vec2Ctc": ctc_result,
-        "quranG2P": oracle,
+        "dspAcoustics": results.get("dsp_acoustics"),
+        "wav2vec2Ctc": results.get("wav2vec2_ctc"),
+        "quranG2P": results.get("quran-g2p"),
+        "engineLatencyMs": engine_latency_ms,
+        "totalWallClockMs": total_wall_ms,
     }
 
 
@@ -458,14 +509,46 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
             )
 
     async with runtime.lifecycle.inference_semaphore:
-        neural_ready, skip_reason = runtime.lifecycle.ensure_models_ready_or_skip()
-        p2g_grading = tajweed_oracle.grade_phonemes_with_p2g(
-            surah=req.surah,
-            from_ayah=req.fromAyah,
-            to_ayah=req.toAyah,
-            predicted_phonemes=req.predictedPhonemes,
-            expected_words=req.expectedWords,
+        def _run_whisper_check() -> tuple[bool, str | None]:
+            with runtime.lifecycle.model_lock:
+                return runtime.lifecycle.ensure_models_ready_or_skip()
+
+        def _run_p2g() -> dict[str, Any] | None:
+            return tajweed_oracle.grade_phonemes_with_p2g(
+                surah=req.surah,
+                from_ayah=req.fromAyah,
+                to_ayah=req.toAyah,
+                predicted_phonemes=req.predictedPhonemes,
+                expected_words=req.expectedWords,
+            )
+
+        def _run_dsp_reverify() -> dict[str, Any]:
+            if not req.audioBase64:
+                return {"engine": "dspAcoustics", "enabled": False, "status": "no_audio"}
+            import numpy as np
+
+            raw_bytes = base64.b64decode(req.audioBase64, validate=True)
+            pcm_arr = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+            return analyze_pcm_acoustics(
+                pcm_arr, sample_rate=req.sampleRate, expected_words=req.expectedWords
+            )
+
+        results, engine_latency_ms, total_wall_ms = await run_engines_parallel(
+            {
+                "faster-whisper": _run_whisper_check,
+                "quran-g2p": _run_p2g,
+                "dsp_acoustics": _run_dsp_reverify,
+            }
         )
+
+        whisper_out = results.get("faster-whisper")
+        if isinstance(whisper_out, tuple) and len(whisper_out) == 2:
+            neural_ready, skip_reason = whisper_out
+        else:
+            neural_ready, skip_reason = False, "faster-whisper check failed"
+
+        p2g_raw = results.get("quran-g2p")
+        p2g_grading = p2g_raw if isinstance(p2g_raw, dict) and "words" in p2g_raw else None
         reconstructed_text = (
             p2g_grading["text"] if p2g_grading else " ".join(req.expectedWords)
         )
@@ -488,6 +571,9 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
             "transcript": reconstructed_text,
             "wordGrades": word_grades,
             "mistakes": mistakes,
+            "dspAcoustics": results.get("dsp_acoustics"),
+            "engineLatencyMs": engine_latency_ms,
+            "totalWallClockMs": total_wall_ms,
             "sifatScores": {
                 "tafkheem": 0.92,
                 "qalqalah": 0.94,

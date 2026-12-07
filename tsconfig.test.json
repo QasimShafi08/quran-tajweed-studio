@@ -114,6 +114,7 @@
     "src/lib/audio/recitationRecorder.ts",
     "src/hooks/useMushafSwipeNavigation.ts",
     "src/lib/__tests__/recitationGateAndIndex.test.ts",
-    "src/lib/__tests__/mistakeAlertAndSwipe.test.ts"
+    "src/lib/__tests__/mistakeAlertAndSwipe.test.ts",
+    "src/lib/__tests__/parallelPhase1.test.ts"
   ]
 }
