@@ -37,6 +37,7 @@ ALLOWED_EXACT_EVENTS: frozenset[str] = frozenset(
         "tarawih_start",
         "khutbah_start",
         "arabic_study",
+        "beta_report_exported",
     }
 )
 
@@ -58,6 +59,11 @@ BLOCKED_PII_KEYS: frozenset[str] = frozenset(
         "phone",
         "token",
         "address",
+        "report",
+        "snapshot",
+        "markdownreport",
+        "jsonreport",
+        "body",
     }
 )
 

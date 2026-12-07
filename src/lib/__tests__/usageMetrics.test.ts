@@ -4,6 +4,7 @@ import {
   getUsageMetricsSummary,
   resetUsageMetrics,
   sanitizeMetricProps,
+  trackBetaReportExported,
   trackUsageEvent,
 } from '../telemetry/usageMetrics';
 
@@ -56,4 +57,53 @@ test('trackUsageEvent aggregates counters and forwards sanitized payload to endp
 
   resetUsageMetrics();
   assert.equal(getUsageMetricsSummary().totalEvents, 0);
+});
+
+test('trackBetaReportExported sends non-PII aggregate event without report body and tolerates offline errors', () => {
+  resetUsageMetrics();
+  const payloads: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+  const mockFetch = (async (url: string, init?: RequestInit) => {
+    payloads.push({
+      url,
+      body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+    });
+    return { ok: true } as Response;
+  }) as unknown as typeof fetch;
+
+  const summary = trackBetaReportExported(
+    'md',
+    'download',
+    {
+      report: '# Sensitive Report Content',
+      snapshot: 'do not send',
+      userId: 'u-999',
+    },
+    {
+      analyticsEndpoint: 'https://api.example.com/v1/telemetry/events',
+      fetchImpl: mockFetch,
+    }
+  );
+
+  assert.equal(summary.counters.beta_report_exported, 1);
+  assert.equal(payloads.length, 1);
+  assert.deepEqual(payloads[0].body, {
+    event: 'beta_report_exported',
+    props: { category: 'md', source: 'download' },
+  });
+
+  // Failing fetch (offline) never throws or blocks
+  const offlineSummary = trackBetaReportExported(
+    'json',
+    'copy',
+    undefined,
+    {
+      analyticsEndpoint: 'https://api.example.com/v1/telemetry/events',
+      fetchImpl: (async () => {
+        throw new Error('Network offline');
+      }) as unknown as typeof fetch,
+    }
+  );
+  assert.equal(offlineSummary.counters.beta_report_exported, 2);
+  resetUsageMetrics();
 });

@@ -57,6 +57,23 @@ class TestNonPiiTelemetryAggregator(unittest.TestCase):
         with self.assertRaises(ValueError):
             agg.record("mode_recite", mode="invalid_mode")
 
+    def test_accepts_beta_report_exported_and_strips_report_body(self) -> None:
+        agg = NonPiiTelemetryAggregator()
+        res = agg.record(
+            "beta_report_exported",
+            props={
+                "category": "md",
+                "source": "download",
+                "report": "# Secret",
+                "snapshot": "{}",
+            },
+            day_key="2026-12-07",
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["sanitizedProps"], {"category": "md", "source": "download"})
+        self.assertEqual(res["strippedFields"], 2)
+        self.assertEqual(res["counters"]["beta_report_exported"], 1)
+
     def test_disk_persistence_and_bounded_days(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             persist_file = Path(tmpdir) / "telemetry.json"

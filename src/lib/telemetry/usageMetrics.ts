@@ -20,6 +20,11 @@ const BLOCKED_PII_KEYS = new Set([
   'userid',
   'user',
   'ip',
+  'report',
+  'snapshot',
+  'markdownreport',
+  'jsonreport',
+  'body',
 ]);
 
 export type SafeMetricValue = string | number | boolean;
@@ -127,6 +132,40 @@ export function trackUsageEvent(
   }
 
   return getUsageMetricsSummary();
+}
+
+export function trackBetaReportExported(
+  format: 'md' | 'json',
+  action: 'copy' | 'download',
+  extraProps?: Record<string, unknown>,
+  options: {
+    analyticsEndpoint?: string;
+    fetchImpl?: typeof fetch;
+  } = {}
+): UsageMetricsSummary {
+  const defaultServerBase =
+    typeof process !== 'undefined'
+      ? process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_SERVER_API_URL ?? ''
+      : '';
+  const fallbackEndpoint =
+    typeof process !== 'undefined' && process.env.NEXT_PUBLIC_ANALYTICS_ENDPOINT
+      ? process.env.NEXT_PUBLIC_ANALYTICS_ENDPOINT
+      : defaultServerBase.trim()
+      ? `${defaultServerBase.trim().replace(/\/+$/, '')}/v1/telemetry/events`
+      : '';
+
+  return trackUsageEvent(
+    'beta_report_exported',
+    {
+      ...(extraProps ?? {}),
+      category: format,
+      source: action,
+    },
+    {
+      analyticsEndpoint: options.analyticsEndpoint ?? fallbackEndpoint,
+      fetchImpl: options.fetchImpl,
+    }
+  );
 }
 
 export function getUsageMetricsSummary(): UsageMetricsSummary {

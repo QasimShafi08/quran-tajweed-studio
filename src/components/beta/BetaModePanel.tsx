@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, FlaskConical, Lock, Unlock } from 'lucide-react';
 import { useBetaModeStore, type BetaFeatureFlags } from '@/lib/beta/betaModeStore';
 import { collectLiveBetaSnapshotReport } from '@/lib/beta/snapshotReportGenerator';
+import { trackBetaReportExported } from '@/lib/telemetry/usageMetrics';
 
 const BETA_FEATURE_LABELS: Array<{
   key: keyof BetaFeatureFlags;
@@ -66,6 +67,7 @@ export function BetaModePanel() {
   const handleCopy = (kind: 'md' | 'json') => {
     const report = collectLiveBetaSnapshotReport();
     const text = kind === 'md' ? report.markdownReport : report.jsonReport;
+    trackBetaReportExported(kind, 'copy');
     navigator.clipboard?.writeText(text).then(() => {
       setCopiedKind(kind);
       setStatusMsg(
@@ -80,6 +82,7 @@ export function BetaModePanel() {
   const handleDownload = (kind: 'md' | 'json') => {
     const report = collectLiveBetaSnapshotReport();
     const stamp = new Date().toISOString().slice(0, 10);
+    trackBetaReportExported(kind, 'download');
     if (kind === 'md') {
       triggerDownload(`itqan-snapshot-${stamp}.md`, report.markdownReport, 'text/markdown');
     } else {
