@@ -2,14 +2,27 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag } from 'lucide-react';
+import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
 import { type SimpleReadinessSnapshot } from '@/lib/ui/simpleDiagnostics';
+import {
+  advanceToNextAyahRange,
+  computeFrameRms,
+  evaluateAdaptiveSilenceGate,
+  getArabicFontSizeClass,
+  getSimpleWordTajweedColorClass,
+  loadArabicFontScale,
+  saveArabicFontScale,
+  shouldAutoAdvanceAyah,
+  stepArabicFontScale,
+  type ArabicFontScale,
+} from '@/lib/ui/mushafUxPolish';
 import { SimpleReadyCheck } from '@/components/simple/SimpleReadyCheck';
 import { SimpleBugReportModal } from '@/components/simple/SimpleBugReportModal';
 import { SimpleWelcomeCard } from '@/components/simple/SimpleWelcomeCard';
+import { SimpleMicDock } from '@/components/simple/SimpleMicDock';
 import { fetchSurah } from '@/lib/api/quran';
 import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
@@ -33,7 +46,7 @@ import {
   type TilawaSessionTrackingState,
   type TilawaTrackedMistake,
 } from '@/lib/audio/unifiedRecitationEvaluator';
-import { unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import { unlockAudioSync, unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
@@ -72,6 +85,11 @@ export function SimpleReciteView({
   const [takeCompleteSuccess, setTakeCompleteSuccess] = useState(false);
   const [hideWords, setHideWords] = useState(false);
   const [peekedWordIndex, setPeekedWordIndex] = useState<number | null>(null);
+  const [fontScale, setFontScale] = useState<ArabicFontScale>(1);
+  const [tajweedColors, setTajweedColors] = useState(false);
+  const [autoAdvance, setAutoAdvance] = useState(true);
+  const [micLevel, setMicLevel] = useState(0);
+  const [tappedWordIdx, setTappedWordIdx] = useState<number | null>(null);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
     mic: 'ready',
@@ -93,6 +111,11 @@ export function SimpleReciteView({
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const trackingRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const levelRafRef = useRef<number | null>(null);
+  const noiseFloorRef = useRef<number>(0.003);
+  const speechStartedRef = useRef<boolean>(false);
+  const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const surahMeta = useMemo(() => resolveSurahMeta(surah), [surah]);
 
@@ -135,7 +158,18 @@ export function SimpleReciteView({
     return out;
   }, [visibleAyahs, surah]);
 
+  useEffect(() => {
+    setFontScale(loadArabicFontScale());
+  }, []);
+
   const stopAudioCleanup = useCallback(() => {
+    if (levelRafRef.current !== null) {
+      cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    analyserRef.current?.disconnect();
+    analyserRef.current = null;
+    setMicLevel(0);
     procRef.current?.disconnect();
     procRef.current = null;
     chainRef.current?.disconnect();
@@ -158,6 +192,9 @@ export function SimpleReciteView({
   useEffect(() => {
     return () => {
       clearPeekTimer();
+      if (autoAdvanceTimerRef.current) {
+        clearTimeout(autoAdvanceTimerRef.current);
+      }
       stopAudioCleanup();
       stopQariPlayback();
     };
@@ -182,10 +219,79 @@ export function SimpleReciteView({
     }, 1400);
   };
 
+  const handleFontStep = (delta: -1 | 1) => {
+    setFontScale((prev) => {
+      const next = stepArabicFontScale(prev, delta);
+      saveArabicFontScale(next);
+      return next;
+    });
+  };
+
+  const resetTrackingForNewPassage = useCallback(() => {
+    const fresh = createInitialTilawaTrackingState();
+    trackingRef.current = fresh;
+    setTrackingState(fresh);
+    setActiveMistake(null);
+    setTakeCompleteSuccess(false);
+    speechStartedRef.current = false;
+    noiseFloorRef.current = 0.003;
+  }, []);
+
+  const handleNextAyah = useCallback(() => {
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    const nextRange = advanceToNextAyahRange(fromAyah, toAyah, surahMeta.numberOfAyahs);
+    setFromAyah(nextRange.fromAyah);
+    setToAyah(nextRange.toAyah);
+    setCurrentTrack(surah, nextRange.fromAyah);
+    resetTrackingForNewPassage();
+  }, [fromAyah, toAyah, surahMeta.numberOfAyahs, setCurrentTrack, surah, resetTrackingForNewPassage]);
+
+  const handleTryAgain = useCallback(() => {
+    stopQariPlayback();
+    setIsPlayingQari(false);
+    setTappedWordIdx(null);
+    resetTrackingForNewPassage();
+  }, [resetTrackingForNewPassage]);
+
+  useEffect(() => {
+    const lastWordGlobalIdx =
+      flattenedWords.length > 0 ? flattenedWords[flattenedWords.length - 1].globalIdx : null;
+    if (
+      !shouldAutoAdvanceAyah({
+        autoAdvance,
+        isReciting,
+        activeWordIndex0: trackingState.activeWordIndex0,
+        lastWordGlobalIdx,
+        alreadyScheduled: autoAdvanceTimerRef.current !== null,
+      })
+    ) {
+      return;
+    }
+    if (toAyah >= surahMeta.numberOfAyahs) return;
+
+    autoAdvanceTimerRef.current = setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      handleNextAyah();
+    }, 1200);
+  }, [
+    autoAdvance,
+    isReciting,
+    trackingState.activeWordIndex0,
+    flattenedWords,
+    toAyah,
+    surahMeta.numberOfAyahs,
+    handleNextAyah,
+  ]);
+
   const handleToggleQari = () => {
+    unlockAudioSync();
     if (isPlayingQari) {
       stopQariPlayback();
       setIsPlayingQari(false);
+      setTappedWordIdx(null);
       return;
     }
     setCurrentTrack(surah, fromAyah);
@@ -259,13 +365,12 @@ export function SimpleReciteView({
       return;
     }
 
+    // Resume AudioContext synchronously inside user tap gesture for iOS Safari
+    unlockAudioSync();
     stopQariPlayback();
     setIsPlayingQari(false);
-    setTakeCompleteSuccess(false);
-    setActiveMistake(null);
-    const fresh = createInitialTilawaTrackingState();
-    trackingRef.current = fresh;
-    setTrackingState(fresh);
+    setTappedWordIdx(null);
+    resetTrackingForNewPassage();
     pcmChunksRef.current = [];
     batcherRef.current.reset();
 
@@ -301,10 +406,33 @@ export function SimpleReciteView({
       const ctx = new AudioCtx();
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
       const chain = createVocalFocusChain(ctx, stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
       const proc = ctx.createScriptProcessor(2048, 1, 1);
+
+      const timeData = new Float32Array(analyser.fftSize);
+      const updateLevel = () => {
+        if (!analyserRef.current) return;
+        analyserRef.current.getFloatTimeDomainData(timeData);
+        const rms = computeFrameRms(timeData);
+        const gate = evaluateAdaptiveSilenceGate(rms, noiseFloorRef.current);
+        noiseFloorRef.current = gate.nextNoiseFloor;
+        setMicLevel(gate.normalizedLevel);
+        levelRafRef.current = requestAnimationFrame(updateLevel);
+      };
 
       proc.onaudioprocess = (ev) => {
         const input = ev.inputBuffer.getChannelData(0);
+        const rms = computeFrameRms(input);
+        const gate = evaluateAdaptiveSilenceGate(rms, noiseFloorRef.current);
+        noiseFloorRef.current = gate.nextNoiseFloor;
+        if (gate.isSpeech) {
+          speechStartedRef.current = true;
+        }
+        // Adaptive silence gate: avoid triggering false Tajweed warnings before speech starts
+        if (!speechStartedRef.current && !gate.isSpeech) {
+          return;
+        }
         const pcm16k = downsampleMonoPCM(input, ctx.sampleRate, 16000);
         pcmChunksRef.current.push(pcm16k);
         batcherRef.current.push(pcm16k, (readyBatch) => {
@@ -314,12 +442,15 @@ export function SimpleReciteView({
         });
       };
 
-      chain.outputNode.connect(proc);
+      chain.outputNode.connect(analyser);
+      analyser.connect(proc);
       proc.connect(ctx.destination);
+      analyserRef.current = analyser;
       streamRef.current = stream;
       ctxRef.current = ctx;
       chainRef.current = chain;
       procRef.current = proc;
+      levelRafRef.current = requestAnimationFrame(updateLevel);
       setIsReciting(true);
     } catch (err) {
       stopAudioCleanup();
@@ -409,6 +540,61 @@ export function SimpleReciteView({
         <div className="flex flex-wrap items-center gap-2">
           <SimpleReadyCheck onSnapshotChange={setReadinessSnapshot} />
 
+          <div
+            role="group"
+            aria-label="Arabic font size"
+            className="inline-flex items-center border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-full overflow-hidden text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => handleFontStep(-1)}
+              disabled={fontScale === 0}
+              aria-label="Decrease Arabic font size"
+              className="px-2.5 py-1.5 hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFontStep(1)}
+              disabled={fontScale === 3}
+              aria-label="Increase Arabic font size"
+              className="px-2.5 py-1.5 border-l border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-pressed={tajweedColors}
+            onClick={() => setTajweedColors((prev) => !prev)}
+            className={cn(
+              'px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer',
+              tajweedColors
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span>Tajweed Colors</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={autoAdvance}
+            onClick={() => setAutoAdvance((prev) => !prev)}
+            className={cn(
+              'px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer',
+              autoAdvance
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            <FastForward className="w-3.5 h-3.5" />
+            <span>Auto-Advance</span>
+          </button>
+
           <button
             type="button"
             aria-pressed={hideWords}
@@ -458,6 +644,7 @@ export function SimpleReciteView({
                     const hasError = errorSet.has(w.globalIdx);
                     const isUnlocked = unlockedSet.has(w.globalIdx);
                     const isActive = trackingState.activeWordIndex0 === w.globalIdx;
+                    const isTapped = tappedWordIdx === w.globalIdx;
                     const isBlurred = isSimpleWordBlurred({
                       wordIndex: w.globalIdx,
                       hideWords,
@@ -465,10 +652,38 @@ export function SimpleReciteView({
                       activeWordIndex0: trackingState.activeWordIndex0,
                       peekedWordIndex,
                     });
+                    const tajweedAccent =
+                      !isBlurred && !hasError && !isUnlocked && !isActive
+                        ? getSimpleWordTajweedColorClass(w.text, tajweedColors)
+                        : '';
                     return (
                       <span
                         key={w.globalIdx}
-                        title={isBlurred ? 'Tap or hold to peek' : undefined}
+                        title={isBlurred ? 'Tap or hold to peek' : 'Tap to hear Ayah with Qari'}
+                        onClick={() => {
+                          if (isBlurred) return;
+                          unlockAudioSync();
+                          stopQariPlayback();
+                          setTappedWordIdx(w.globalIdx);
+                          setIsPlayingQari(true);
+                          playQariAyahSync({
+                            reciterIdOrSlug: activeReciter.id,
+                            surah,
+                            ayah: a.numberInSurah,
+                            onEnded: () => {
+                              setIsPlayingQari(false);
+                              setTappedWordIdx(null);
+                            },
+                            onError: () => {
+                              setIsPlayingQari(false);
+                              setTappedWordIdx(null);
+                            },
+                            onBlocked: () => {
+                              setIsPlayingQari(false);
+                              setTappedWordIdx(null);
+                            },
+                          });
+                        }}
                         onPointerDown={() => {
                           if (isBlurred) {
                             handlePeekStart(w.globalIdx);
@@ -490,15 +705,16 @@ export function SimpleReciteView({
                           }
                         }}
                         className={cn(
-                          'inline-block font-quran text-3xl sm:text-4xl px-1.5 mx-0.5 rounded-[4px] transition-colors',
+                          'inline-block font-quran px-1.5 mx-0.5 rounded-[4px] transition-colors cursor-pointer',
+                          getArabicFontSizeClass(fontScale),
                           getSimpleWordBlurClass(isBlurred),
                           hasError
                             ? 'border-b-2 border-[#D97706] bg-[#D97706]/10 text-[var(--ink-primary)]'
-                            : isActive
+                            : isActive || isTapped
                               ? 'bg-[#236B4E]/20 text-[#236B4E]'
                               : isUnlocked
                                 ? 'text-[#236B4E]'
-                                : 'text-[var(--ink-primary)]'
+                                : tajweedAccent || 'text-[var(--ink-primary)]'
                         )}
                       >
                         {w.text}
@@ -586,27 +802,16 @@ export function SimpleReciteView({
       </div>
 
       {/* Single Bottom Action Dock */}
-      <div dir="ltr" className="flex flex-col items-center gap-3 pt-2">
-        <button
-          type="button"
-          onClick={handleToggleRecite}
-          disabled={isCheckingClip}
-          className={cn(
-            'px-8 py-4 rounded-full font-medium text-base inline-flex items-center gap-3 shadow-sm transition-all cursor-pointer disabled:opacity-60',
-            isReciting
-              ? 'bg-[#A8382B] text-[#FAF8F2]'
-              : 'bg-[#236B4E] text-[#FAF8F2] hover:opacity-95'
-          )}
-        >
-          {isReciting ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          <span>
-            {isCheckingClip
-              ? 'Checking your recitation...'
-              : isReciting
-                ? 'Stop Reciting'
-                : 'Start Reciting'}
-          </span>
-        </button>
+      <div dir="ltr" className="flex flex-col items-center gap-2 pt-2">
+        <SimpleMicDock
+          isReciting={isReciting}
+          isCheckingClip={isCheckingClip}
+          micLevel={micLevel}
+          canAdvanceAyah={fromAyah < surahMeta.numberOfAyahs}
+          onToggleRecite={handleToggleRecite}
+          onTryAgain={handleTryAgain}
+          onNextAyah={handleNextAyah}
+        />
 
         <div className="flex items-center gap-4 text-xs text-[var(--ink-muted)]">
           <Link

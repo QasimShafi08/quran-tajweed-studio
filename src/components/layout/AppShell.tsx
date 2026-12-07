@@ -728,7 +728,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <SettingsDrawer isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <DevTelemetryDrawer />
+      {uiMode === 'studio' && <DevTelemetryDrawer />}
     </div>
   );
 }
