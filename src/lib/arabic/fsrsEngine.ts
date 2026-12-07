@@ -602,20 +602,118 @@ function mirrorDeckToIndexedDb(deck: FsrsDeckState): void {
   }
 }
 
+export type UnifiedComprehensionLevel = 'needs_review' | 'familiar' | 'mastered';
+
+/** Maps an FSRS card's state/stability into the 3-level comprehension mastery scale. */
+export function fsrsCardToComprehensionLevel(card: FsrsCard): UnifiedComprehensionLevel | null {
+  if (card.state === 'unseen') return null;
+  if (card.state === 'mastered') return 'mastered';
+  return card.stability < 2.5 ? 'needs_review' : 'familiar';
+}
+
+/** Applies a comprehension mastery level ('needs_review' | 'familiar' | 'mastered') onto an FSRS card. */
+export function applyComprehensionMasteryToCard(
+  card: FsrsCard,
+  level: UnifiedComprehensionLevel,
+  nowMs: number = Date.now()
+): FsrsCard {
+  const rating: FsrsRating =
+    level === 'mastered' ? 'easy' : level === 'familiar' ? 'good' : 'again';
+  const reviewed = reviewFsrsCard(card, rating, nowMs);
+  if (level === 'mastered' && reviewed.state !== 'mastered') {
+    return { ...reviewed, state: 'mastered', stability: Math.max(reviewed.stability, 8.2) };
+  }
+  if (level === 'needs_review') {
+    return {
+      ...reviewed,
+      state: 'learning',
+      stability: Math.min(reviewed.stability, 1.2),
+      dueAt: nowMs,
+    };
+  }
+  if (level === 'familiar') {
+    return {
+      ...reviewed,
+      state: 'learning',
+      stability: Math.max(2.6, Math.min(reviewed.stability, 6.5)),
+    };
+  }
+  return reviewed;
+}
+
+/** Migrates legacy `qts_quranic_comprehension` wordMastery records into an FSRS deck without overwriting reviewed cards. */
+export function migrateLegacyComprehensionToFsrs(
+  deck: FsrsDeckState,
+  wordMastery: Record<string, string> | undefined,
+  nowMs: number = Date.now()
+): { deck: FsrsDeckState; migratedCount: number } {
+  if (!wordMastery || typeof wordMastery !== 'object') {
+    return { deck, migratedCount: 0 };
+  }
+  let migratedCount = 0;
+  let nextCards: Record<string, FsrsCard> | null = null;
+
+  for (const [id, rawLevel] of Object.entries(wordMastery)) {
+    if (rawLevel !== 'needs_review' && rawLevel !== 'familiar' && rawLevel !== 'mastered') {
+      continue;
+    }
+    const existing = (nextCards ?? deck.cards)[id];
+    if (!existing || existing.state !== 'unseen') {
+      continue;
+    }
+    if (!nextCards) {
+      nextCards = { ...deck.cards };
+    }
+    nextCards[id] = applyComprehensionMasteryToCard(existing, rawLevel, nowMs);
+    migratedCount += 1;
+  }
+
+  if (!nextCards || migratedCount === 0) {
+    return { deck, migratedCount: 0 };
+  }
+  return {
+    deck: {
+      ...deck,
+      updatedAt: nowMs,
+      totalReviews: deck.totalReviews + migratedCount,
+      cards: nextCards,
+    },
+    migratedCount,
+  };
+}
+
 export function loadFsrsDeck(): FsrsDeckState {
   if (typeof window === 'undefined') {
     return buildInitialFsrsDeck(0);
   }
+  const nowMs = Date.now();
+  let deck: FsrsDeckState;
   try {
     const raw = window.localStorage.getItem(FSRS_STORAGE_KEY);
-    if (!raw) {
-      const fresh = buildInitialFsrsDeck(Date.now());
-      return fresh;
-    }
-    return importFsrsDeckJson(raw, Date.now());
+    deck = raw ? importFsrsDeckJson(raw, nowMs) : buildInitialFsrsDeck(nowMs);
   } catch {
-    return buildInitialFsrsDeck(Date.now());
+    deck = buildInitialFsrsDeck(nowMs);
   }
+
+  try {
+    const legacyRaw = window.localStorage.getItem('qts_quranic_comprehension');
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as { wordMastery?: Record<string, string> };
+      const { deck: migrated, migratedCount } = migrateLegacyComprehensionToFsrs(
+        deck,
+        parsed?.wordMastery,
+        nowMs
+      );
+      if (migratedCount > 0) {
+        deck = migrated;
+        window.localStorage.setItem(FSRS_STORAGE_KEY, exportFsrsDeckJson(deck));
+      }
+    }
+  } catch {
+    // Ignore malformed legacy comprehension payload
+  }
+
+  return deck;
 }
 
 export function saveFsrsDeck(deck: FsrsDeckState): void {
