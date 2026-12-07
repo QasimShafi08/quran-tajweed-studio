@@ -26,6 +26,8 @@ import { preloadTilawaModel } from '@/lib/audio/tilawaEngine';
 import { clampAyahToSurah } from '@/lib/audio/unifiedRecitationEvaluator';
 import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
+import { useEngineConfig, type EngineToggleKey } from '@/context/EngineConfigContext';
+import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
 import { cn } from '@/lib/utils';
 
 const STAGE_LABELS: Array<{ key: PipelineStageKey; label: string }> = [
@@ -66,6 +68,16 @@ export function DevTelemetryDrawer() {
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [checkingPasscode, setCheckingPasscode] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const { toggles, toggleEngine } = useEngineConfig();
+  const crossRef = crossReferenceEnginePredictions(
+    [
+      { engine: 'tilawaAligner', wordIndex0: 0, passed: true, confidence: 0.95 },
+      { engine: 'tajweedFormer', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.92 },
+      { engine: 'cloudWhisper', wordIndex0: 0, passed: true, confidence: 0.96 },
+      { engine: 'phonemeG2P', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.98 },
+    ],
+    toggles
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -450,6 +462,45 @@ export function DevTelemetryDrawer() {
                 {tajweedMetrics.activeMaddBeatsHeld.toFixed(1)} /{' '}
                 {tajweedMetrics.targetMaddBeats || '—'} beats
               </div>
+            </div>
+          </div>
+
+          {/* Engine Isolation Toggles + Cross-Reference Consensus */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-widest text-[#968E82]">
+                Engine Isolation (qts_engine_toggles)
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-[2px] bg-[#236B4E]/20 text-[#6EE7B7]">
+                {crossRef.summaryLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { key: 'tilawaAligner', label: 'Tilawa Aligner' },
+                  { key: 'tajweedFormer', label: 'TajweedFormer V4' },
+                  { key: 'cloudWhisper', label: 'Cloud Whisper' },
+                  { key: 'phonemeG2P', label: 'Phoneme G2P' },
+                ] as Array<{ key: EngineToggleKey; label: string }>
+              ).map((item) => {
+                const enabled = toggles[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => toggleEngine(item.key)}
+                    className={cn(
+                      'px-2 py-1 rounded-[2px] border text-[10px] cursor-pointer',
+                      enabled
+                        ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                        : 'border-[#2B2824] bg-[#11100E] text-[#968E82]'
+                    )}
+                  >
+                    {item.label}: {enabled ? 'ON' : 'OFF'}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

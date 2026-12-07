@@ -32,6 +32,8 @@ import {
   type HardwareRuntimeCapabilities,
   type OfflinePackVerificationResult,
 } from '@/lib/audio/studioDiagnostics';
+import { useEngineConfig } from '@/context/EngineConfigContext';
+import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
 import { cn } from '@/lib/utils';
 
 export interface StudioOverviewHubProps {
@@ -87,6 +89,16 @@ export function StudioOverviewHub({ resumeHref, resumeLabel }: StudioOverviewHub
     null
   );
   const [verifyingPacks, setVerifyingPacks] = useState(false);
+  const { toggles } = useEngineConfig();
+  const crossRef = crossReferenceEnginePredictions(
+    [
+      { engine: 'tilawaAligner', wordIndex0: 0, passed: true, confidence: 0.95 },
+      { engine: 'tajweedFormer', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.92 },
+      { engine: 'cloudWhisper', wordIndex0: 0, passed: true, confidence: 0.96 },
+      { engine: 'phonemeG2P', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.98 },
+    ],
+    toggles
+  );
 
   useEffect(() => {
     setOpenMushafOnLaunch(getOpenMushafOnLaunchPreference());
@@ -140,9 +152,14 @@ export function StudioOverviewHub({ resumeHref, resumeLabel }: StudioOverviewHub
       <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-6 sm:p-8 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-brass)] font-semibold block">
-              Itqan &middot; Unified v2 Engine Hub
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-brass)] font-semibold">
+                Itqan &middot; Unified v2 Engine Hub
+              </span>
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded-full border border-[#236B4E]/35 bg-[#236B4E]/10 text-[#236B4E]">
+                {crossRef.summaryLabel}
+              </span>
+            </div>
             <h1 className="font-serif text-2xl sm:text-4xl font-semibold tracking-[-0.02em]">
               Archival Mushaf, Neural Word Tracking &amp; Acoustic Tajweed Lab
             </h1>

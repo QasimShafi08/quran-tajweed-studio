@@ -17,6 +17,11 @@ import {
 } from '@/lib/stores/engineSettingsStore';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import {
+  useEngineConfig,
+  type EngineToggleKey,
+} from '@/context/EngineConfigContext';
+import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
+import {
   isTilawaCachedReady,
   preloadTilawaModel,
   setTilawaEnabled,
@@ -75,6 +80,51 @@ const BONUS_SWITCHES: Array<{
 export default function EnginesPage() {
   const settings = useEngineSettingsStore();
   const openDevXRay = useDevConsoleStore((s) => s.setOpen);
+  const { toggles, serverReachable, toggleEngine, resetEngineToggles } = useEngineConfig();
+
+  const crossRefPreview = crossReferenceEnginePredictions(
+    [
+      { engine: 'tilawaAligner', wordIndex0: 0, passed: true, confidence: 0.95 },
+      { engine: 'tajweedFormer', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.92 },
+      { engine: 'cloudWhisper', wordIndex0: 0, passed: true, confidence: 0.96 },
+      { engine: 'phonemeG2P', wordIndex0: 0, passed: true, tajweedRule: 'clean', confidence: 0.98 },
+    ],
+    toggles
+  );
+
+  const ENGINE_ISOLATION_ITEMS: Array<{
+    key: EngineToggleKey;
+    label: string;
+    detail: string;
+    serverOnly?: boolean;
+  }> = [
+    {
+      key: 'tilawaAligner',
+      label: 'Tilawa Aligner (@tilawa/core)',
+      detail: 'Real-time on-device word tracker',
+    },
+    {
+      key: 'tajweedFormer',
+      label: 'TajweedFormer V4 (@quran-lab/tajweedformer)',
+      detail: 'On-device acoustic Tajweed classifier',
+    },
+    {
+      key: 'cloudWhisper',
+      label: 'Cloud Whisper (faster-whisper)',
+      detail: serverReachable
+        ? 'Python server ASR verification (/v1/health reachable)'
+        : 'Python server ASR verification (/v1/health offline)',
+      serverOnly: true,
+    },
+    {
+      key: 'phonemeG2P',
+      label: 'Phoneme G2P Lattice (quran-g2p / p2g)',
+      detail: serverReachable
+        ? 'Server classical Tajweed reference lattice'
+        : 'Server classical lattice (/v1/health offline)',
+      serverOnly: true,
+    },
+  ];
 
   const [sweeping, setSweeping] = useState(false);
   const [sweepResults, setSweepResults] = useState<SweepItem[] | null>(null);
@@ -269,7 +319,10 @@ export default function EnginesPage() {
               </button>
               <button
                 type="button"
-                onClick={() => settings.resetEngineSettings()}
+                onClick={() => {
+                  settings.resetEngineSettings();
+                  resetEngineToggles();
+                }}
                 className="px-3 py-2.5 min-h-[42px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -304,6 +357,50 @@ export default function EnginesPage() {
             </div>
           )}
         </header>
+
+        {/* Per-Engine Isolation & Cross-Reference Consensus */}
+        <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="font-mono text-[11px] uppercase tracking-widest text-[#236B4E] font-semibold flex items-center gap-2">
+              <Sliders className="w-4 h-4" />
+              <span>AI Engine Isolation Toggles (qts_engine_toggles)</span>
+            </div>
+            <span className="px-2.5 py-1 rounded-full border border-[#236B4E]/40 bg-[#236B4E]/10 font-mono text-[11px] text-[#236B4E]">
+              {crossRefPreview.summaryLabel} · {crossRefPreview.activeEnginesCount}/4 Active
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {ENGINE_ISOLATION_ITEMS.map((item) => {
+              const active = toggles[item.key];
+              return (
+                <div
+                  key={item.key}
+                  className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] flex items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs font-semibold truncate">{item.label}</div>
+                    <div className="text-[11px] text-[var(--ink-secondary)]">{item.detail}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={active}
+                    onClick={() => toggleEngine(item.key)}
+                    className={cn(
+                      'px-3 py-1.5 rounded-[4px] font-mono text-xs shrink-0 cursor-pointer transition-colors',
+                      active
+                        ? 'bg-[#236B4E] text-[#FAF8F2]'
+                        : 'border border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                    )}
+                  >
+                    {active ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Core Engines */}
         <section className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] p-5 space-y-4">

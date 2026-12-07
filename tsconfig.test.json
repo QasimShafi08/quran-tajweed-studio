@@ -73,6 +73,7 @@
     "src/lib/ui/uiMode.ts",
     "src/lib/ui/simpleHideWords.ts",
     "src/lib/ui/simpleDiagnostics.ts",
+    "src/lib/engineCrossReference.ts",
     "src/config/brand.ts",
     "src/lib/utils.ts",
     "src/components/simple/SimpleBugReportModal.tsx",
@@ -84,6 +85,7 @@
     "src/lib/__tests__/uiMode.test.ts",
     "src/lib/__tests__/simpleHideWords.test.ts",
     "src/lib/__tests__/simpleDiagnostics.test.ts",
-    "src/lib/__tests__/aboutPage.test.tsx"
+    "src/lib/__tests__/aboutPage.test.tsx",
+    "src/lib/__tests__/engineCrossReference.test.ts"
   ]
 }
