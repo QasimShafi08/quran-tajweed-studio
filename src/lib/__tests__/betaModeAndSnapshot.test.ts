@@ -6,6 +6,12 @@ import {
   verifyBetaPasscode,
 } from '../beta/betaModeStore';
 import { buildBetaSnapshotReport } from '../beta/snapshotReportGenerator';
+import {
+  buildSimpleSessionSummary,
+  exportSimpleSessionSnapshot,
+  mergePcm16kChunks,
+} from '../audio/simpleSessionSummary';
+import { resetUsageMetrics } from '../telemetry/usageMetrics';
 
 test('verifyBetaPasscode supports env config, non-prod fallback, and production fail-closed', () => {
   assert.equal(resolveConfiguredBetaPasscode('custom-secret', 'production'), 'custom-secret');
@@ -79,4 +85,48 @@ test('buildBetaSnapshotReport generates sanitized JSON and Markdown without PII'
   assert.match(report.markdownReport, /12 mastered · 5 learning · 3 due/);
   assert.match(report.markdownReport, /hafs-01-ghunnah \(4\)/);
   assert.match(report.markdownReport, /Offline/);
+});
+
+test('simpleSessionSummary merges PCM chunks, shapes summary, and exports non-PII snapshot offline-safely', () => {
+  const merged = mergePcm16kChunks([
+    new Float32Array([0.1, 0.2]),
+    new Float32Array([0.3]),
+  ]);
+  assert.equal(merged.length, 3);
+  assert.ok(Math.abs(merged[2] - 0.3) < 1e-6);
+
+  const summary = buildSimpleSessionSummary({
+    surah: 1,
+    fromAyah: 1,
+    toAyah: 4,
+    mistakesCount: 0,
+    paceMetrics: {
+      score: 91,
+      status: 'balanced',
+      userSpeakingSec: 8.2,
+      reciterSpeakingSec: 8.0,
+      ratio: 1.02,
+    },
+  });
+  assert.equal(summary.cleanTake, true);
+  assert.equal(summary.paceScorePct, 91);
+
+  resetUsageMetrics();
+  const payloads: Array<Record<string, unknown>> = [];
+  const report = exportSimpleSessionSnapshot(summary, {
+    format: 'json',
+    action: 'copy',
+    analyticsEndpoint: 'https://api.example.com/v1/telemetry/events',
+    fetchImpl: (async (_url: string, init?: RequestInit) => {
+      payloads.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      throw new Error('offline');
+    }) as unknown as typeof fetch,
+  });
+
+  const parsed = JSON.parse(report.jsonReport);
+  assert.equal(parsed.metadata.mode, 'simple_recite');
+  assert.equal(parsed.metadata.cleanTake, true);
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].event, 'beta_report_exported');
+  resetUsageMetrics();
 });

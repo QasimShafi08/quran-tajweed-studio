@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight, Shuffle, GitFork, Moon, Radio } from 'lucide-react';
+import { Volume2, ArrowRight, Sparkles, Eye, EyeOff, Flag, Palette, FastForward, PanelRight, Shuffle, GitFork, Moon, Radio } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
@@ -89,6 +89,11 @@ import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 import { useSimpleReciteTimers } from './useSimpleReciteTimers';
+import { SimpleSessionSummaryCards } from './SimpleSessionSummaryCards';
+import {
+  buildSimpleSessionSummary,
+  mergePcm16kChunks,
+} from '@/lib/audio/simpleSessionSummary';
 
 interface AyahItem {
   numberInSurah: number;
@@ -566,16 +571,9 @@ export function SimpleReciteView({
         }
       }
 
-      const chunks = pcmChunksRef.current;
-      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
-      if (totalLen > 4800) {
+      const merged = mergePcm16kChunks(pcmChunksRef.current);
+      if (merged.length > 4800) {
         setIsCheckingClip(true);
-        const merged = new Float32Array(totalLen);
-        let offset = 0;
-        for (const c of chunks) {
-          merged.set(c, offset);
-          offset += c.length;
-        }
         try {
           const res = await reverifyFullTakeAudio({
             pcm16k: merged,
@@ -589,6 +587,13 @@ export function SimpleReciteView({
           setTrackingState(res.trackingState);
           setActiveMistake(res.replayMistakes[0] ?? null);
           setTakeCompleteSuccess(res.replayMistakes.length === 0);
+          buildSimpleSessionSummary({
+            surah,
+            fromAyah,
+            toAyah: Math.max(fromAyah, toAyah),
+            mistakesCount: res.replayMistakes.length,
+            recordWeaknessOnMistake: res.replayMistakes.length > 0,
+          });
         } catch {
           // keep live tracking state
         } finally {
@@ -1357,43 +1362,6 @@ export function SimpleReciteView({
           </div>
         )}
 
-        {paceMetrics && (
-          <div
-            dir="ltr"
-            className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs"
-          >
-            <span className="font-medium text-[var(--ink-primary)]">
-              Pause-Free Pace: <strong>{paceMetrics.score}%</strong> ({paceMetrics.status})
-            </span>
-            <span className="text-[var(--ink-secondary)]">
-              Your speaking: {paceMetrics.userSpeakingSec}s · Qari reference:{' '}
-              {paceMetrics.reciterSpeakingSec}s
-            </span>
-          </div>
-        )}
-
-        {maqamResult && maqamResult.status === 'ok' && (
-          <div
-            dir="ltr"
-            className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] space-y-1 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-[var(--ink-primary)]">
-                Maqam Detected: <strong>{maqamResult.best.maqam}</strong> (Tonic{' '}
-                {maqamResult.best.tonicLabel})
-              </span>
-              <span className="font-mono text-[#236B4E]">
-                {maqamResult.best.accuracyPct}% fit · {maqamResult.best.avgDeviationCents}&cent; avg
-                dev
-              </span>
-            </div>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Based on {maqamResult.voicedSeconds}s of voice and {maqamResult.heldNotes} held notes;
-              random pitches score ~40&ndash;50%.
-            </p>
-          </div>
-        )}
-
         {selfPlaybackEnabled && selfPlaybackUrl && !isReciting && (
           <div
             dir="ltr"
@@ -1441,25 +1409,17 @@ export function SimpleReciteView({
           </div>
         )}
 
-        {takeCompleteSuccess && !coachingTip && (
-          <div
-            dir="ltr"
-            className="p-4 border border-[#236B4E]/40 bg-[#236B4E]/10 rounded-[6px] flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-2 text-sm font-medium text-[#236B4E]">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Mashallah — clean recitation with zero slips detected!</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setUiMode('studio')}
-              className="text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>See detailed breakdown in Studio mode</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <SimpleSessionSummaryCards
+          surah={surah}
+          fromAyah={fromAyah}
+          toAyah={Math.max(fromAyah, toAyah)}
+          mistakesCount={trackingState.confirmedMistakes.length}
+          paceMetrics={paceMetrics}
+          maqamResult={maqamResult}
+          takeCompleteSuccess={takeCompleteSuccess}
+          hasCoachingTip={Boolean(coachingTip)}
+          onSwitchToStudio={() => setUiMode('studio')}
+        />
 
         {micError && (
           <p dir="ltr" className="text-xs text-[#A8382B] text-center">
