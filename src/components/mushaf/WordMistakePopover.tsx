@@ -1,15 +1,22 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { RotateCcw, Volume2, X } from 'lucide-react';
+import { Check, Flag, Mic, RotateCcw, Volume2, X } from 'lucide-react';
 import type { HydratedMushafWord } from '../../lib/quran/mushafHydration';
+import type { RecitationReviewMode } from '../../lib/stores/engineSettingsStore';
 
 export interface WordMistakePopoverProps {
   word: HydratedMushafWord | null;
   isReciting: boolean;
   anchorRect?: { top: number; left: number; width: number } | null;
+  reviewMode?: RecitationReviewMode;
+  hasSelfAudio?: boolean;
+  aiErrorFlagged?: boolean;
+  onHearMine?: (word: HydratedMushafWord) => void;
   onHearQari: (word: HydratedMushafWord) => void;
   onRepeatFromHere: (ayahKey: string, wordIndex: number) => void;
+  onDismissMistake?: (word: HydratedMushafWord) => void;
+  onFlagAiError?: (word: HydratedMushafWord, note?: string) => void;
   onClose: () => void;
 }
 
@@ -32,8 +39,14 @@ export function WordMistakePopover({
   word,
   isReciting,
   anchorRect,
+  reviewMode = 'acoustic_studio',
+  hasSelfAudio = false,
+  aiErrorFlagged = false,
+  onHearMine,
   onHearQari,
   onRepeatFromHere,
+  onDismissMistake,
+  onFlagAiError,
   onClose,
 }: WordMistakePopoverProps) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +111,7 @@ export function WordMistakePopover({
       aria-label="Word mistake comparison"
       dir="ltr"
       style={style}
-      className="w-72 max-w-[calc(100vw-2rem)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-xl p-3 space-y-2.5 text-xs"
+      className="w-80 max-w-[calc(100vw-2rem)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-xl p-3 space-y-2.5 text-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-[#A8382B] font-semibold">
@@ -133,28 +146,71 @@ export function WordMistakePopover({
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      {reviewMode === 'acoustic_studio' && word.tajweedHint && (
+        <div className="px-2 py-1.5 rounded-[4px] border border-[#B57C24]/30 bg-[#B57C24]/10 text-[11px] text-[#B57C24]">
+          Tajweed / Makhraj cue: {word.tajweedHint}
+        </div>
+      )}
+
+      {/* 4-Action Mistake Controls: Hear Mine, Hear Qari, Dismiss, Flag AI */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          disabled={!hasSelfAudio || !onHearMine}
+          onClick={() => onHearMine?.(word)}
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[#B57C24] text-[11px] font-medium text-[var(--ink-primary)] cursor-pointer disabled:opacity-40"
+        >
+          <Mic className="w-3.5 h-3.5 text-[#B57C24]" />
+          <span>Hear Mine</span>
+        </button>
+
         <button
           type="button"
           onClick={() => onHearQari(word)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[#236B4E] text-[11px] font-medium text-[var(--ink-primary)] cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[#236B4E] text-[11px] font-medium text-[var(--ink-primary)] cursor-pointer"
         >
           <Volume2 className="w-3.5 h-3.5 text-[#236B4E]" />
           <span>Hear Qari</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onRepeatFromHere(word.ayahKey, word.wordIndex);
-            onClose();
-          }}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[#B57C24]/50 bg-[#B57C24]/15 hover:bg-[#B57C24]/25 text-[11px] font-medium text-[#B57C24] cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Repeat from Here</span>
-        </button>
+        {onDismissMistake && (
+          <button
+            type="button"
+            onClick={() => {
+              onDismissMistake(word);
+              onClose();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[#236B4E] text-[11px] font-medium text-[var(--ink-secondary)] cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5 text-[#236B4E]" />
+            <span>Dismiss</span>
+          </button>
+        )}
+
+        {onFlagAiError && (
+          <button
+            type="button"
+            disabled={aiErrorFlagged}
+            onClick={() => onFlagAiError(word)}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[#A8382B] text-[11px] font-medium text-[var(--ink-secondary)] cursor-pointer disabled:opacity-60"
+          >
+            <Flag className="w-3.5 h-3.5 text-[#A8382B]" />
+            <span>{aiErrorFlagged ? 'Flagged AI' : 'Flag AI'}</span>
+          </button>
+        )}
       </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          onRepeatFromHere(word.ayahKey, word.wordIndex);
+          onClose();
+        }}
+        className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border border-[#B57C24]/50 bg-[#B57C24]/15 hover:bg-[#B57C24]/25 text-[11px] font-medium text-[#B57C24] cursor-pointer"
+      >
+        <RotateCcw className="w-3.5 h-3.5" />
+        <span>Repeat from Here</span>
+      </button>
     </div>
   );
 }

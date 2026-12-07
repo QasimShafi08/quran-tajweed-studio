@@ -1,6 +1,11 @@
 import { getDeckSummaryStats, loadFsrsDeck } from '../arabic/fsrsEngine';
 import { useArabicComprehensionStore } from '../study/arabicComprehensionStore';
 import { loadWeakSpotStats, type WeakSpotStatsState } from '../audio/unifiedRecitationEvaluator';
+import {
+  exportSanitizedFlaggedAiErrors,
+  useMistakeHistoryStore,
+  type SanitizedAiErrorReportEntry,
+} from '../stores/mistakeHistoryStore';
 import { useBetaModeStore, type BetaFeatureFlags } from './betaModeStore';
 
 const BLOCKED_SNAPSHOT_KEYS = new Set([
@@ -28,6 +33,7 @@ export interface BetaSnapshotInput {
     comprehensionSummary: { needsReview: number; familiar: number; mastered: number };
   };
   weakSpots: WeakSpotStatsState;
+  flaggedAiErrors?: SanitizedAiErrorReportEntry[];
   extraNonPii?: Record<string, unknown>;
 }
 
@@ -76,6 +82,9 @@ export function buildBetaSnapshotReport(input: BetaSnapshotInput): BetaSnapshotR
       topRules: Object.fromEntries(topRules),
       topAyahs: Object.fromEntries(topAyahs),
     },
+    ...(input.flaggedAiErrors && input.flaggedAiErrors.length > 0
+      ? { flaggedAiErrors: input.flaggedAiErrors }
+      : {}),
     ...(Object.keys(safeExtras).length > 0 ? { metadata: safeExtras } : {}),
   };
 
@@ -107,6 +116,9 @@ export function collectLiveBetaSnapshotReport(): BetaSnapshotReport {
   const compSummary = useArabicComprehensionStore.getState().getMasterySummary();
   const weakSpots = loadWeakSpotStats();
   const beta = useBetaModeStore.getState();
+  const flaggedAiErrors = exportSanitizedFlaggedAiErrors(
+    useMistakeHistoryStore.getState().entries
+  );
 
   return buildBetaSnapshotReport({
     online: typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -119,5 +131,6 @@ export function collectLiveBetaSnapshotReport(): BetaSnapshotReport {
       comprehensionSummary: compSummary,
     },
     weakSpots,
+    flaggedAiErrors,
   });
 }

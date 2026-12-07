@@ -596,7 +596,7 @@ export default function EnginesPage() {
 
           <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px]">
             {BONUS_SWITCHES.map((item) => {
-              const active = settings[item.key];
+              const active = Boolean(settings[item.key]);
               return (
                 <div
                   key={item.key}

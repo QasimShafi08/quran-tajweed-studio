@@ -20,9 +20,19 @@ import {
   type WordRecitationState,
 } from '@/lib/quran/mushafHydration';
 import { WordMistakePopover } from './WordMistakePopover';
+import { RecitationModeBar } from './RecitationModeBar';
+import { SessionReviewSummaryModal } from './SessionReviewSummaryModal';
 import { AyahStudySheet, type AyahStudyTarget } from './AyahStudySheet';
 import { KhatmahProgressBar } from './KhatmahProgressBar';
 import { PageNavigatorDrawer } from './PageNavigatorDrawer';
+import { useEngineSettingsStore } from '@/lib/stores/engineSettingsStore';
+import {
+  computeSessionRecallMetrics,
+  useMistakeHistoryStore,
+  type MistakeHistoryEntry,
+} from '@/lib/stores/mistakeHistoryStore';
+import { encodePCMToWavBlob } from '@/lib/audio/pitchEngine';
+import { getSharedAudioElement } from '@/lib/audio/iosUnlock';
 import {
   MUSHAF_THEME_STYLES,
   loadMushafTheme,
@@ -186,6 +196,37 @@ export function MadaniMushafPageReader({
 }) {
   const activeReciter = useAudioStore((s) => s.activeReciter);
   const liveRecitedWord = useAudioStore((s) => s.liveRecitedWord);
+  const lastTakePcm16k = useAudioStore((s) => s.lastTakePcm16k);
+  const dismissSessionMistake = useAudioStore((s) => s.dismissSessionMistake);
+
+  const {
+    recitationReviewMode,
+    hifzTashkeelStrict,
+    hifzHaltOnMistake,
+    hideWords,
+    sessionScope,
+    setRecitationReviewMode,
+    setHifzHaltOnMistake,
+    setHifzTashkeelStrict,
+    setHideWords,
+    setSessionScope,
+  } = useEngineSettingsStore();
+
+  const {
+    entries: mistakeHistoryEntries,
+    recordMistake,
+    dismissMistake,
+    flagAiError,
+  } = useMistakeHistoryStore();
+
+  const sessionIdRef = useRef<string>(`sess-${Date.now()}`);
+  const prevIsRecitingRef = useRef<boolean>(isReciting);
+  const [reviewSummaryOpen, setReviewSummaryOpen] = useState(false);
+  const [customRange, setCustomRange] = useState<{ fromAyah: number; toAyah: number }>({
+    fromAyah: 1,
+    toAyah: 7,
+  });
+  const [selfTakeUrl, setSelfTakeUrl] = useState<string | null>(null);
 
   const [data, setData] = useState<MushafPageData | null>(null);
   const rangePlayer = useQuranRangePlayer({
@@ -225,6 +266,48 @@ export function MadaniMushafPageReader({
   useEffect(() => {
     setMushafTheme(loadMushafTheme('recite'));
   }, []);
+
+  useEffect(() => {
+    if (!lastTakePcm16k || lastTakePcm16k.length === 0) {
+      setSelfTakeUrl(null);
+      return;
+    }
+    const wav = encodePCMToWavBlob(lastTakePcm16k, 16000);
+    const url = URL.createObjectURL(wav);
+    setSelfTakeUrl(url);
+    return () => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    };
+  }, [lastTakePcm16k]);
+
+  useEffect(() => {
+    if (recitationReviewMode === 'hifz_tarteel') {
+      setMode(hideWords ? 'memorize' : 'recite');
+      setHideLevel('all');
+    } else if (hideWords) {
+      setMode('memorize');
+    } else if (mode === 'memorize') {
+      setMode('recite');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recitationReviewMode, hideWords]);
+
+  // Open end-of-session review summary automatically when stopping a full-page or range session
+  useEffect(() => {
+    const wasReciting = prevIsRecitingRef.current;
+    prevIsRecitingRef.current = isReciting;
+    if (
+      wasReciting &&
+      !isReciting &&
+      (sessionScope === 'full_page' || sessionScope === 'custom_range')
+    ) {
+      setReviewSummaryOpen(true);
+    }
+  }, [isReciting, sessionScope]);
 
   // Pre-warm whole-Quran index when entering Recite or Memorize mode
   useEffect(() => {
@@ -288,6 +371,14 @@ export function MadaniMushafPageReader({
     if (!exists) return;
 
     setCursorWordId(targetId);
+    setRevealedWordIds((prev) => {
+      const next = new Set(prev);
+      const curIdx = data.words.findIndex((w) => w.id === targetId);
+      for (let i = 0; i <= curIdx; i += 1) {
+        if (data.words[i]) next.add(data.words[i].id);
+      }
+      return next;
+    });
     setWordStateMap((prev) => {
       const next = new Map(prev);
       const curIdx = data.words.findIndex((w) => w.id === targetId);
@@ -299,6 +390,21 @@ export function MadaniMushafPageReader({
           w.ayahNumber === liveRecitedWord.ayah &&
           w.surahNumber === liveRecitedWord.surah &&
           liveRecitedWord.flaggedErrorIndices?.includes(w.wordIndex);
+        if (isErr && existing?.status !== 'bad') {
+          recordMistake({
+            id: `${sessionIdRef.current}-${w.id}`,
+            sessionId: sessionIdRef.current,
+            mode: recitationReviewMode,
+            surah: w.surahNumber,
+            ayah: w.ayahNumber,
+            wordKey: w.id,
+            wordIndex: w.wordIndex,
+            mistakeType: recitationReviewMode === 'hifz_tarteel' ? 'substituted' : 'tajweed_makhraj',
+            expectedText: w.plainText || w.text,
+            heardText: existing?.spokenText || existing?.heardText || 'Mismatch',
+            timestampMs: Date.now(),
+          });
+        }
         const status: WordRecitationState['status'] = isErr
           ? 'bad'
           : i === curIdx
@@ -311,9 +417,31 @@ export function MadaniMushafPageReader({
         });
       }
       const locked = applySlidingWindowLock(data.words, next, curIdx + 1);
+      // Auto-advance to next Mushaf page in full_page mode when final word locks
+      const lastWord = data.words[data.words.length - 1];
+      if (
+        isReciting &&
+        sessionScope === 'full_page' &&
+        !hifzHaltOnMistake &&
+        lastWord &&
+        locked.nextMap.get(lastWord.id)?.locked &&
+        pageNumber < 604
+      ) {
+        onNavigatePageSilent?.(pageNumber + 1);
+      }
       return locked.nextMap;
     });
-  }, [data, liveRecitedWord]);
+  }, [
+    data,
+    liveRecitedWord,
+    recordMistake,
+    recitationReviewMode,
+    isReciting,
+    sessionScope,
+    hifzHaltOnMistake,
+    pageNumber,
+    onNavigatePageSilent,
+  ]);
 
   const hydratedWords = useHydratedMushafWords(data?.words ?? [], {
     wordStateMap,
@@ -436,6 +564,77 @@ export function MadaniMushafPageReader({
     [isReciting, repeatFromWord, data?.words]
   );
 
+  const sessionMistakesForCurrent = useMemo(
+    () => mistakeHistoryEntries.filter((e) => e.sessionId === sessionIdRef.current),
+    [mistakeHistoryEntries]
+  );
+
+  const sessionRecallMetrics = useMemo(
+    () =>
+      computeSessionRecallMetrics({
+        totalExpectedWords: data?.words.length ?? 0,
+        entries: sessionMistakesForCurrent,
+        sessionId: sessionIdRef.current,
+      }),
+    [data?.words.length, sessionMistakesForCurrent]
+  );
+
+  const playSelfSlice = useCallback(
+    (startMs = 0) => {
+      if (!selfTakeUrl) return;
+      const el = getSharedAudioElement();
+      if (!el) return;
+      el.pause();
+      el.src = selfTakeUrl;
+      el.currentTime = Math.max(0, startMs / 1000);
+      void el.play().catch(() => {});
+    },
+    [selfTakeUrl]
+  );
+
+  const handleDismissWordMistake = useCallback(
+    (w: HydratedMushafWord) => {
+      const match = sessionMistakesForCurrent.find((e) => e.wordKey === w.id && !e.dismissed);
+      if (match) {
+        dismissMistake(match.id);
+      }
+      dismissSessionMistake(w.id);
+      setWordStateMap((prev) => {
+        const next = new Map(prev);
+        next.set(w.id, { status: 'ok', locked: true });
+        return next;
+      });
+    },
+    [sessionMistakesForCurrent, dismissMistake, dismissSessionMistake]
+  );
+
+  const handleFlagWordAiError = useCallback(
+    (w: HydratedMushafWord, note?: string) => {
+      const existing = sessionMistakesForCurrent.find((e) => e.wordKey === w.id);
+      if (existing) {
+        flagAiError(existing.id, note);
+      } else {
+        const id = `${sessionIdRef.current}-${w.id}`;
+        recordMistake({
+          id,
+          sessionId: sessionIdRef.current,
+          mode: recitationReviewMode,
+          surah: w.surahNumber,
+          ayah: w.ayahNumber,
+          wordKey: w.id,
+          wordIndex: w.wordIndex,
+          mistakeType: 'substituted',
+          expectedText: w.plainText || w.text,
+          heardText: w.spokenText || w.heardText || 'Mismatch',
+          timestampMs: Date.now(),
+        });
+        flagAiError(id, note);
+      }
+      toast.success('Flagged AI detection for review');
+    },
+    [sessionMistakesForCurrent, flagAiError, recordMistake, recitationReviewMode]
+  );
+
   if (loading) {
     return (
       <div className="p-8 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] text-center text-xs text-[var(--ink-muted)]">
@@ -466,6 +665,24 @@ export function MadaniMushafPageReader({
         currentPage={data.pageNumber}
         onAdvancePage={(nextPg) => onNavigatePageSilent?.(nextPg)}
         onOpenNavigator={() => setNavigatorOpen(true)}
+      />
+
+      <RecitationModeBar
+        reviewMode={recitationReviewMode}
+        sessionScope={sessionScope}
+        hifzHaltOnMistake={hifzHaltOnMistake}
+        hifzTashkeelStrict={hifzTashkeelStrict}
+        hideWords={hideWords}
+        activeMistakeCount={sessionRecallMetrics.activeMistakeCount}
+        rangeFromAyah={customRange.fromAyah}
+        rangeToAyah={customRange.toAyah}
+        onChangeReviewMode={setRecitationReviewMode}
+        onChangeScope={setSessionScope}
+        onToggleHaltOnMistake={() => setHifzHaltOnMistake(!hifzHaltOnMistake)}
+        onToggleTashkeelStrict={() => setHifzTashkeelStrict(!hifzTashkeelStrict)}
+        onToggleHideWords={() => setHideWords(!hideWords)}
+        onChangeRange={(fromAyah, toAyah) => setCustomRange({ fromAyah, toAyah })}
+        onOpenReviewSummary={() => setReviewSummaryOpen(true)}
       />
 
       {/* Mode, Hifz Masking, Hint & Smart Repeat Toolbar */}
@@ -674,6 +891,18 @@ export function MadaniMushafPageReader({
       <WordMistakePopover
         word={selectedMistakeWord}
         isReciting={isReciting}
+        reviewMode={recitationReviewMode}
+        hasSelfAudio={Boolean(selfTakeUrl)}
+        aiErrorFlagged={Boolean(
+          selectedMistakeWord &&
+            sessionMistakesForCurrent.some(
+              (e) => e.wordKey === selectedMistakeWord.id && e.aiErrorFlagged
+            )
+        )}
+        onHearMine={(w) => {
+          const entry = sessionMistakesForCurrent.find((e) => e.wordKey === w.id);
+          playSelfSlice(entry?.wordSpanMs?.startMs ?? 0);
+        }}
         onHearQari={(w) => {
           unlockAudioSync();
           playQariAyahSync({
@@ -683,7 +912,58 @@ export function MadaniMushafPageReader({
           });
         }}
         onRepeatFromHere={repeatFromWord}
+        onDismissMistake={handleDismissWordMistake}
+        onFlagAiError={handleFlagWordAiError}
         onClose={() => setSelectedMistakeWord(null)}
+      />
+
+      <SessionReviewSummaryModal
+        open={reviewSummaryOpen}
+        pageNumber={data.pageNumber}
+        ayahsCoveredCount={data.ayahs.length}
+        metrics={sessionRecallMetrics}
+        entries={sessionMistakesForCurrent}
+        hasSelfAudio={Boolean(selfTakeUrl)}
+        onHearMine={(entry) => playSelfSlice(entry.wordSpanMs?.startMs ?? 0)}
+        onHearQari={(entry) => {
+          unlockAudioSync();
+          playQariAyahSync({
+            reciterIdOrSlug: activeReciter.id,
+            surah: entry.surah,
+            ayah: entry.ayah,
+          });
+        }}
+        onJumpToWord={(entry) => {
+          const ayahKey = `${entry.surah}:${entry.ayah}`;
+          repeatFromWord(ayahKey, entry.wordIndex);
+        }}
+        onDismissMistake={(id) => {
+          const entry = sessionMistakesForCurrent.find((e) => e.id === id);
+          dismissMistake(id);
+          if (entry) {
+            setWordStateMap((prev) => {
+              const next = new Map(prev);
+              next.set(entry.wordKey, { status: 'ok', locked: true });
+              return next;
+            });
+          }
+        }}
+        onDrillMissedAyahs={(missedKeys) => {
+          if (missedKeys.length === 0) return;
+          const first = missedKeys[0];
+          const ayahNums = missedKeys
+            .map((k) => Number(k.split(':')[1]))
+            .filter((n) => Number.isFinite(n));
+          if (ayahNums.length > 0) {
+            setSessionScope('custom_range');
+            setCustomRange({
+              fromAyah: Math.min(...ayahNums),
+              toAyah: Math.max(...ayahNums),
+            });
+          }
+          repeatFromWord(first, 0);
+        }}
+        onClose={() => setReviewSummaryOpen(false)}
       />
 
       <SurahSwitchModal

@@ -286,7 +286,9 @@ export function DevTelemetryDrawer() {
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'N/A',
       crossOriginIsolated: caps.crossOriginIsolated,
       webGpuAvailable: caps.webGpuAvailable,
-      engineSettings: { ...getEngineSettingsSnapshot() },
+      engineSettings: Object.fromEntries(
+        Object.entries(getEngineSettingsSnapshot()).filter(([, v]) => typeof v === 'boolean')
+      ) as Record<string, boolean>,
     });
     try {
       await navigator.clipboard.writeText(report);
