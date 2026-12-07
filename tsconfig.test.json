@@ -157,6 +157,7 @@
     "src/lib/audio/simpleSessionSummary.ts",
     "src/components/voice/voiceTakeSummaryHelper.ts",
     "src/lib/audio/voiceCaptureLifecycle.ts",
-    "src/lib/__tests__/pureDspModules.test.ts"
+    "src/lib/__tests__/pureDspModules.test.ts",
+    "src/lib/__tests__/recitationEvaluatorModules.test.ts"
   ]
 }
