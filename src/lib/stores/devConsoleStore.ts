@@ -144,6 +144,50 @@ export interface AbDebugToggles {
   pauseFreePaceEnabled: boolean;
   maqamPitchTrackerEnabled: boolean;
   autoSwitchSurahEnabled: boolean;
+  adaptiveVad: boolean;
+  asrReshaper: boolean;
+  recitationGate: boolean;
+  maqamDetector: boolean;
+  mistakeAlerts: boolean;
+  mistakeAlertSound: boolean;
+  selfPlayback: boolean;
+}
+
+const AB_TOGGLES_STORAGE_KEY = 'itqan_xray_ab_toggles_v1';
+
+const DEFAULT_AB_DEBUG_TOGGLES: AbDebugToggles = {
+  tokenReshapingEnabled: true,
+  pauseFreePaceEnabled: true,
+  maqamPitchTrackerEnabled: true,
+  autoSwitchSurahEnabled: true,
+  adaptiveVad: true,
+  asrReshaper: true,
+  recitationGate: true,
+  maqamDetector: true,
+  mistakeAlerts: true,
+  mistakeAlertSound: false,
+  selfPlayback: true,
+};
+
+function loadPersistedAbDebugToggles(): AbDebugToggles {
+  if (typeof window === 'undefined') return { ...DEFAULT_AB_DEBUG_TOGGLES };
+  try {
+    const raw = window.localStorage.getItem(AB_TOGGLES_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AB_DEBUG_TOGGLES };
+    const parsed = JSON.parse(raw) as Partial<AbDebugToggles>;
+    return { ...DEFAULT_AB_DEBUG_TOGGLES, ...parsed };
+  } catch {
+    return { ...DEFAULT_AB_DEBUG_TOGGLES };
+  }
+}
+
+function savePersistedAbDebugToggles(toggles: AbDebugToggles): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AB_TOGGLES_STORAGE_KEY, JSON.stringify(toggles));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export interface RecitationGateTelemetrySnapshot {
@@ -381,12 +425,7 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
     driftRatio: '0/0',
     lastCandidate: null,
   },
-  abDebugToggles: {
-    tokenReshapingEnabled: true,
-    pauseFreePaceEnabled: true,
-    maqamPitchTrackerEnabled: true,
-    autoSwitchSurahEnabled: true,
-  },
+  abDebugToggles: loadPersistedAbDebugToggles(),
   integrity: INITIAL_INTEGRITY,
   anomalies: [],
 
@@ -561,16 +600,30 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
       recitationGateTelemetry: { ...s.recitationGateTelemetry, ...data },
     })),
   setAbDebugToggle: (key, value) =>
-    set((s) => ({
-      abDebugToggles: { ...s.abDebugToggles, [key]: value },
-    })),
+    set((s) => {
+      const next: AbDebugToggles = { ...s.abDebugToggles, [key]: value };
+      if (key === 'asrReshaper') next.tokenReshapingEnabled = value;
+      if (key === 'tokenReshapingEnabled') next.asrReshaper = value;
+      if (key === 'maqamDetector') next.maqamPitchTrackerEnabled = value;
+      if (key === 'maqamPitchTrackerEnabled') next.maqamDetector = value;
+      if (key === 'adaptiveVad') next.pauseFreePaceEnabled = value;
+      if (key === 'pauseFreePaceEnabled') next.adaptiveVad = value;
+      savePersistedAbDebugToggles(next);
+      return { abDebugToggles: next };
+    }),
 
   exportDiagnosticJson: () => {
     const st = get();
     return JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
+        abDebugToggles: st.abDebugToggles,
         pipelinePulse: st.pipelinePulse,
+        vadTelemetry: st.vadTelemetry,
+        reshapeTelemetry: st.reshapeTelemetry,
+        maqamPitchTelemetry: st.maqamPitchTelemetry,
+        recitationGateTelemetry: st.recitationGateTelemetry,
+        wordAlignmentTelemetry: st.wordAlignmentTelemetry,
         integrity: st.integrity,
         anomalies: st.anomalies,
         recentEvents: st.events.slice(-100),

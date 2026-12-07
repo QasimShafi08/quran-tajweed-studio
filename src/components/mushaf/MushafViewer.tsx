@@ -15,6 +15,7 @@ import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
 import { MadaniMushafPageReader } from './MushafPage';
+import { useMushafSwipeNavigation } from '@/hooks/useMushafSwipeNavigation';
 import {
   splitUthmaniAyahWords,
   shouldAutoReverifyTake,
@@ -109,6 +110,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
   const [isReverifyingTake, setIsReverifyingTake] = useState(false);
   const [mushafTakeUrl, setMushafTakeUrl] = useState<string | null>(null);
   const autoReverifiedBufferRef = useRef<Float32Array | null>(null);
+  const isRecording = useDevConsoleStore((s) => s.integrity.isRecording);
 
   useEffect(() => {
     if (!lastTakePcm16k || lastTakePcm16k.length === 0) {
@@ -649,7 +651,21 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
 
         {/* ─── Mode 1: Continuous or 604-Page Madani Mushaf Flow ───────────── */}
         {(displayMode === 'continuous' || displayMode === 'page') && (
-          <section className="mt-8 space-y-10">
+          <MushafSwipeSection
+            isReciting={isRecording || liveRecitedWord !== null}
+            onNextPage={() => {
+              if (displayMode !== 'page') return;
+              const nextPg = surahPages[surahPages.indexOf(currentMadaniPage) + 1];
+              const firstOnPg = nextPg ? ayahs.find((a) => a.page === nextPg) : undefined;
+              if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+            }}
+            onPrevPage={() => {
+              if (displayMode !== 'page') return;
+              const prevPg = surahPages[surahPages.indexOf(currentMadaniPage) - 1];
+              const firstOnPg = prevPg ? ayahs.find((a) => a.page === prevPg) : undefined;
+              if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+            }}
+          >
             {displayMode === 'page' && (
               <>
                 <div
@@ -804,7 +820,7 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
                 })}
               </div>
             )}
-          </section>
+          </MushafSwipeSection>
         )}
 
         {/* ─── Mode 2: Ayah Focus Mode ────────────────────────────────────── */}
@@ -899,3 +915,27 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
     </div>
   );
 };
+
+function MushafSwipeSection({
+  isReciting,
+  onNextPage,
+  onPrevPage,
+  children,
+}: {
+  isReciting: boolean;
+  onNextPage: () => void;
+  onPrevPage: () => void;
+  children: React.ReactNode;
+}) {
+  const swipeHandlers = useMushafSwipeNavigation({
+    isReciting,
+    onNextPage,
+    onPrevPage,
+  });
+
+  return (
+    <section className="mt-8 space-y-10" {...swipeHandlers}>
+      {children}
+    </section>
+  );
+}

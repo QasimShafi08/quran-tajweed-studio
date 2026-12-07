@@ -756,6 +756,49 @@ export function DevTelemetryDrawer() {
             </div>
           </div>
 
+          {/* 12. Unified A/B Pipeline Switches */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase text-[#B57C24]">
+                12. Unified A/B Pipeline Switches
+              </span>
+              <span className="text-[10px] text-[#968E82]">
+                Batch16k: {pipelinePulse.batch16k.chunksSent} · Reshape: {reshapeTelemetry.reshapedCount} ·
+                Maqam Frames: {maqamPitchTelemetry.voicedFrames}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { key: 'adaptiveVad', label: 'adaptiveVad' },
+                  { key: 'asrReshaper', label: 'asrReshaper' },
+                  { key: 'recitationGate', label: 'recitationGate' },
+                  { key: 'maqamDetector', label: 'maqamDetector' },
+                  { key: 'mistakeAlerts', label: 'mistakeAlerts' },
+                  { key: 'mistakeAlertSound', label: 'mistakeAlertSound' },
+                  { key: 'selfPlayback', label: 'selfPlayback' },
+                ] as const
+              ).map(({ key, label }) => {
+                const active = Boolean(abDebugToggles[key]);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setAbDebugToggle(key, !active)}
+                    className={cn(
+                      'px-2 py-0.5 rounded-[2px] border text-[10px] cursor-pointer',
+                      active
+                        ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                        : 'border-[#2B2824] text-[#968E82]'
+                    )}
+                  >
+                    {label}: {active ? 'ON' : 'OFF'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 1-Click Action Bar */}
           <div className="flex flex-wrap items-center gap-2">
             <button

@@ -110,6 +110,10 @@
     "src/lib/__tests__/mushafHydration.test.ts",
     "src/lib/__tests__/rangePlayer.test.ts",
     "src/lib/__tests__/maqamPitch.test.ts",
-    "src/lib/__tests__/recitationGateAndIndex.test.ts"
+    "src/lib/audio/mistakeAlert.ts",
+    "src/lib/audio/recitationRecorder.ts",
+    "src/hooks/useMushafSwipeNavigation.ts",
+    "src/lib/__tests__/recitationGateAndIndex.test.ts",
+    "src/lib/__tests__/mistakeAlertAndSwipe.test.ts"
   ]
 }

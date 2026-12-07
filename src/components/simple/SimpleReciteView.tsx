@@ -61,6 +61,9 @@ import {
   MaqamPitchTracker,
   type MaqamAnalysisResult,
 } from '@/lib/audio/maqamPitch';
+import { MistakeAlertController } from '@/lib/audio/mistakeAlert';
+import { MistakeAlertOverlay } from '@/components/recitation/MistakeAlertOverlay';
+import { RecitationSelfRecorder } from '@/lib/audio/recitationRecorder';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
 import { useAudioStore } from '@/store/audioStore';
@@ -109,6 +112,8 @@ export function SimpleReciteView({
   const [ipadSidePanelOpen, setIpadSidePanelOpen] = useState(false);
   const [paceMetrics, setPaceMetrics] = useState<PaceMetrics | null>(null);
   const [maqamResult, setMaqamResult] = useState<MaqamAnalysisResult | null>(null);
+  const [selfPlaybackUrl, setSelfPlaybackUrl] = useState<string | null>(null);
+  const selfPlaybackEnabled = useDevConsoleStore((s) => s.abDebugToggles.selfPlayback);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
     mic: 'ready',
@@ -141,6 +146,28 @@ export function SimpleReciteView({
   const maqamTrackerRef = useRef<MaqamPitchTracker | null>(null);
   const maqamAutoDisabledRef = useRef<boolean>(false);
   const maqamWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mistakeAlertRef = useRef<MistakeAlertController | null>(null);
+  const selfRecorderRef = useRef<RecitationSelfRecorder | null>(null);
+  const prevMistakeCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      mistakeAlertRef.current?.dispose();
+      selfRecorderRef.current?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (selfPlaybackUrl) {
+        try {
+          URL.revokeObjectURL(selfPlaybackUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [selfPlaybackUrl]);
 
   const surahMeta = useMemo(() => resolveSurahMeta(surah), [surah]);
 
@@ -382,9 +409,18 @@ export function SimpleReciteView({
     setMicError(null);
     if (isReciting) {
       setIsReciting(false);
+      useDevConsoleStore.getState().updateIntegrity({ isRecording: false });
       setHideWords(false);
       clearPeekTimer();
       setPeekedWordIndex(null);
+
+      if (selfRecorderRef.current) {
+        void selfRecorderRef.current.stop().then((blob) => {
+          if (blob && blob.size > 0 && useDevConsoleStore.getState().abDebugToggles.selfPlayback) {
+            setSelfPlaybackUrl(URL.createObjectURL(blob));
+          }
+        });
+      }
 
       const vad = vadRef.current;
       const elapsedMs = Math.max(0, Date.now() - recStartMsRef.current);
@@ -485,6 +521,12 @@ export function SimpleReciteView({
     setIsPlayingQari(false);
     setTappedWordIdx(null);
     resetTrackingForNewPassage();
+    setSelfPlaybackUrl(null);
+    prevMistakeCountRef.current = 0;
+    if (!mistakeAlertRef.current) {
+      mistakeAlertRef.current = new MistakeAlertController();
+    }
+    mistakeAlertRef.current.resetCooldown();
     pcmChunksRef.current = [];
     batcherRef.current.reset();
 
@@ -494,6 +536,13 @@ export function SimpleReciteView({
         getFocusedVocalStream(),
         getTilawaInstance(),
       ]);
+
+      if (useDevConsoleStore.getState().abDebugToggles.selfPlayback) {
+        if (!selfRecorderRef.current) {
+          selfRecorderRef.current = new RecitationSelfRecorder();
+        }
+        selfRecorderRef.current.start(stream);
+      }
 
       const session = tilawa.startMemorization(
         { surah, fromAyah, toAyah: Math.max(fromAyah, toAyah) },
@@ -512,6 +561,15 @@ export function SimpleReciteView({
         trackingRef.current = next;
         setTrackingState(next);
         setActiveMistake(next.confirmedMistakes[0] ?? null);
+        if (next.confirmedMistakes.length > prevMistakeCountRef.current) {
+          prevMistakeCountRef.current = next.confirmedMistakes.length;
+          const { mistakeAlerts, mistakeAlertSound } =
+            useDevConsoleStore.getState().abDebugToggles;
+          mistakeAlertRef.current?.trigger({
+            enabled: mistakeAlerts,
+            soundEnabled: mistakeAlertSound,
+          });
+        }
       });
 
       const AudioCtx =
@@ -612,6 +670,7 @@ export function SimpleReciteView({
       procRef.current = proc;
       levelRafRef.current = requestAnimationFrame(updateLevel);
       setIsReciting(true);
+      useDevConsoleStore.getState().updateIntegrity({ isRecording: true });
     } catch (err) {
       stopAudioCleanup();
       setMicError(formatMicErrorMessage(err));
@@ -639,6 +698,7 @@ export function SimpleReciteView({
 
   return (
     <div className="min-h-[calc(100dvh-3rem)] flex flex-col justify-between max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+      <MistakeAlertOverlay />
       <IosSafariInstallBanner />
       {/* Minimal Top Bar */}
       <div
@@ -1009,6 +1069,18 @@ export function SimpleReciteView({
               Based on {maqamResult.voicedSeconds}s of voice and {maqamResult.heldNotes} held notes;
               random pitches score ~40&ndash;50%.
             </p>
+          </div>
+        )}
+
+        {selfPlaybackEnabled && selfPlaybackUrl && !isReciting && (
+          <div
+            dir="ltr"
+            className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] space-y-2 text-xs"
+          >
+            <div className="font-medium text-[var(--ink-primary)]">
+              Self-Playback Recording
+            </div>
+            <audio controls src={selfPlaybackUrl} className="w-full h-9" />
           </div>
         )}
 
