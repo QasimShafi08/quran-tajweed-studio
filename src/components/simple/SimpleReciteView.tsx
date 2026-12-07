@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight } from 'lucide-react';
+import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight, Shuffle, GitFork } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
@@ -27,7 +27,16 @@ import { SimpleMicDock } from '@/components/simple/SimpleMicDock';
 import { ApplePencilCanvas } from '@/components/ipad/ApplePencilCanvas';
 import { IosSafariInstallBanner } from '@/components/ipad/IosSafariInstallBanner';
 import { fetchSurah } from '@/lib/api/quran';
-import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
+import {
+  HIFZ_SURAH_CATALOG,
+  pickRandomHifzSpotTest,
+  resolveSurahMeta,
+} from '@/lib/hifz/hifzReviewEngine';
+import {
+  getCuratedMutashabihatDrills,
+  gradeMutashabihatForkAttempt,
+  type MutashabihatForkGrade,
+} from '@/lib/quran/mutashabihatDrills';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import {
   getFocusedVocalStream,
@@ -116,6 +125,14 @@ export function SimpleReciteView({
   const [micLevel, setMicLevel] = useState(0);
   const [tappedWordIdx, setTappedWordIdx] = useState<number | null>(null);
   const [ipadSidePanelOpen, setIpadSidePanelOpen] = useState(false);
+  const [spotTestActive, setSpotTestActive] = useState(false);
+  const [twinDrillOpen, setTwinDrillOpen] = useState(false);
+  const [twinDrillIdx, setTwinDrillIdx] = useState(1);
+  const [twinDrillRevealed, setTwinDrillRevealed] = useState(false);
+  const [twinDrillGrade, setTwinDrillGrade] = useState<MutashabihatForkGrade | null>(null);
+  const spotCueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const curatedDrills = useMemo(() => getCuratedMutashabihatDrills(), []);
+  const activeTwinDrill = curatedDrills[twinDrillIdx] ?? curatedDrills[0];
   const [paceMetrics, setPaceMetrics] = useState<PaceMetrics | null>(null);
   const [maqamResult, setMaqamResult] = useState<MaqamAnalysisResult | null>(null);
   const [selfPlaybackUrl, setSelfPlaybackUrl] = useState<string | null>(null);
@@ -327,6 +344,45 @@ export function SimpleReciteView({
     setCurrentTrack(surah, nextRange.fromAyah);
     resetTrackingForNewPassage();
   }, [fromAyah, toAyah, surahMeta.numberOfAyahs, setCurrentTrack, surah, resetTrackingForNewPassage]);
+
+  const handleStartSpotTest = useCallback(() => {
+    stopQariPlayback();
+    setIsPlayingQari(false);
+    const pick = pickRandomHifzSpotTest({
+      surahs: [surah],
+      excludeCurrent: { surah, ayah: fromAyah },
+    });
+    setSurah(pick.surah);
+    setFromAyah(pick.fromAyah);
+    setToAyah(pick.toAyah);
+    setHideWords(true);
+    setSpotTestActive(true);
+    setCurrentTrack(pick.surah, pick.fromAyah);
+    resetTrackingForNewPassage();
+  }, [surah, fromAyah, setCurrentTrack, resetTrackingForNewPassage]);
+
+  const handlePlay2sCue = useCallback(() => {
+    if (spotCueTimerRef.current) {
+      clearTimeout(spotCueTimerRef.current);
+      spotCueTimerRef.current = null;
+    }
+    unlockAudioSync();
+    stopQariPlayback();
+    setIsPlayingQari(true);
+    playQariAyahSync({
+      reciterIdOrSlug: activeReciter.id,
+      surah,
+      ayah: fromAyah,
+      onEnded: () => setIsPlayingQari(false),
+      onError: () => setIsPlayingQari(false),
+      onBlocked: () => setIsPlayingQari(false),
+    });
+    spotCueTimerRef.current = setTimeout(() => {
+      stopQariPlayback();
+      setIsPlayingQari(false);
+      spotCueTimerRef.current = null;
+    }, 2000);
+  }, [activeReciter.id, surah, fromAyah]);
 
   const handleTryAgain = useCallback(() => {
     stopQariPlayback();
@@ -882,6 +938,46 @@ export function SimpleReciteView({
 
           <button
             type="button"
+            aria-pressed={spotTestActive}
+            onClick={() => {
+              if (spotTestActive) {
+                setSpotTestActive(false);
+                setHideWords(false);
+              } else {
+                handleStartSpotTest();
+              }
+            }}
+            className={cn(
+              'px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer',
+              spotTestActive
+                ? 'border-[#B57C24] bg-[#B57C24]/15 text-[#B57C24]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+            <span>Spot Test</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={twinDrillOpen}
+            onClick={() => {
+              setTwinDrillOpen((prev) => !prev);
+              setTwinDrillGrade(null);
+            }}
+            className={cn(
+              'px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer',
+              twinDrillOpen
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            <GitFork className="w-3.5 h-3.5" />
+            <span>Twin-Verse Drill</span>
+          </button>
+
+          <button
+            type="button"
             aria-pressed={ipadSidePanelOpen}
             onClick={() => setIpadSidePanelOpen((prev) => !prev)}
             className={cn(
@@ -914,6 +1010,127 @@ export function SimpleReciteView({
       {/* Center-Stage Uthmani Mushaf */}
       <div className="flex-1 flex flex-col justify-center space-y-6 py-4">
         <SimpleWelcomeCard />
+
+        {/* Spot-Test Compact Bar */}
+        {spotTestActive && (
+          <div
+            dir="ltr"
+            className="px-4 py-2.5 rounded-[6px] border border-[#B57C24]/40 bg-[#B57C24]/10 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="font-medium text-[var(--ink-primary)]">
+              Spot Test: {surahMeta.englishName} · Ayah {fromAyah} (First-Word Anchor)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePlay2sCue}
+                className="px-2.5 py-1 rounded-[4px] border border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E] font-medium cursor-pointer"
+              >
+                2s Qari Cue
+              </button>
+              <button
+                type="button"
+                onClick={handleStartSpotTest}
+                className="px-2.5 py-1 rounded-[4px] bg-[#B57C24] text-[#FAF8F2] font-medium cursor-pointer"
+              >
+                Next Random Ayah
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Twin-Verse (Mutashabihat) Fork Drill Panel */}
+        {twinDrillOpen && activeTwinDrill && (
+          <div
+            dir="ltr"
+            className="p-4 rounded-[8px] border border-[#236B4E]/35 bg-[var(--bg-elevated)] space-y-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-[#236B4E] uppercase tracking-wider text-[10px]">
+                  Twin-Verse Fork Drill
+                </span>
+                <select
+                  aria-label="Select Twin-Verse Drill"
+                  value={twinDrillIdx}
+                  onChange={(e) => {
+                    setTwinDrillIdx(Number(e.target.value));
+                    setTwinDrillRevealed(false);
+                    setTwinDrillGrade(null);
+                  }}
+                  className="px-2 py-1 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+                >
+                  {curatedDrills.map((d, i) => (
+                    <option key={d.id} value={i}>
+                      {d.target.surah}:{d.target.ayah} vs {d.twin.surah}:{d.twin.ayah} · {d.topic}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTwinDrillRevealed((p) => !p)}
+                className="px-2.5 py-1 rounded-[4px] border border-[var(--border-hairline)] text-[var(--ink-secondary)] cursor-pointer"
+              >
+                {twinDrillRevealed ? 'Blur Fork Words' : 'Reveal Fork Words'}
+              </button>
+            </div>
+
+            <div
+              dir="rtl"
+              lang="ar"
+              className="p-3 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-wrap gap-1.5 font-quran text-xl leading-[2.2]"
+            >
+              {activeTwinDrill.targetDisplayWords.map((tok, i) => (
+                <span
+                  key={`${tok.text}-${i}`}
+                  className={cn(
+                    'px-1.5 py-0.5 rounded-[4px] transition-all',
+                    tok.isFork
+                      ? twinDrillRevealed
+                        ? 'bg-[#B57C24]/15 text-[#B57C24] border border-[#B57C24]/40'
+                        : 'bg-[#B57C24]/10 text-transparent select-none blur-[4px] border border-dashed border-[#B57C24]/40'
+                      : 'bg-[#236B4E]/10 text-[#236B4E]'
+                  )}
+                >
+                  {tok.text}
+                </span>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)]">
+              <span>{activeTwinDrill.note}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const transcript = flattenedWords
+                    .filter((w) => unlockedSet.has(w.globalIdx))
+                    .map((w) => w.text)
+                    .join(' ');
+                  setTwinDrillGrade(
+                    gradeMutashabihatForkAttempt(activeTwinDrill, transcript)
+                  );
+                }}
+                className="px-2.5 py-1 rounded-[4px] bg-[#236B4E] text-[#FAF8F2] font-medium cursor-pointer"
+              >
+                Check Fork Branch
+              </button>
+            </div>
+
+            {twinDrillGrade && (
+              <div
+                className={cn(
+                  'px-3 py-2 rounded-[4px] border text-xs font-medium',
+                  twinDrillGrade.passed
+                    ? 'border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E]'
+                    : 'border-[#A8382B]/40 bg-[#A8382B]/10 text-[#A8382B]'
+                )}
+              >
+                {twinDrillGrade.feedback}
+              </div>
+            )}
+          </div>
+        )}
 
         {loadingSurah ? (
           <div className="text-center text-sm text-[var(--ink-muted)] py-16">

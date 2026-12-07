@@ -453,3 +453,85 @@ export function mapTilawaRefsToFlattenedIndices<
   }
   return Array.from(out).sort((a, b) => a - b);
 }
+
+export interface HifzSpotTestSelection {
+  surah: number;
+  fromAyah: number;
+  toAyah: number;
+  surahName: string;
+  hideWords: true;
+  anchorMode: 'first-word';
+  promptDurationMs: 2000;
+}
+
+const JUZ_SURAH_RANGES: ReadonlyArray<[number, number]> = [
+  [1, 2], [2, 2], [2, 3], [3, 4], [4, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9],
+  [9, 11], [11, 12], [12, 14], [15, 16], [17, 18], [18, 20], [21, 22], [23, 25],
+  [25, 27], [27, 29], [29, 33], [33, 36], [36, 39], [39, 41], [41, 45], [46, 51],
+  [51, 57], [58, 66], [67, 77], [78, 114],
+];
+
+/**
+ * Selects a random non-final ayah within the user's chosen Surah/Juz scope,
+ * enables Hide Words with First-Word Anchor, and provides a 2s Qari cue window.
+ */
+export function pickRandomHifzSpotTest(params: {
+  surahs?: number[];
+  juz?: number;
+  excludeCurrent?: { surah: number; ayah: number } | null;
+  rng?: () => number;
+} = {}): HifzSpotTestSelection {
+  const { surahs, juz, excludeCurrent, rng = Math.random } = params;
+
+  let candidateSurahs: number[];
+  if (surahs && surahs.length > 0) {
+    candidateSurahs = surahs.filter((s) => s >= 1 && s <= 114);
+  } else if (typeof juz === 'number' && juz >= 1 && juz <= 30) {
+    const [startS, endS] = JUZ_SURAH_RANGES[juz - 1];
+    candidateSurahs = Array.from({ length: endS - startS + 1 }, (_, i) => startS + i);
+  } else {
+    candidateSurahs = HIFZ_SURAH_CATALOG.map((s) => s.number);
+  }
+  if (candidateSurahs.length === 0) candidateSurahs = [1];
+
+  const candidates: Array<{ surah: number; ayah: number; numberOfAyahs: number; surahName: string }> = [];
+  for (const sNum of candidateSurahs) {
+    const meta = resolveSurahMeta(sNum);
+    const maxNonFinal = Math.max(1, meta.numberOfAyahs - 1);
+    for (let a = 1; a <= maxNonFinal; a += 1) {
+      if (excludeCurrent && excludeCurrent.surah === sNum && excludeCurrent.ayah === a) {
+        continue;
+      }
+      candidates.push({
+        surah: sNum,
+        ayah: a,
+        numberOfAyahs: meta.numberOfAyahs,
+        surahName: meta.englishName,
+      });
+    }
+  }
+
+  // Fallback if excluding the only ayah
+  if (candidates.length === 0) {
+    const sNum = candidateSurahs[0];
+    const meta = resolveSurahMeta(sNum);
+    candidates.push({
+      surah: sNum,
+      ayah: 1,
+      numberOfAyahs: meta.numberOfAyahs,
+      surahName: meta.englishName,
+    });
+  }
+
+  const pickIdx = Math.min(candidates.length - 1, Math.max(0, Math.floor(rng() * candidates.length)));
+  const chosen = candidates[pickIdx];
+  return {
+    surah: chosen.surah,
+    fromAyah: chosen.ayah,
+    toAyah: Math.min(chosen.numberOfAyahs, chosen.ayah + 1),
+    surahName: chosen.surahName,
+    hideWords: true,
+    anchorMode: 'first-word',
+    promptDurationMs: 2000,
+  };
+}
