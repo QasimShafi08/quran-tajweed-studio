@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bookmark, BookOpen, Share2, Volume2, X } from 'lucide-react';
+import Link from 'next/link';
+import { Bookmark, BookOpen, Share2, Sparkles, Volume2, X } from 'lucide-react';
 import type { MushafWord } from '../../lib/quran/mushafLoader';
 import {
   fetchAyahTafsirAndTranslation,
@@ -171,8 +172,18 @@ export function AyahStudySheet({
         {/* Word-by-Word Root Breakdown */}
         {wordMorphs.length > 0 && (
           <div className="space-y-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-              Word-by-Word Root Breakdown
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+                Word-by-Word Root Breakdown
+              </span>
+              <Link
+                href={`/arabic?surah=${target.surah}&ayah=${target.ayah}`}
+                onClick={onClose}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#236B4E] hover:underline"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Study Vocabulary &amp; Roots</span>
+              </Link>
             </div>
             <div className="flex flex-wrap gap-2" dir="rtl">
               {wordMorphs.map((item, idx) => (

@@ -240,6 +240,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       { href: '/', label: 'Home', icon: Home },
       { href: activeSurahHref, label: 'Mushaf', icon: BookOpen },
       { href: '/hifz', label: 'Hifz', icon: EyeOff },
+      { href: '/arabic', label: 'Arabic', icon: BookOpen },
       { href: '/tajweed-test', label: 'Tajweed Lab', icon: ClipboardCheck },
       { href: '/maqam', label: 'Maqam Detector', icon: Radio },
       { href: '/training-ground', label: 'Vocal Studio', icon: AudioLines },

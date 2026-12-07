@@ -139,6 +139,8 @@
     "src/lib/__tests__/khatmahAndVerseCard.test.ts",
     "src/lib/audio/khutbahLiveEngine.ts",
     "src/lib/__tests__/tarawihTracker.test.ts",
-    "src/lib/__tests__/khutbahLiveEngine.test.ts"
+    "src/lib/study/arabicComprehensionStore.ts",
+    "src/lib/__tests__/khutbahLiveEngine.test.ts",
+    "src/lib/__tests__/arabicComprehensionStore.test.ts"
   ]
 }
