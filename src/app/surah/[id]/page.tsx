@@ -15,6 +15,8 @@ import {
   Settings2,
 } from 'lucide-react';
 import { MushafViewer } from '@/components/mushaf/MushafViewer';
+import { SimpleReciteView } from '@/components/simple/SimpleReciteView';
+import { useUiMode } from '@/context/UiModeContext';
 import { WordInspectorDrawer } from '@/components/mushaf/WordInspectorDrawer';
 import { AudioPlayer } from '@/components/audio/AudioPlayer';
 import { VoiceRecorder } from '@/components/voice/VoiceRecorder';
@@ -203,6 +205,11 @@ export default function SurahPage({ params }: PageProps) {
 
   const prevSurah = surahNumber > 1 ? surahNumber - 1 : null;
   const nextSurah = surahNumber < 114 ? surahNumber + 1 : null;
+  const { uiMode } = useUiMode();
+
+  if (uiMode === 'simple') {
+    return <SimpleReciteView initialSurah={surahNumber} initialAyah={studioAyah || 1} />;
+  }
 
   return (
     <div

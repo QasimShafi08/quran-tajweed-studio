@@ -69,8 +69,10 @@
     "src/lib/__tests__/maqamDetector.test.ts",
     "src/lib/auth/devAuth.ts",
     "src/lib/api/serverComputeClient.ts",
+    "src/lib/ui/uiMode.ts",
     "src/lib/__tests__/tilawaEngine.test.ts",
     "src/lib/__tests__/devAuth.test.ts",
-    "src/lib/__tests__/serverComputeClient.test.ts"
+    "src/lib/__tests__/serverComputeClient.test.ts",
+    "src/lib/__tests__/uiMode.test.ts"
   ]
 }

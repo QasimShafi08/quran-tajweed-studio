@@ -51,6 +51,7 @@ import { installGlobalAudioGestureUnlock } from '@/lib/audio/iosUnlock';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import { CommandPalette } from './CommandPalette';
 import { SettingsDrawer } from './SettingsDrawer';
+import { useUiMode } from '@/context/UiModeContext';
 import { DevTelemetryDrawer, DevXRaySidebarPill } from '@/components/dev/DevTelemetryDrawer';
 
 const SIDEBAR_COLLAPSED_KEY = 'quranlab_sidebar_collapsed_v1';
@@ -65,6 +66,7 @@ interface WeakMasteryRecord {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const { uiMode, setUiMode } = useUiMode();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { resolvedTheme, setTheme } = useTheme();
@@ -249,8 +251,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div dir="ltr" className="min-h-[100dvh] flex bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {/* DESKTOP COLLAPSIBLE LEFT SIDEBAR (>= 1024px) */}
-      <aside
+      {/* DESKTOP COLLAPSIBLE LEFT SIDEBAR (>= 1024px, Studio mode only) */}
+      {uiMode === 'studio' && (
+        <aside
         aria-label="Primary Navigation Sidebar"
         className={cn(
           'hidden lg:flex flex-col shrink-0 sticky top-0 h-[100dvh] border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] transition-[width] duration-200 select-none z-30',
@@ -341,6 +344,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </aside>
+      )}
 
       {/* MAIN WORKSPACE COLUMN */}
       <div className="flex-1 min-w-0 flex flex-col">
@@ -348,25 +352,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="sticky top-0 z-30 h-12 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left: Mobile Brand OR Desktop Sidebar Toggle + Quick Search */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              aria-label="Toggle navigation sidebar"
-              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-[4px] border border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0"
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />
-              )}
-            </button>
+            {uiMode === 'studio' && (
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label="Toggle navigation sidebar"
+                className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-[4px] border border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0"
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />
+                )}
+              </button>
+            )}
 
-            <Link href="/" className="lg:hidden flex items-center gap-2 shrink-0">
+            <Link
+              href="/"
+              className={cn(
+                'flex items-center gap-2 shrink-0',
+                uiMode === 'studio' ? 'lg:hidden' : ''
+              )}
+            >
               <span className="w-7 h-7 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
                 ق
               </span>
               <span className="font-serif text-sm font-semibold tracking-tight hidden sm:inline">
-                Tajweed Institute
+                {uiMode === 'simple' ? 'Quran Recite' : 'Tajweed Institute'}
               </span>
             </Link>
 
@@ -405,27 +417,62 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* Right: Minimal Status Strip (Streak, Offline/Online Dot, Theme Toggle) */}
+          {/* Right: Simple | Studio Mode Toggle + Status Strip + Theme Toggle */}
           <div className="flex items-center gap-2 shrink-0">
-            <span
-              title="Active study days streak"
-              className="hidden sm:inline-flex items-center px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] tabular-nums text-[var(--ink-secondary)]"
+            <div
+              role="group"
+              aria-label="Interface Mode"
+              className="inline-flex items-center p-0.5 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px]"
             >
-              {streakDays}d Streak
-            </span>
-
-            <span
-              title={isOnline ? 'Online · Offline Ready' : 'Offline Mode'}
-              className="inline-flex items-center gap-1.5 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] text-[var(--ink-muted)]"
-            >
-              <span
+              <button
+                type="button"
+                onClick={() => setUiMode('simple')}
                 className={cn(
-                  'w-1.5 h-1.5 rounded-full',
-                  isOnline ? 'bg-[#236B4E]' : 'bg-[#B57C24]'
+                  'px-2.5 py-1 rounded-[3px] transition-colors cursor-pointer',
+                  uiMode === 'simple'
+                    ? 'bg-[#236B4E] text-[#FAF8F2] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 )}
-              />
-              <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline'}</span>
-            </span>
+              >
+                Simple
+              </button>
+              <button
+                type="button"
+                onClick={() => setUiMode('studio')}
+                className={cn(
+                  'px-2.5 py-1 rounded-[3px] transition-colors cursor-pointer',
+                  uiMode === 'studio'
+                    ? 'bg-[#B57C24] text-[#FAF8F2] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                )}
+              >
+                Studio
+              </button>
+            </div>
+
+            {uiMode === 'studio' && (
+              <>
+                <span
+                  title="Active study days streak"
+                  className="hidden sm:inline-flex items-center px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] tabular-nums text-[var(--ink-secondary)]"
+                >
+                  {streakDays}d Streak
+                </span>
+
+                <span
+                  title={isOnline ? 'Online · Offline Ready' : 'Offline Mode'}
+                  className="inline-flex items-center gap-1.5 px-2 py-1 border border-[var(--border-hairline)] bg-[var(--bg-canvas)] rounded-[4px] font-mono text-[10px] text-[var(--ink-muted)]"
+                >
+                  <span
+                    className={cn(
+                      'w-1.5 h-1.5 rounded-full',
+                      isOnline ? 'bg-[#236B4E]' : 'bg-[#B57C24]'
+                    )}
+                  />
+                  <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline'}</span>
+                </span>
+              </>
+            )}
 
             <button
               type="button"
@@ -454,7 +501,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* MOBILE & TABLET FIXED BOTTOM DOCK (< 1024px) */}
+      {/* MOBILE & TABLET FIXED BOTTOM DOCK (< 1024px, Studio mode only) */}
+      {uiMode === 'studio' && (
       <nav
         dir="ltr"
         aria-label="Mobile Navigation"
@@ -497,6 +545,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </nav>
+      )}
 
       {/* MOBILE "MORE" BOTTOM SHEET */}
       {moreSheetOpen && (

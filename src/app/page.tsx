@@ -24,6 +24,8 @@ import { cn } from '@/lib/utils';
 import type { Surah } from '@/types/quran';
 import { AudioPlayer } from '@/components/audio/AudioPlayer';
 import { StudioOverviewHub } from '@/components/home/StudioOverviewHub';
+import { SimpleReciteView } from '@/components/simple/SimpleReciteView';
+import { useUiMode } from '@/context/UiModeContext';
 import {
   getOpenMushafOnLaunchPreference,
   STUDIO_LAUNCHED_SESSION_KEY,
@@ -350,6 +352,11 @@ export default function HomePage() {
   };
 
   const [todayPlanOpen, setTodayPlanOpen] = useState(false);
+  const { uiMode } = useUiMode();
+
+  if (uiMode === 'simple') {
+    return <SimpleReciteView />;
+  }
 
   return (
     <div
