@@ -26,6 +26,7 @@ import { AyahStudySheet, type AyahStudyTarget } from './AyahStudySheet';
 import { KhatmahProgressBar } from './KhatmahProgressBar';
 import { PageNavigatorDrawer } from './PageNavigatorDrawer';
 import { useEngineSettingsStore } from '@/lib/stores/engineSettingsStore';
+import { checkServerHealth } from '@/lib/api/serverComputeClient';
 import {
   computeSessionRecallMetrics,
   useMistakeHistoryStore,
@@ -205,7 +206,10 @@ export function MadaniMushafPageReader({
     hifzHaltOnMistake,
     hideWords,
     sessionScope,
+    computeLocationMode,
+    serverFallbackActive,
     setRecitationReviewMode,
+    setComputeLocationMode,
     setHifzHaltOnMistake,
     setHifzTashkeelStrict,
     setHideWords,
@@ -266,6 +270,12 @@ export function MadaniMushafPageReader({
   useEffect(() => {
     setMushafTheme(loadMushafTheme('recite'));
   }, []);
+
+  useEffect(() => {
+    if (computeLocationMode === 'server_connected') {
+      void checkServerHealth();
+    }
+  }, [computeLocationMode]);
 
   useEffect(() => {
     if (!lastTakePcm16k || lastTakePcm16k.length === 0) {
@@ -674,9 +684,12 @@ export function MadaniMushafPageReader({
         hifzTashkeelStrict={hifzTashkeelStrict}
         hideWords={hideWords}
         activeMistakeCount={sessionRecallMetrics.activeMistakeCount}
+        computeLocationMode={computeLocationMode}
+        serverFallbackActive={serverFallbackActive}
         rangeFromAyah={customRange.fromAyah}
         rangeToAyah={customRange.toAyah}
         onChangeReviewMode={setRecitationReviewMode}
+        onChangeComputeLocationMode={setComputeLocationMode}
         onChangeScope={setSessionScope}
         onToggleHaltOnMistake={() => setHifzHaltOnMistake(!hifzHaltOnMistake)}
         onToggleTashkeelStrict={() => setHifzTashkeelStrict(!hifzTashkeelStrict)}

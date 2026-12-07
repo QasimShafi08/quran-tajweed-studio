@@ -160,6 +160,7 @@
     "src/lib/__tests__/pureDspModules.test.ts",
     "src/lib/__tests__/recitationEvaluatorModules.test.ts",
     "src/lib/__tests__/arabicDrillAndCards.test.ts",
-    "src/lib/__tests__/recitationReviewModes.test.ts"
+    "src/lib/__tests__/recitationReviewModes.test.ts",
+    "src/lib/__tests__/computeLocationMode.test.ts"
   ]
 }
