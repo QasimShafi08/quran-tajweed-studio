@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
+import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
 import { fetchSurah } from '@/lib/api/quran';
 import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
@@ -64,6 +65,8 @@ export function SimpleReciteView({
   );
   const [activeMistake, setActiveMistake] = useState<TilawaTrackedMistake | null>(null);
   const [takeCompleteSuccess, setTakeCompleteSuccess] = useState(false);
+  const [hideWords, setHideWords] = useState(false);
+  const [peekedWordIndex, setPeekedWordIndex] = useState<number | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -73,6 +76,7 @@ export function SimpleReciteView({
   const batcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const trackingRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
+  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const surahMeta = useMemo(() => resolveSurahMeta(surah), [surah]);
 
@@ -128,12 +132,39 @@ export function SimpleReciteView({
     streamRef.current = null;
   }, []);
 
+  const clearPeekTimer = useCallback(() => {
+    if (peekTimerRef.current) {
+      clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
+      clearPeekTimer();
       stopAudioCleanup();
       stopQariPlayback();
     };
-  }, [stopAudioCleanup]);
+  }, [clearPeekTimer, stopAudioCleanup]);
+
+  const handleToggleHideWords = () => {
+    clearPeekTimer();
+    setPeekedWordIndex(null);
+    setHideWords((prev) => !prev);
+  };
+
+  const handlePeekStart = (wordIdx: number) => {
+    clearPeekTimer();
+    setPeekedWordIndex(wordIdx);
+  };
+
+  const handlePeekEnd = (wordIdx: number) => {
+    clearPeekTimer();
+    peekTimerRef.current = setTimeout(() => {
+      setPeekedWordIndex((prev) => (prev === wordIdx ? null : prev));
+      peekTimerRef.current = null;
+    }, 1400);
+  };
 
   const handleToggleQari = () => {
     if (isPlayingQari) {
@@ -158,6 +189,9 @@ export function SimpleReciteView({
     setMicError(null);
     if (isReciting) {
       setIsReciting(false);
+      setHideWords(false);
+      clearPeekTimer();
+      setPeekedWordIndex(null);
       stopAudioCleanup();
 
       const session = tilawaSessionRef.current;
@@ -356,19 +390,36 @@ export function SimpleReciteView({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleToggleQari}
-          className={cn(
-            'px-4 py-2 rounded-[4px] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
-            isPlayingQari
-              ? 'bg-[#A8382B] text-[#FAF8F2]'
-              : 'border border-[#236B4E] text-[#236B4E] bg-[var(--bg-elevated)] hover:bg-[#236B4E]/10'
-          )}
-        >
-          <Volume2 className="w-4 h-4" />
-          <span>{isPlayingQari ? 'Stop Qari' : 'Listen to Qari'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={hideWords}
+            onClick={handleToggleHideWords}
+            className={cn(
+              'px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer',
+              hideWords
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            {hideWords ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>{hideWords ? 'Show Words' : 'Hide Words'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleQari}
+            className={cn(
+              'px-4 py-2 rounded-[4px] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+              isPlayingQari
+                ? 'bg-[#A8382B] text-[#FAF8F2]'
+                : 'border border-[#236B4E] text-[#236B4E] bg-[var(--bg-elevated)] hover:bg-[#236B4E]/10'
+            )}
+          >
+            <Volume2 className="w-4 h-4" />
+            <span>{isPlayingQari ? 'Stop Qari' : 'Listen to Qari'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Center-Stage Uthmani Mushaf */}
@@ -387,11 +438,40 @@ export function SimpleReciteView({
                     const hasError = errorSet.has(w.globalIdx);
                     const isUnlocked = unlockedSet.has(w.globalIdx);
                     const isActive = trackingState.activeWordIndex0 === w.globalIdx;
+                    const isBlurred = isSimpleWordBlurred({
+                      wordIndex: w.globalIdx,
+                      hideWords,
+                      unlockedWordIndices: unlockedSet,
+                      activeWordIndex0: trackingState.activeWordIndex0,
+                      peekedWordIndex,
+                    });
                     return (
                       <span
                         key={w.globalIdx}
+                        title={isBlurred ? 'Tap or hold to peek' : undefined}
+                        onPointerDown={() => {
+                          if (isBlurred) {
+                            handlePeekStart(w.globalIdx);
+                          }
+                        }}
+                        onPointerUp={() => {
+                          if (peekedWordIndex === w.globalIdx) {
+                            handlePeekEnd(w.globalIdx);
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          if (peekedWordIndex === w.globalIdx) {
+                            handlePeekEnd(w.globalIdx);
+                          }
+                        }}
+                        onPointerLeave={() => {
+                          if (peekedWordIndex === w.globalIdx) {
+                            handlePeekEnd(w.globalIdx);
+                          }
+                        }}
                         className={cn(
                           'inline-block font-quran text-3xl sm:text-4xl px-1.5 mx-0.5 rounded-[4px] transition-colors',
+                          getSimpleWordBlurClass(isBlurred),
                           hasError
                             ? 'border-b-2 border-[#D97706] bg-[#D97706]/10 text-[var(--ink-primary)]'
                             : isActive
