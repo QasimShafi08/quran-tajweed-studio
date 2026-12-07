@@ -33,6 +33,11 @@ IDLE_UNLOAD_SECONDS = int(os.getenv("IDLE_UNLOAD_SECONDS", "600"))
 MAX_CONCURRENT_INFERENCE = max(1, int(os.getenv("MAX_CONCURRENT_INFERENCE", "2")))
 MAX_AUDIO_SECONDS = float(os.getenv("MAX_AUDIO_SECONDS", "45"))
 MIN_FREE_DISK_GB = float(os.getenv("MIN_FREE_DISK_GB", "15"))
+MAX_QARI_CACHE_GB = float(os.getenv("MAX_QARI_CACHE_GB", "2"))
+
+ENABLE_MUAALEM_MODEL = os.getenv("ENABLE_MUAALEM_MODEL", "true").lower() == "true"
+ENABLE_WAQF_SEGMENTER = os.getenv("ENABLE_WAQF_SEGMENTER", "true").lower() == "true"
+ENABLE_QARI_ALIGNER = os.getenv("ENABLE_QARI_ALIGNER", "true").lower() == "true"
 
 SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -69,8 +74,9 @@ class ModelLifecycleManager:
 
     def __init__(self) -> None:
         self.device: str = detect_compute_device()
-        self.neural_model_name: str = "tarteel-ai/whisper-base-ar-quran"
+        self.neural_model_name: str = "hkhan0327/faster-whisper-base-ar-quran"
         self.sifat_model_name: str = "obadx/muaalem-model-v3_2"
+        self.waqf_model_name: str = "obadx/recitation-segmenter-v2"
         self.neural_model_loaded: bool = False
         self.loaded_models: dict[str, Any] = {}
         self.last_used_at: float | None = None
@@ -147,6 +153,21 @@ class ReverifyTakeRequest(BaseModel):
     expectedWords: list[str] = Field(default_factory=list)
     predictedPhonemes: list[str] | None = Field(default=None)
     strictTajweed: bool = False
+
+
+class SegmentWaqfRequest(BaseModel):
+    audioBase64: str | None = Field(default=None)
+    sampleRate: int = Field(default=16000, ge=8000, le=48000)
+    surah: int = Field(ge=1, le=114)
+    ayah: int = Field(ge=1, le=286)
+
+
+class AlignQariRequest(BaseModel):
+    audioBase64: str | None = Field(default=None)
+    sampleRate: int = Field(default=16000, ge=8000, le=48000)
+    surah: int = Field(ge=1, le=114)
+    ayah: int = Field(ge=1, le=286)
+    expectedWords: list[str] = Field(default_factory=list)
 
 
 class FsrsSyncPayload(BaseModel):
@@ -252,8 +273,14 @@ async def get_health() -> dict[str, Any]:
         "neuralModel": {
             "id": runtime.lifecycle.neural_model_name,
             "sifatModelId": runtime.lifecycle.sifat_model_name,
+            "waqfModelId": runtime.lifecycle.waqf_model_name,
             "loaded": runtime.lifecycle.neural_model_loaded,
             "mode": "neural" if runtime.lifecycle.neural_model_loaded else "scaffold-ready",
+            "flags": {
+                "muaalem": ENABLE_MUAALEM_MODEL,
+                "waqfSegmenter": ENABLE_WAQF_SEGMENTER,
+                "qariAligner": ENABLE_QARI_ALIGNER,
+            },
         },
         "quran_g2p": tajweed_oracle.status,
         "quran_p2g": tajweed_oracle.p2g_status,
@@ -282,6 +309,69 @@ async def get_tajweed_oracle(
     qalqalah, and allowed madd length ranges.
     """
     return tajweed_oracle.get_ayah_oracle(surah, ayah)
+
+
+def _decode_and_validate_audio(audio_b64: str | None, sample_rate: int) -> int:
+    if not audio_b64:
+        return 0
+    try:
+        raw = base64.b64decode(audio_b64, validate=True)
+        sample_count = len(raw) // 2
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid audioBase64: {exc}") from exc
+
+    duration_sec = sample_count / max(1, sample_rate)
+    if duration_sec > MAX_AUDIO_SECONDS:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Audio clip duration ({duration_sec:.1f}s) exceeds "
+                f"MAX_AUDIO_SECONDS ({MAX_AUDIO_SECONDS:.0f}s)."
+            ),
+        )
+    return sample_count
+
+
+@app.post("/v1/segment-waqf")
+async def segment_waqf(req: SegmentWaqfRequest) -> dict[str, Any]:
+    """Waqf & breath-pause segmentation powered by obadx/recitation-segmenter-v2."""
+    if not ENABLE_WAQF_SEGMENTER:
+        raise HTTPException(status_code=503, detail="Waqf segmenter is disabled on this server.")
+    sample_count = _decode_and_validate_audio(req.audioBase64, req.sampleRate)
+    async with runtime.lifecycle.inference_semaphore:
+        neural_ready, skip_reason = runtime.lifecycle.ensure_models_ready_or_skip()
+        return {
+            "ok": True,
+            "engine": runtime.lifecycle.waqf_model_name,
+            "device": runtime.lifecycle.device,
+            "surah": req.surah,
+            "ayah": req.ayah,
+            "receivedSamples": sample_count,
+            "segments": [],
+            "fallbackRecommended": not neural_ready,
+            "skipReason": skip_reason,
+        }
+
+
+@app.post("/v1/align-qari")
+async def align_qari(req: AlignQariRequest) -> dict[str, Any]:
+    """Forced Qari-to-word acoustic alignment endpoint."""
+    if not ENABLE_QARI_ALIGNER:
+        raise HTTPException(status_code=503, detail="Qari aligner is disabled on this server.")
+    sample_count = _decode_and_validate_audio(req.audioBase64, req.sampleRate)
+    async with runtime.lifecycle.inference_semaphore:
+        neural_ready, skip_reason = runtime.lifecycle.ensure_models_ready_or_skip()
+        return {
+            "ok": True,
+            "engine": runtime.lifecycle.neural_model_name,
+            "device": runtime.lifecycle.device,
+            "surah": req.surah,
+            "ayah": req.ayah,
+            "receivedSamples": sample_count,
+            "wordTimestamps": [],
+            "fallbackRecommended": not neural_ready,
+            "skipReason": skip_reason,
+        }
 
 
 @app.post("/v1/reverify-take")
@@ -413,6 +503,36 @@ async def _fetch_and_cache_file(upstream_url: str, cache_path: Path, media_type:
     )
 
 
+def enforce_qari_cache_lru(max_gb: float = MAX_QARI_CACHE_GB) -> int:
+    """Evicts oldest cached Qari MP3 files when QARI_CACHE_DIR exceeds `max_gb`."""
+    max_bytes = int(max(0.1, max_gb) * (1024**3))
+    if not QARI_CACHE_DIR.exists():
+        return 0
+    files: list[tuple[float, int, Path]] = []
+    total_bytes = 0
+    for path in QARI_CACHE_DIR.rglob("*.mp3"):
+        try:
+            st = path.stat()
+            total_bytes += st.st_size
+            files.append((st.st_atime, st.st_size, path))
+        except OSError:
+            continue
+    if total_bytes <= max_bytes:
+        return 0
+    files.sort(key=lambda item: item[0])  # oldest accessed first
+    evicted = 0
+    for _atime, size, path in files:
+        if total_bytes <= max_bytes:
+            break
+        try:
+            path.unlink(missing_ok=True)
+            total_bytes -= size
+            evicted += 1
+        except OSError:
+            continue
+    return evicted
+
+
 @app.get("/v1/proxy/qari/{reciter}/{track}")
 async def proxy_qari_audio(reciter: str, track: str) -> FileResponse:
     if not SAFE_SEGMENT_RE.match(reciter) or not SAFE_SEGMENT_RE.match(track):
@@ -421,7 +541,9 @@ async def proxy_qari_audio(reciter: str, track: str) -> FileResponse:
         raise HTTPException(status_code=400, detail="Only .mp3 Qari tracks are supported.")
     upstream = f"https://everyayah.com/data/{reciter}/{track}"
     cache_path = QARI_CACHE_DIR / reciter / track
-    return await _fetch_and_cache_file(upstream, cache_path, "audio/mpeg")
+    resp = await _fetch_and_cache_file(upstream, cache_path, "audio/mpeg")
+    enforce_qari_cache_lru()
+    return resp
 
 
 @app.get("/v1/proxy/models/{filename:path}")

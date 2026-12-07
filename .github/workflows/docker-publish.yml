@@ -43,6 +43,8 @@ jobs:
           tags: |
             ghcr.io/qasimshafi08/quran-tajweed-studio-web:latest
             ghcr.io/qasimshafi08/quran-tajweed-studio-web:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_QURANLAB_KEY=${{ secrets.NEXT_PUBLIC_QURANLAB_KEY }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
 

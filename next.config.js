@@ -110,6 +110,7 @@ const nextConfig = {
                   value: [
                     "default-src 'self'",
                     "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://web.quranlab.ai https://web2.quranlab.ai https://web-a.tajweedformer.com https://web-b.tajweedformer.com https://web-g.tajweedformer.com https://sdk.quranlab.ai https://cdn.quranlab.ai",
+                    "frame-src 'self' blob: https://web.quranlab.ai https://web2.quranlab.ai https://web-a.tajweedformer.com https://web-b.tajweedformer.com https://web-g.tajweedformer.com",
                     "worker-src 'self' blob:",
                     "style-src 'self' 'unsafe-inline'",
                     "img-src 'self' data: blob:",
