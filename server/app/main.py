@@ -9,6 +9,7 @@ import re
 import shutil
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -271,6 +272,68 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class _OperationalMetrics:
+    def __init__(self, max_samples: int = 1000) -> None:
+        self._lock = threading.Lock()
+        self.total_requests = 0
+        self.status_2xx = 0
+        self.status_4xx = 0
+        self.status_5xx = 0
+        self.latencies_ms: deque[float] = deque(maxlen=max_samples)
+
+    def record(self, status_code: int, latency_ms: float) -> None:
+        with self._lock:
+            self.total_requests += 1
+            if 200 <= status_code < 300:
+                self.status_2xx += 1
+            elif 400 <= status_code < 500:
+                self.status_4xx += 1
+            elif status_code >= 500:
+                self.status_5xx += 1
+            self.latencies_ms.append(max(0.0, latency_ms))
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            samples = sorted(self.latencies_ms)
+            count = len(samples)
+            avg_ms = round(sum(samples) / count, 2) if count > 0 else 0.0
+            p95_idx = min(count - 1, int(count * 0.95)) if count > 0 else 0
+            p95_ms = round(samples[p95_idx], 2) if count > 0 else 0.0
+            return {
+                "totalRequests": self.total_requests,
+                "statusBuckets": {
+                    "2xx": self.status_2xx,
+                    "4xx": self.status_4xx,
+                    "5xx": self.status_5xx,
+                },
+                "avgLatencyMs": avg_ms,
+                "p95LatencyMs": p95_ms,
+                "uptimeSec": round(time.monotonic() - START_TIME, 2),
+            }
+
+
+operational_metrics = _OperationalMetrics()
+
+
+@app.middleware("http")
+async def _collect_operational_metrics(request: Request, call_next: Callable[[Request], Any]):
+    t0 = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = getattr(response, "status_code", 200)
+        return response
+    finally:
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        operational_metrics.record(status_code, elapsed_ms)
+
+
+@app.get("/metrics/summary")
+@app.get("/v1/metrics/summary")
+async def get_metrics_summary() -> dict[str, Any]:
+    return operational_metrics.summary()
 
 
 @app.get("/v1/health")

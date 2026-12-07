@@ -141,6 +141,8 @@
     "src/lib/__tests__/tarawihTracker.test.ts",
     "src/lib/study/arabicComprehensionStore.ts",
     "src/lib/__tests__/khutbahLiveEngine.test.ts",
-    "src/lib/__tests__/arabicComprehensionStore.test.ts"
+    "src/lib/telemetry/usageMetrics.ts",
+    "src/lib/__tests__/arabicComprehensionStore.test.ts",
+    "src/lib/__tests__/usageMetrics.test.ts"
   ]
 }
