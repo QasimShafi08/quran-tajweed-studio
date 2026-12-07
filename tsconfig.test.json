@@ -75,6 +75,7 @@
     "src/lib/ui/simpleDiagnostics.ts",
     "src/lib/ui/mushafUxPolish.ts",
     "src/lib/learn/qaidaLadder.ts",
+    "src/lib/ipad/ipadAndPencil.ts",
     "src/lib/engineCrossReference.ts",
     "src/config/brand.ts",
     "src/lib/utils.ts",
@@ -91,6 +92,7 @@
     "src/lib/__tests__/engineCrossReference.test.ts",
     "src/lib/__tests__/mushafUxPolish.test.ts",
     "src/lib/__tests__/learnAndMushafPolish.test.ts",
-    "src/lib/__tests__/neuralPrintout.test.ts"
+    "src/lib/__tests__/neuralPrintout.test.ts",
+    "src/lib/__tests__/ipadAndPencil.test.ts"
   ]
 }

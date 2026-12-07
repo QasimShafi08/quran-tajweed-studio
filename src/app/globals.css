@@ -83,6 +83,7 @@
 
   html, body {
     overflow-x: hidden;
+    overscroll-behavior-y: contain;
     max-width: 100%;
     min-height: 100dvh;
     background-color: var(--bg-canvas);

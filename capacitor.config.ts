@@ -1,19 +1,22 @@
-const config = {
-  appId: 'org.shafi.tajweedstudio',
-  appName: 'Tajweed Studio',
+import type { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
+  appId: 'com.itqan.quran',
+  appName: 'Itqan',
   webDir: 'out',
-  bundledWebRuntime: false,
   ios: {
-    contentInset: 'always',
+    contentInset: 'automatic',
     allowsLinkPreview: false,
-    limitsNavigationsToAppBoundDomains: false,
+    scrollEnabled: true,
   },
-  server: {
-    // Uncomment url for live self-hosted mode instead of bundled static out/:
-    // url: 'https://tajweed.shafi.org',
-    androidScheme: 'https',
-    iosScheme: 'https',
-  },
+  ...(process.env.CAPACITOR_SERVER_URL
+    ? {
+        server: {
+          url: process.env.CAPACITOR_SERVER_URL,
+          cleartext: process.env.CAPACITOR_SERVER_URL.startsWith('http://'),
+        },
+      }
+    : {}),
 };
 
 export default config;

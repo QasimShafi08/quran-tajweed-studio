@@ -68,6 +68,10 @@ export const metadata: Metadata = {
   applicationName: APP_NAME,
   description: APP_DESCRIPTION,
   manifest: '/manifest.json',
+  icons: {
+    icon: '/icons/icon-192x192.svg',
+    apple: '/icons/icon-192x192.svg',
+  },
   keywords: ['Itqan', 'Quran', 'Tajweed', 'Mushaf', 'Makharij', 'Hifz', 'Arabic', 'Maqam', 'FSRS'],
   authors: [{ name: APP_NAME }],
   openGraph: {

@@ -2,11 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward } from 'lucide-react';
+import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
 import { type SimpleReadinessSnapshot } from '@/lib/ui/simpleDiagnostics';
+import { resolveIpadKeyboardAction } from '@/lib/ipad/ipadAndPencil';
 import {
   advanceToNextAyahRange,
   computeFrameRms,
@@ -23,6 +24,8 @@ import { SimpleReadyCheck } from '@/components/simple/SimpleReadyCheck';
 import { SimpleBugReportModal } from '@/components/simple/SimpleBugReportModal';
 import { SimpleWelcomeCard } from '@/components/simple/SimpleWelcomeCard';
 import { SimpleMicDock } from '@/components/simple/SimpleMicDock';
+import { ApplePencilCanvas } from '@/components/ipad/ApplePencilCanvas';
+import { IosSafariInstallBanner } from '@/components/ipad/IosSafariInstallBanner';
 import { fetchSurah } from '@/lib/api/quran';
 import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
@@ -90,6 +93,7 @@ export function SimpleReciteView({
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [micLevel, setMicLevel] = useState(0);
   const [tappedWordIdx, setTappedWordIdx] = useState<number | null>(null);
+  const [ipadSidePanelOpen, setIpadSidePanelOpen] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
     mic: 'ready',
@@ -286,7 +290,17 @@ export function SimpleReciteView({
     handleNextAyah,
   ]);
 
-  const handleToggleQari = () => {
+  const handlePrevAyah = useCallback(() => {
+    const prevFrom = Math.max(1, fromAyah - 1);
+    const span = Math.max(0, toAyah - fromAyah);
+    const prevTo = Math.min(surahMeta.numberOfAyahs, prevFrom + span);
+    setFromAyah(prevFrom);
+    setToAyah(prevTo);
+    setCurrentTrack(surah, prevFrom);
+    resetTrackingForNewPassage();
+  }, [fromAyah, toAyah, surahMeta.numberOfAyahs, setCurrentTrack, surah, resetTrackingForNewPassage]);
+
+  const handleToggleQari = useCallback(() => {
     unlockAudioSync();
     if (isPlayingQari) {
       stopQariPlayback();
@@ -305,7 +319,35 @@ export function SimpleReciteView({
       onError: () => setIsPlayingQari(false),
       onBlocked: () => setIsPlayingQari(false),
     });
-  };
+  }, [fromAyah, isPlayingQari, surah, activeReciter.id, setCurrentTrack]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const action = resolveIpadKeyboardAction({
+        key: e.key,
+        code: e.code,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        targetTagName: target?.tagName,
+        isContentEditable: target?.isContentEditable,
+      });
+      if (!action) return;
+      e.preventDefault();
+      if (action === 'toggle_mic') {
+        void handleToggleRecite();
+      } else if (action === 'next_ayah') {
+        handleNextAyah();
+      } else if (action === 'prev_ayah') {
+        handlePrevAyah();
+      } else if (action === 'replay_qari') {
+        handleToggleQari();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleToggleRecite = async () => {
     setMicError(null);
@@ -478,7 +520,8 @@ export function SimpleReciteView({
   );
 
   return (
-    <div className="min-h-[calc(100dvh-3rem)] flex flex-col justify-between max-w-4xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+    <div className="min-h-[calc(100dvh-3rem)] flex flex-col justify-between max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+      <IosSafariInstallBanner />
       {/* Minimal Top Bar */}
       <div
         dir="ltr"
@@ -612,9 +655,24 @@ export function SimpleReciteView({
 
           <button
             type="button"
+            aria-pressed={ipadSidePanelOpen}
+            onClick={() => setIpadSidePanelOpen((prev) => !prev)}
+            className={cn(
+              'hidden md:inline-flex min-h-[44px] px-3 py-1.5 rounded-full text-xs font-medium items-center gap-1.5 border transition-colors cursor-pointer',
+              ipadSidePanelOpen
+                ? 'border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            )}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span>Pencil Notes</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleQari}
             className={cn(
-              'px-4 py-2 rounded-[4px] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
+              'min-h-[44px] px-4 py-2 rounded-[4px] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer',
               isPlayingQari
                 ? 'bg-[#A8382B] text-[#FAF8F2]'
                 : 'border border-[#236B4E] text-[#236B4E] bg-[var(--bg-elevated)] hover:bg-[#236B4E]/10'
@@ -635,98 +693,116 @@ export function SimpleReciteView({
             Loading Surah {surahMeta.englishName}...
           </div>
         ) : (
-          <div className="p-6 sm:p-10 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] space-y-6">
-            {visibleAyahs.map((a) => {
-              const ayahWords = flattenedWords.filter((w) => w.ayah === a.numberInSurah);
-              return (
-                <div key={a.numberInSurah} dir="rtl" lang="ar" className="text-right leading-[2.5]">
-                  {ayahWords.map((w) => {
-                    const hasError = errorSet.has(w.globalIdx);
-                    const isUnlocked = unlockedSet.has(w.globalIdx);
-                    const isActive = trackingState.activeWordIndex0 === w.globalIdx;
-                    const isTapped = tappedWordIdx === w.globalIdx;
-                    const isBlurred = isSimpleWordBlurred({
-                      wordIndex: w.globalIdx,
-                      hideWords,
-                      unlockedWordIndices: unlockedSet,
-                      activeWordIndex0: trackingState.activeWordIndex0,
-                      peekedWordIndex,
-                    });
-                    const tajweedAccent =
-                      !isBlurred && !hasError && !isUnlocked && !isActive
-                        ? getSimpleWordTajweedColorClass(w.text, tajweedColors)
-                        : '';
-                    return (
-                      <span
-                        key={w.globalIdx}
-                        title={isBlurred ? 'Tap or hold to peek' : 'Tap to hear Ayah with Qari'}
-                        onClick={() => {
-                          if (isBlurred) return;
-                          unlockAudioSync();
-                          stopQariPlayback();
-                          setTappedWordIdx(w.globalIdx);
-                          setIsPlayingQari(true);
-                          playQariAyahSync({
-                            reciterIdOrSlug: activeReciter.id,
-                            surah,
-                            ayah: a.numberInSurah,
-                            onEnded: () => {
-                              setIsPlayingQari(false);
-                              setTappedWordIdx(null);
-                            },
-                            onError: () => {
-                              setIsPlayingQari(false);
-                              setTappedWordIdx(null);
-                            },
-                            onBlocked: () => {
-                              setIsPlayingQari(false);
-                              setTappedWordIdx(null);
-                            },
-                          });
-                        }}
-                        onPointerDown={() => {
-                          if (isBlurred) {
-                            handlePeekStart(w.globalIdx);
-                          }
-                        }}
-                        onPointerUp={() => {
-                          if (peekedWordIndex === w.globalIdx) {
-                            handlePeekEnd(w.globalIdx);
-                          }
-                        }}
-                        onPointerCancel={() => {
-                          if (peekedWordIndex === w.globalIdx) {
-                            handlePeekEnd(w.globalIdx);
-                          }
-                        }}
-                        onPointerLeave={() => {
-                          if (peekedWordIndex === w.globalIdx) {
-                            handlePeekEnd(w.globalIdx);
-                          }
-                        }}
-                        className={cn(
-                          'inline-block font-quran px-1.5 mx-0.5 rounded-[4px] transition-colors cursor-pointer',
-                          getArabicFontSizeClass(fontScale),
-                          getSimpleWordBlurClass(isBlurred),
-                          hasError
-                            ? 'border-b-2 border-[#D97706] bg-[#D97706]/10 text-[var(--ink-primary)]'
-                            : isActive || isTapped
-                              ? 'bg-[#236B4E]/20 text-[#236B4E]'
-                              : isUnlocked
-                                ? 'text-[#236B4E]'
-                                : tajweedAccent || 'text-[var(--ink-primary)]'
-                        )}
-                      >
-                        {w.text}
-                      </span>
-                    );
-                  })}
-                  <span className="inline-block font-arabic text-xl text-[var(--accent-brass)] mx-2">
-                    ﴿{a.numberInSurah}﴾
-                  </span>
-                </div>
-              );
-            })}
+          <div
+            className={cn(
+              'gap-6 items-start',
+              ipadSidePanelOpen ? 'grid grid-cols-1 md:grid-cols-[1fr_320px]' : 'block'
+            )}
+          >
+            <div className="p-6 sm:p-10 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] space-y-6">
+              {visibleAyahs.map((a) => {
+                const ayahWords = flattenedWords.filter((w) => w.ayah === a.numberInSurah);
+                return (
+                  <div key={a.numberInSurah} dir="rtl" lang="ar" className="text-right leading-[2.5]">
+                    {ayahWords.map((w) => {
+                      const hasError = errorSet.has(w.globalIdx);
+                      const isUnlocked = unlockedSet.has(w.globalIdx);
+                      const isActive = trackingState.activeWordIndex0 === w.globalIdx;
+                      const isTapped = tappedWordIdx === w.globalIdx;
+                      const isBlurred = isSimpleWordBlurred({
+                        wordIndex: w.globalIdx,
+                        hideWords,
+                        unlockedWordIndices: unlockedSet,
+                        activeWordIndex0: trackingState.activeWordIndex0,
+                        peekedWordIndex,
+                      });
+                      const tajweedAccent =
+                        !isBlurred && !hasError && !isUnlocked && !isActive
+                          ? getSimpleWordTajweedColorClass(w.text, tajweedColors)
+                          : '';
+                      return (
+                        <span
+                          key={w.globalIdx}
+                          title={isBlurred ? 'Tap or hold to peek' : 'Tap to hear Ayah with Qari'}
+                          onClick={() => {
+                            if (isBlurred) return;
+                            unlockAudioSync();
+                            stopQariPlayback();
+                            setTappedWordIdx(w.globalIdx);
+                            setIsPlayingQari(true);
+                            playQariAyahSync({
+                              reciterIdOrSlug: activeReciter.id,
+                              surah,
+                              ayah: a.numberInSurah,
+                              onEnded: () => {
+                                setIsPlayingQari(false);
+                                setTappedWordIdx(null);
+                              },
+                              onError: () => {
+                                setIsPlayingQari(false);
+                                setTappedWordIdx(null);
+                              },
+                              onBlocked: () => {
+                                setIsPlayingQari(false);
+                                setTappedWordIdx(null);
+                              },
+                            });
+                          }}
+                          onPointerDown={() => {
+                            if (isBlurred) {
+                              handlePeekStart(w.globalIdx);
+                            }
+                          }}
+                          onPointerUp={() => {
+                            if (peekedWordIndex === w.globalIdx) {
+                              handlePeekEnd(w.globalIdx);
+                            }
+                          }}
+                          onPointerCancel={() => {
+                            if (peekedWordIndex === w.globalIdx) {
+                              handlePeekEnd(w.globalIdx);
+                            }
+                          }}
+                          onPointerLeave={() => {
+                            if (peekedWordIndex === w.globalIdx) {
+                              handlePeekEnd(w.globalIdx);
+                            }
+                          }}
+                          className={cn(
+                            'inline-flex items-center min-h-[44px] font-quran px-1.5 mx-0.5 rounded-[4px] transition-colors cursor-pointer',
+                            getArabicFontSizeClass(fontScale),
+                            getSimpleWordBlurClass(isBlurred),
+                            hasError
+                              ? 'border-b-2 border-[#D97706] bg-[#D97706]/10 text-[var(--ink-primary)]'
+                              : isActive || isTapped
+                                ? 'bg-[#236B4E]/20 text-[#236B4E]'
+                                : isUnlocked
+                                  ? 'text-[#236B4E]'
+                                  : tajweedAccent || 'text-[var(--ink-primary)]'
+                          )}
+                        >
+                          {w.text}
+                        </span>
+                      );
+                    })}
+                    <span className="inline-block font-arabic text-xl text-[var(--accent-brass)] mx-2">
+                      ﴿{a.numberInSurah}﴾
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {ipadSidePanelOpen && (
+              <aside className="hidden md:block space-y-3">
+                <ApplePencilCanvas
+                  surah={surah}
+                  ayah={fromAyah}
+                  height={280}
+                  title={`Hifz & Tajweed Margin (${surah}:${fromAyah})`}
+                />
+              </aside>
+            )}
           </div>
         )}
 

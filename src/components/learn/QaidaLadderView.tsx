@@ -26,6 +26,7 @@ import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackCont
 import { getFocusedVocalStream } from '@/lib/audio/micStreamManager';
 import { unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { computeFrameRms, evaluateAdaptiveSilenceGate } from '@/lib/ui/mushafUxPolish';
+import { ApplePencilCanvas } from '@/components/ipad/ApplePencilCanvas';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
@@ -292,6 +293,16 @@ export function QaidaLadderView() {
               );
             })}
           </div>
+
+          <ApplePencilCanvas
+            guideText={
+              QAIDA_ALPHABET_29.find((l) => l.id === selectedId)?.arabic ?? 'أ'
+            }
+            height={190}
+            title={`Arabic Letter Tracing Pad — ${
+              QAIDA_ALPHABET_29.find((l) => l.id === selectedId)?.name ?? 'Alif'
+            }`}
+          />
         </div>
       )}
 
