@@ -156,6 +156,7 @@
     "src/components/simple/useSimpleReciteTimers.ts",
     "src/lib/audio/simpleSessionSummary.ts",
     "src/components/voice/voiceTakeSummaryHelper.ts",
-    "src/lib/audio/voiceCaptureLifecycle.ts"
+    "src/lib/audio/voiceCaptureLifecycle.ts",
+    "src/lib/__tests__/pureDspModules.test.ts"
   ]
 }
