@@ -1,4 +1,4 @@
-# Quran Tajweed Studio
+# Itqan (إِتْقَان) — Real-Time Quran Recitation & Tajweed Mastery
 
 An offline-capable, local-first Quranic recitation, *Hifz* memorization, and *Tajweed* diagnostics studio built with Next.js, TypeScript, `@tilawa/core`, `onnxruntime-web`, and `TajweedFormer V4`.
 
@@ -8,7 +8,7 @@ An offline-capable, local-first Quranic recitation, *Hifz* memorization, and *Ta
 
 ## Architecture
 
-Quran Tajweed Studio combines **on-device neural word/phoneme alignment** with **real-time acoustic DSP** over a single shared microphone stream (`micStreamManager.ts`):
+Itqan combines **on-device neural word/phoneme alignment** with **real-time acoustic DSP** over a single shared microphone stream (`micStreamManager.ts`):
 
 - **Streaming Neural Alignment (`@tilawa/core` + `onnxruntime-web`):**
   - Opt-in on-device Quranic ASR (`full` 68 MB / `lite` 25 MB cached in `CacheStorage`) with self-hosted WASM/MJS runtimes served same-origin from `/ort/` (`scripts/copy-ort-wasm.mjs`).

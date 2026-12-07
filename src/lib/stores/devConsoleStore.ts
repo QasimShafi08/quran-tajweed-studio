@@ -421,7 +421,7 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
       : 'default';
 
     return [
-      '# Quran Tajweed Studio — AI Debug Report',
+      '# Itqan — AI Debug Report',
       `Generated: ${new Date(now).toISOString()}`,
       '',
       '## 1. Environment & Backend',

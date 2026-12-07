@@ -1,6 +1,6 @@
 # Self-Hosting Guide (3-Step Production Setup)
 
-Run the complete **Quran Tajweed Studio** stack (Next.js PWA + FastAPI neural/sync server + Caddy automatic HTTPS + PostgreSQL 16 + Redis 7 + Watchtower auto-updater) on any Linux server with Docker Compose.
+Run the complete **Itqan (إِتْقَان)** stack (Next.js PWA + FastAPI neural/sync server + Caddy automatic HTTPS + PostgreSQL 16 + Redis 7 + Watchtower auto-updater) on any Linux server with Docker Compose.
 
 ---
 

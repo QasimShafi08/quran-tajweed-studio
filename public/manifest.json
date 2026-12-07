@@ -1,7 +1,7 @@
 {
-  "name": "القرآن الكريم — Quran App",
-  "short_name": "Quran App",
-  "description": "Comprehensive Quran Web & Mobile Application with Tajweed, Recitation, Prayer Times, and Arabic Learning.",
+  "name": "Itqan — Quran Recitation & Tajweed",
+  "short_name": "Itqan",
+  "description": "Itqan — Real-time Quran recitation, Hifz memorization, and Tajweed mastery.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#064e3b",

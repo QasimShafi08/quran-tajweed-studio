@@ -6,6 +6,7 @@ import { Providers } from './providers';
 import { AppShell } from '@/components/layout/AppShell';
 import { Toaster } from 'react-hot-toast';
 import { SampleClipRunner } from '@/components/quranlab/SampleClipRunner';
+import { APP_DESCRIPTION, APP_NAME, APP_TAGLINE } from '@/config/brand';
 
 const cormorant = localFont({
   src: '../../public/fonts/cormorant-latin-variable.woff2',
@@ -61,15 +62,21 @@ const scheherazade = localFont({
 
 export const metadata: Metadata = {
   title: {
-    default: 'Tajweed & Quranic Arabic Institute — Local-First Learning Workstation',
-    template: '%s | Tajweed & Arabic Institute',
+    default: `${APP_NAME} — ${APP_TAGLINE}`,
+    template: `%s | ${APP_NAME}`,
   },
-  description:
-    'Editorial, local-first Quranic recitation and Arabic learning workstation powered by TajweedFormer V4 WASM, YIN pitch tracking, and FSRS spaced repetition.',
+  applicationName: APP_NAME,
+  description: APP_DESCRIPTION,
   manifest: '/manifest.json',
-  keywords: ['Quran', 'Tajweed', 'Mushaf', 'Makharij', 'Hifz', 'Arabic', 'Maqam', 'FSRS'],
-  authors: [{ name: 'Tajweed & Quranic Arabic Institute' }],
-  appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: 'Tajweed Institute' },
+  keywords: ['Itqan', 'Quran', 'Tajweed', 'Mushaf', 'Makharij', 'Hifz', 'Arabic', 'Maqam', 'FSRS'],
+  authors: [{ name: APP_NAME }],
+  openGraph: {
+    title: `${APP_NAME} — ${APP_TAGLINE}`,
+    description: APP_DESCRIPTION,
+    siteName: APP_NAME,
+    type: 'website',
+  },
+  appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: APP_NAME },
 };
 
 export const viewport: Viewport = {

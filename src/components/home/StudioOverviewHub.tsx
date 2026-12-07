@@ -141,7 +141,7 @@ export function StudioOverviewHub({ resumeHref, resumeLabel }: StudioOverviewHub
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-brass)] font-semibold block">
-              Quran Tajweed Studio &middot; Unified v2 Engine Hub
+              Itqan &middot; Unified v2 Engine Hub
             </span>
             <h1 className="font-serif text-2xl sm:text-4xl font-semibold tracking-[-0.02em]">
               Archival Mushaf, Neural Word Tracking &amp; Acoustic Tajweed Lab

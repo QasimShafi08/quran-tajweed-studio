@@ -31,6 +31,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { APP_ARABIC_NAME, APP_NAME } from '@/config/brand';
 import { cn } from '@/lib/utils';
 import { useQuranStore } from '@/store/quranStore';
 import {
@@ -267,8 +268,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ق
             </span>
             {!sidebarCollapsed && (
-              <span className="font-serif text-base font-semibold tracking-tight truncate">
-                Tajweed Studio
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="font-serif text-base font-semibold tracking-tight truncate">
+                  {APP_NAME}
+                </span>
+                <span className="font-arabic text-[11px] px-1.5 py-0.5 rounded-[4px] bg-[var(--accent-brass)]/10 text-[var(--accent-brass)] shrink-0">
+                  {APP_ARABIC_NAME}
+                </span>
               </span>
             )}
           </Link>
@@ -377,8 +383,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="w-7 h-7 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
                 ق
               </span>
-              <span className="font-serif text-sm font-semibold tracking-tight hidden sm:inline">
-                {uiMode === 'simple' ? 'Quran Recite' : 'Tajweed Institute'}
+              <span className="font-serif text-sm font-semibold tracking-tight hidden sm:inline-flex items-center gap-1.5">
+                <span>{APP_NAME}</span>
+                <span className="font-arabic text-[11px] px-1.5 py-0.5 rounded-[4px] bg-[var(--accent-brass)]/10 text-[var(--accent-brass)]">
+                  {APP_ARABIC_NAME}
+                </span>
               </span>
             </Link>
 

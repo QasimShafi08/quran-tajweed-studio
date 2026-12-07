@@ -88,7 +88,7 @@ export function BetaDiagnosticsFooter() {
   function handleCopyDebugInfo() {
     if (!snapshot) return;
     const text = [
-      `Tajweed Studio Beta Diagnostics`,
+      `Itqan Beta Diagnostics`,
       `Origin: ${snapshot.origin}`,
       `User-Agent: ${snapshot.userAgent}`,
       `AudioContext Sample Rate: ${snapshot.sampleRateHz ? `${snapshot.sampleRateHz} Hz` : 'Unavailable'}`,
@@ -114,7 +114,7 @@ export function BetaDiagnosticsFooter() {
         className="border-t border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] px-4 sm:px-6 py-4 mb-12 md:mb-0"
       >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#635E56] dark:text-[#968E82]">
-          <span>Tajweed Studio · Hafs ‘an ‘Asim · NPL-1.3 Free Learner Edition</span>
+          <span>Itqan · Hafs ‘an ‘Asim · NPL-1.3 Free Learner Edition</span>
           <button
             type="button"
             onClick={() => setIsOpen(true)}
