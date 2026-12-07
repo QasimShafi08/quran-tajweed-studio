@@ -10,6 +10,7 @@ export type MushafWordStatus =
   | 'hidden'
   | 'memorized'
   | 'playing'
+  | 'replaying'
   | 'idle';
 
 export interface MushafWord {

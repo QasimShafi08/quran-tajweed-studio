@@ -1,5 +1,9 @@
 import { useMemo } from 'react';
 import type { MushafWord, MushafWordStatus } from './mushafLoader';
+import {
+  findActiveTimelineWordKey,
+  type RecordedWordSpan,
+} from '../audio/recitationRecorder';
 
 export type RecitationMode = 'read' | 'recite' | 'memorize';
 export type HifzHideLevel = 'show' | 'half' | 'all';
@@ -24,6 +28,7 @@ export interface HydratedMushafWord extends MushafWord {
   tajweedHint?: string;
   locked?: boolean;
   isFlashing?: boolean;
+  isReplaying?: boolean;
 }
 
 const RULE_NAME_MAP: Record<string, string> = {
@@ -61,6 +66,8 @@ export interface HydrateWordsParams {
   revealedWordIds: ReadonlySet<string>;
   memorizedAyahKeys: ReadonlySet<string>;
   nowMs?: number;
+  replayTimeMs?: number | null;
+  wordTimeline?: readonly RecordedWordSpan[];
 }
 
 /**
@@ -78,7 +85,11 @@ export function projectHydratedMushafWords(
     revealedWordIds,
     memorizedAyahKeys,
     nowMs = Date.now(),
+    replayTimeMs = null,
+    wordTimeline = [],
   } = params;
+
+  const activeReplayWordKey = findActiveTimelineWordKey(wordTimeline, replayTimeMs);
 
   const ayahWordCounts = new Map<string, number>();
   for (const w of words) {
@@ -118,9 +129,11 @@ export function projectHydratedMushafWords(
             : 'substituted'))
       : undefined;
 
+    const isReplaying = activeReplayWordKey !== null && activeReplayWordKey === w.id;
+
     return {
       ...w,
-      status: resolvedStatus,
+      status: isReplaying ? 'replaying' : resolvedStatus,
       recitationStatus: resolvedStatus,
       heardText: live?.heardText ?? resolvedSpokenText,
       spokenText: isMistake ? resolvedSpokenText : undefined,
@@ -128,6 +141,7 @@ export function projectHydratedMushafWords(
       tajweedHint: resolvedTajweedHint,
       locked: live?.locked,
       isFlashing: typeof live?.flashUntil === 'number' && live.flashUntil > nowMs,
+      isReplaying,
     };
   });
 }

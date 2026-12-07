@@ -120,6 +120,7 @@
     "src/lib/__tests__/parallelPhase1.test.ts",
     "src/components/mushaf/WordMistakePopover.tsx",
     "src/lib/__tests__/audioWorkerClient.test.ts",
-    "src/lib/__tests__/wordMistakePopover.test.ts"
+    "src/lib/__tests__/wordMistakePopover.test.ts",
+    "src/lib/__tests__/selfPlaybackSync.test.ts"
   ]
 }

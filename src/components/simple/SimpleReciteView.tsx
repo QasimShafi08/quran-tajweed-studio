@@ -63,7 +63,11 @@ import {
 } from '@/lib/audio/maqamPitch';
 import { MistakeAlertController } from '@/lib/audio/mistakeAlert';
 import { MistakeAlertOverlay } from '@/components/recitation/MistakeAlertOverlay';
-import { RecitationSelfRecorder } from '@/lib/audio/recitationRecorder';
+import {
+  RecitationSelfRecorder,
+  findActiveTimelineWordKey,
+  type RecordedWordSpan,
+} from '@/lib/audio/recitationRecorder';
 import { registerDefaultAudioWorkerFactory } from '@/lib/audio/audioWorkerClient';
 import { createDefaultAudioWorker } from '@/lib/audio/createAudioWorker';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
@@ -115,6 +119,8 @@ export function SimpleReciteView({
   const [paceMetrics, setPaceMetrics] = useState<PaceMetrics | null>(null);
   const [maqamResult, setMaqamResult] = useState<MaqamAnalysisResult | null>(null);
   const [selfPlaybackUrl, setSelfPlaybackUrl] = useState<string | null>(null);
+  const [selfPlaybackTimeline, setSelfPlaybackTimeline] = useState<RecordedWordSpan[]>([]);
+  const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
   const selfPlaybackEnabled = useDevConsoleStore((s) => s.abDebugToggles.selfPlayback);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
@@ -150,15 +156,25 @@ export function SimpleReciteView({
   const maqamWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mistakeAlertRef = useRef<MistakeAlertController | null>(null);
   const selfRecorderRef = useRef<RecitationSelfRecorder | null>(null);
+  const selfAudioRef = useRef<HTMLAudioElement | null>(null);
+  const replayRafRef = useRef<number | null>(null);
   const prevMistakeCountRef = useRef<number>(0);
+
+  const stopReplaySyncLoop = useCallback(() => {
+    if (replayRafRef.current !== null) {
+      cancelAnimationFrame(replayRafRef.current);
+      replayRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     registerDefaultAudioWorkerFactory(createDefaultAudioWorker);
     return () => {
+      stopReplaySyncLoop();
       mistakeAlertRef.current?.dispose();
       selfRecorderRef.current?.dispose();
     };
-  }, []);
+  }, [stopReplaySyncLoop]);
 
   useEffect(() => {
     return () => {
@@ -418,9 +434,15 @@ export function SimpleReciteView({
       setPeekedWordIndex(null);
 
       if (selfRecorderRef.current) {
-        void selfRecorderRef.current.stop().then((blob) => {
-          if (blob && blob.size > 0 && useDevConsoleStore.getState().abDebugToggles.selfPlayback) {
-            setSelfPlaybackUrl(URL.createObjectURL(blob));
+        void selfRecorderRef.current.stop().then((res) => {
+          if (
+            res &&
+            res.blob.size > 0 &&
+            useDevConsoleStore.getState().abDebugToggles.selfPlayback
+          ) {
+            setSelfPlaybackUrl(res.url || URL.createObjectURL(res.blob));
+            setSelfPlaybackTimeline(res.wordTimeline);
+            setReplayTimeMs(null);
           }
         });
       }
@@ -525,6 +547,9 @@ export function SimpleReciteView({
     setTappedWordIdx(null);
     resetTrackingForNewPassage();
     setSelfPlaybackUrl(null);
+    setSelfPlaybackTimeline([]);
+    setReplayTimeMs(null);
+    stopReplaySyncLoop();
     prevMistakeCountRef.current = 0;
     if (!mistakeAlertRef.current) {
       mistakeAlertRef.current = new MistakeAlertController();
@@ -564,6 +589,23 @@ export function SimpleReciteView({
         trackingRef.current = next;
         setTrackingState(next);
         setActiveMistake(next.confirmedMistakes[0] ?? null);
+        if (next.activeWordIndex0 !== null) {
+          const activeWord = flattenedWords[next.activeWordIndex0];
+          if (activeWord) {
+            const isMistake = next.confirmedMistakes.some(
+              (m) => m.wordIndex0 === next.activeWordIndex0
+            );
+            const idxInAyah = flattenedWords
+              .filter((fw) => fw.ayah === activeWord.ayah)
+              .findIndex((fw) => fw.globalIdx === activeWord.globalIdx);
+            if (idxInAyah >= 0) {
+              selfRecorderRef.current?.recordWordSpan(
+                `${surah}:${activeWord.ayah}:${idxInAyah}`,
+                isMistake ? 'bad' : 'ok'
+              );
+            }
+          }
+        }
         if (next.confirmedMistakes.length > prevMistakeCountRef.current) {
           prevMistakeCountRef.current = next.confirmedMistakes.length;
           const { mistakeAlerts, mistakeAlertSound } =
@@ -697,6 +739,10 @@ export function SimpleReciteView({
   const errorSet = useMemo(
     () => new Set(trackingState.confirmedMistakes.map((m) => m.wordIndex0)),
     [trackingState.confirmedMistakes]
+  );
+  const activeReplayWordKey = useMemo(
+    () => findActiveTimelineWordKey(selfPlaybackTimeline, replayTimeMs),
+    [selfPlaybackTimeline, replayTimeMs]
   );
 
   return (
@@ -889,6 +935,7 @@ export function SimpleReciteView({
                       const hasError = errorSet.has(w.globalIdx);
                       const isUnlocked = unlockedSet.has(w.globalIdx);
                       const isActive = trackingState.activeWordIndex0 === w.globalIdx;
+                      const isReplaying = activeReplayWordKey === `${surah}:${w.ayah}:${idxInAyah}`;
                       const isTapped = tappedWordIdx === w.globalIdx;
                       const isBlurred = isSimpleWordBlurred({
                         wordIndex: w.globalIdx,
@@ -958,7 +1005,8 @@ export function SimpleReciteView({
                                 ? 'bg-[#236B4E]/20 text-[#236B4E]'
                                 : isUnlocked
                                   ? 'text-[#236B4E]'
-                                  : tajweedAccent || 'text-[var(--ink-primary)]'
+                                  : tajweedAccent || 'text-[var(--ink-primary)]',
+                            isReplaying && 'ring-2 ring-[#B57C24] bg-[#B57C24]/15'
                           )}
                         >
                           {w.text}
@@ -1080,10 +1128,45 @@ export function SimpleReciteView({
             dir="ltr"
             className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] space-y-2 text-xs"
           >
-            <div className="font-medium text-[var(--ink-primary)]">
-              Self-Playback Recording
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--ink-primary)]">
+                Self-Playback Recording
+              </span>
+              {replayTimeMs !== null && (
+                <span className="px-2 py-0.5 rounded-[4px] bg-[#B57C24]/15 border border-[#B57C24]/40 text-[#B57C24] font-mono text-[10px]">
+                  Replay Sync
+                </span>
+              )}
             </div>
-            <audio controls src={selfPlaybackUrl} className="w-full h-9" />
+            <audio
+              ref={selfAudioRef}
+              controls
+              src={selfPlaybackUrl}
+              onPlay={() => {
+                stopReplaySyncLoop();
+                const tick = () => {
+                  const el = selfAudioRef.current;
+                  if (!el || el.paused || el.ended) return;
+                  setReplayTimeMs(Math.round(el.currentTime * 1000));
+                  replayRafRef.current = requestAnimationFrame(tick);
+                };
+                replayRafRef.current = requestAnimationFrame(tick);
+              }}
+              onTimeUpdate={(e) => {
+                if (!e.currentTarget.paused) {
+                  setReplayTimeMs(Math.round(e.currentTarget.currentTime * 1000));
+                }
+              }}
+              onPause={() => {
+                stopReplaySyncLoop();
+                setReplayTimeMs(null);
+              }}
+              onEnded={() => {
+                stopReplaySyncLoop();
+                setReplayTimeMs(null);
+              }}
+              className="w-full h-9"
+            />
           </div>
         )}
 
