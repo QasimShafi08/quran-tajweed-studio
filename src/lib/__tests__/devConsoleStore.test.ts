@@ -4,7 +4,6 @@ import {
   computeStageHealth,
   detectStateAnomalies,
   useDevConsoleStore,
-  verifyXrayPasscode,
 } from '../stores/devConsoleStore';
 
 test('computeStageHealth detects healthy (<400ms), stalled (>1500ms while recording), and error', () => {
@@ -54,16 +53,12 @@ test('devConsoleStore caps ring buffer at 250 events and exports diagnostic JSON
   assert.ok(json.integrity);
 });
 
-test('verifyXrayPasscode, unlockXray/lockXray & formatAiDebugReportMarkdown work end-to-end', async () => {
-  assert.equal(await verifyXrayPasscode('tilawa2026'), true);
-  assert.equal(await verifyXrayPasscode('wrong-passcode'), false);
-
+test('setXrayUnlocked/lockXray & formatAiDebugReportMarkdown work end-to-end', () => {
   const store = useDevConsoleStore.getState();
   store.lockXray();
   assert.equal(useDevConsoleStore.getState().isXrayUnlocked, false);
 
-  const ok = await store.unlockXray('tilawa2026');
-  assert.equal(ok, true);
+  store.setXrayUnlocked(true);
   assert.equal(useDevConsoleStore.getState().isXrayUnlocked, true);
 
   store.updateIntegrity({ selectedSurah: 1, surahAyahCount: 7, selectedAyah: 32, isRecording: true });

@@ -5,43 +5,6 @@
 
 import { create } from 'zustand';
 
-export const XRAY_UNLOCKED_SESSION_KEY = 'quran-studio-v2-xray-unlocked';
-export const DEFAULT_DEV_XRAY_SHA256 =
-  '1e33864c4df37765d1b716312b1c4fd9e0e07e56dbe390ea14f11d315cfae72f'; // sha256("tilawa2026")
-
-export async function sha256Hex(input: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(input);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-export async function verifyXrayPasscode(
-  passcode: string,
-  expectedSha256?: string
-): Promise<boolean> {
-  const target = (
-    expectedSha256 ||
-    process.env.NEXT_PUBLIC_DEV_XRAY_SHA256 ||
-    DEFAULT_DEV_XRAY_SHA256
-  )
-    .toLowerCase()
-    .trim();
-  const hash = await sha256Hex(passcode);
-  return hash === target;
-}
-
-export function loadXrayUnlockedFromSession(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.sessionStorage.getItem(XRAY_UNLOCKED_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 export type PipelineStageKey = 'micPcm' | 'batch16k' | 'tilawaV2' | 'tajweedDsp' | 'uiCursor';
 export type DevEventCategory = 'TILAWA' | 'TAJWEED' | 'AUDIO' | 'STATE' | 'ERRORS';
 
@@ -171,7 +134,7 @@ export interface DevConsoleStoreState {
   anomalies: StateAnomaly[];
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
-  unlockXray: (passcode: string, expectedSha256?: string) => Promise<boolean>;
+  setXrayUnlocked: (unlocked: boolean) => void;
   lockXray: () => void;
   logEvent: (
     category: DevEventCategory,
@@ -249,7 +212,7 @@ let lastTajweedMetricsPulseMs = 0;
 
 export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   isOpen: false,
-  isXrayUnlocked: loadXrayUnlockedFromSession(),
+  isXrayUnlocked: false,
   events: [],
   pipelinePulse: INITIAL_PULSE,
   tajweedMetrics: INITIAL_TAJWEED_METRICS,
@@ -259,31 +222,9 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   setOpen: (open) => set({ isOpen: open }),
   toggleOpen: () => set((s) => ({ isOpen: !s.isOpen })),
 
-  unlockXray: async (passcode, expectedSha256) => {
-    const ok = await verifyXrayPasscode(passcode, expectedSha256);
-    if (ok) {
-      try {
-        if (typeof window !== 'undefined') {
-          window.sessionStorage.setItem(XRAY_UNLOCKED_SESSION_KEY, '1');
-        }
-      } catch {
-        // ignore
-      }
-      set({ isXrayUnlocked: true, isOpen: true });
-    }
-    return ok;
-  },
+  setXrayUnlocked: (unlocked) => set({ isXrayUnlocked: unlocked }),
 
-  lockXray: () => {
-    try {
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(XRAY_UNLOCKED_SESSION_KEY);
-      }
-    } catch {
-      // ignore
-    }
-    set({ isXrayUnlocked: false, isOpen: false });
-  },
+  lockXray: () => set({ isXrayUnlocked: false, isOpen: false }),
 
   logEvent: (category, stage, message, detail) => {
     const ev: DevTelemetryEvent = {

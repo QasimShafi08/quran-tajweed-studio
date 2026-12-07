@@ -42,7 +42,7 @@ export function DevTelemetryDrawer() {
     isXrayUnlocked,
     setOpen,
     toggleOpen,
-    unlockXray,
+    setXrayUnlocked,
     lockXray,
     events,
     pipelinePulse,
@@ -80,9 +80,21 @@ export function DevTelemetryDrawer() {
 
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
+    fetch('/api/dev-auth', { method: 'GET', credentials: 'same-origin' })
+      .then((res) => {
+        if (!active) return;
+        setXrayUnlocked(res.ok);
+      })
+      .catch(() => {
+        if (active) setXrayUnlocked(false);
+      });
     const id = setInterval(() => setNowMs(Date.now()), 250);
-    return () => clearInterval(id);
-  }, [isOpen]);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [isOpen, setXrayUnlocked]);
 
   if (!isOpen) return null;
 
@@ -90,12 +102,24 @@ export function DevTelemetryDrawer() {
     e.preventDefault();
     setCheckingPasscode(true);
     setPasscodeError(null);
-    const ok = await unlockXray(passcodeInput);
-    setCheckingPasscode(false);
-    if (ok) {
-      setPasscodeInput('');
-    } else {
-      setPasscodeError('Invalid X-Ray passcode. Please try again.');
+    try {
+      const res = await fetch('/api/dev-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passcodeInput }),
+      });
+      if (res.ok) {
+        setXrayUnlocked(true);
+        setPasscodeInput('');
+      } else {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setPasscodeError(data?.error || 'Invalid Dev X-Ray password.');
+      }
+    } catch {
+      setPasscodeError('Unable to reach /api/dev-auth.');
+    } finally {
+      setCheckingPasscode(false);
     }
   };
 
@@ -261,7 +285,10 @@ export function DevTelemetryDrawer() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={lockXray}
+              onClick={() => {
+                void fetch('/api/dev-auth', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+                lockXray();
+              }}
               aria-label="Lock Dev X-Ray"
               title="Lock Dev X-Ray"
               className="px-2 py-1 border border-[#2B2824] rounded-[2px] hover:border-[#A8382B] text-[10px] text-[#968E82] hover:text-[#F5B084] inline-flex items-center gap-1 cursor-pointer"

@@ -1,14 +1,14 @@
 // ============================================================================
 // lib/api/serverComputeClient.ts — Self-Hosted Server Compute & Sync Client
-// Calls /api/v1/* with a 4,500ms circuit-breaker fallback to local @tilawa/core
-// + TajweedFormer V4, and routes iPadOS/iOS Safari through server proxy/ASR
-// fallback when local WASM fails.
+// Defaults to same-origin /v1/* routed by Caddy to FastAPI, with a 4,500ms
+// circuit-breaker fallback to local @tilawa/core + TajweedFormer V4 only when
+// /v1/health is unreachable (e.g. offline mode or static preview).
 // ============================================================================
 
 import { detectTilawaDeviceProfile } from '../audio/tilawaDeviceProfile';
 
 export const SERVER_API_BASE =
-  process.env.NEXT_PUBLIC_SERVER_API_URL || '/api/v1';
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_SERVER_API_URL ?? '';
 export const SERVER_REQUEST_TIMEOUT_MS = 4500;
 const CIRCUIT_OPEN_DURATION_MS = 30_000;
 
@@ -85,11 +85,11 @@ export function getServerProxyQariUrl(
 ): string {
   const s = String(Math.max(1, Math.min(114, surah))).padStart(3, '0');
   const a = String(Math.max(1, ayah)).padStart(3, '0');
-  return `${SERVER_API_BASE}/proxy/qari/${encodeURIComponent(reciterSlug)}/${s}${a}.mp3`;
+  return `${SERVER_API_BASE}/v1/proxy/qari/${encodeURIComponent(reciterSlug)}/${s}${a}.mp3`;
 }
 
 export function getServerProxyModelBaseUrl(): string {
-  return `${SERVER_API_BASE}/proxy/models/`;
+  return `${SERVER_API_BASE}/v1/proxy/models/`;
 }
 
 async function fetchWithCircuitBreaker<T>(
@@ -102,7 +102,7 @@ async function fetchWithCircuitBreaker<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SERVER_REQUEST_TIMEOUT_MS);
   try {
-    const res = await fetch(`${SERVER_API_BASE}${path}`, {
+    const res = await fetch(`${SERVER_API_BASE}/v1${path}`, {
       ...init,
       signal: controller.signal,
     });
