@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'com.itqan.quran',
   appName: 'Itqan',
-  webDir: 'out',
+  webDir: 'capacitor-fallback',
   ios: {
     contentInset: 'automatic',
     allowsLinkPreview: false,
