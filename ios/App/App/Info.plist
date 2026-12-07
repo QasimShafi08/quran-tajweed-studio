@@ -46,8 +46,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Itqan uses your microphone to listen to your Quran recitation and provide real-time Tajweed and pronunciation guidance.</string>
+	<string>Itqan uses your microphone to listen to your Quran recitation and provide real-time Tajweed feedback.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>
