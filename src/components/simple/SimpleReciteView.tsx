@@ -50,6 +50,19 @@ import {
   type TilawaTrackedMistake,
 } from '@/lib/audio/unifiedRecitationEvaluator';
 import { unlockAudioSync, unlockWebAudio, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
+import {
+  AdaptiveVAD,
+  calculatePaceMetrics,
+  getReciterNetSeconds,
+  type PaceMetrics,
+} from '@/lib/audio/pace';
+import { getEveryAyahAyahUrl } from '@/lib/audio/qariAudioResolver';
+import {
+  MaqamPitchTracker,
+  type MaqamAnalysisResult,
+} from '@/lib/audio/maqamPitch';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
+import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
@@ -94,6 +107,8 @@ export function SimpleReciteView({
   const [micLevel, setMicLevel] = useState(0);
   const [tappedWordIdx, setTappedWordIdx] = useState<number | null>(null);
   const [ipadSidePanelOpen, setIpadSidePanelOpen] = useState(false);
+  const [paceMetrics, setPaceMetrics] = useState<PaceMetrics | null>(null);
+  const [maqamResult, setMaqamResult] = useState<MaqamAnalysisResult | null>(null);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
     mic: 'ready',
@@ -120,6 +135,12 @@ export function SimpleReciteView({
   const noiseFloorRef = useRef<number>(0.003);
   const speechStartedRef = useRef<boolean>(false);
   const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vadRef = useRef<AdaptiveVAD | null>(null);
+  const recStartMsRef = useRef<number>(0);
+  const ayahWindowsRef = useRef<Array<[number, number]>>([]);
+  const maqamTrackerRef = useRef<MaqamPitchTracker | null>(null);
+  const maqamAutoDisabledRef = useRef<boolean>(false);
+  const maqamWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const surahMeta = useMemo(() => resolveSurahMeta(surah), [surah]);
 
@@ -167,6 +188,14 @@ export function SimpleReciteView({
   }, []);
 
   const stopAudioCleanup = useCallback(() => {
+    if (maqamWatchdogRef.current) {
+      clearTimeout(maqamWatchdogRef.current);
+      maqamWatchdogRef.current = null;
+    }
+    maqamTrackerRef.current?.stop(false);
+    maqamTrackerRef.current = null;
+    vadRef.current?.stop();
+    vadRef.current = null;
     if (levelRafRef.current !== null) {
       cancelAnimationFrame(levelRafRef.current);
       levelRafRef.current = null;
@@ -356,7 +385,50 @@ export function SimpleReciteView({
       setHideWords(false);
       clearPeekTimer();
       setPeekedWordIndex(null);
+
+      const vad = vadRef.current;
+      const elapsedMs = Math.max(0, Date.now() - recStartMsRef.current);
+      if (ayahWindowsRef.current.length === 0 && elapsedMs > 0) {
+        ayahWindowsRef.current.push([0, elapsedMs]);
+      }
+      const pauseFreeEnabled = useDevConsoleStore.getState().abDebugToggles.pauseFreePaceEnabled;
+      const userSpeakingSec =
+        vad && pauseFreeEnabled
+          ? vad.getNetSeconds(ayahWindowsRef.current)
+          : Number((elapsedMs / 1000).toFixed(2));
+      if (vad) {
+        useDevConsoleStore.getState().pulseVadTelemetry(vad.getTelemetry());
+      }
+
+      if (maqamWatchdogRef.current) {
+        clearTimeout(maqamWatchdogRef.current);
+        maqamWatchdogRef.current = null;
+      }
+      if (maqamTrackerRef.current) {
+        const res = maqamTrackerRef.current.stop(true);
+        maqamTrackerRef.current = null;
+        if (res) {
+          setMaqamResult(res);
+          if (res.status === 'ok') {
+            useDevConsoleStore.getState().pulseMaqamPitchTelemetry({
+              allScores: res.allScores,
+            });
+          }
+        }
+      }
+
       stopAudioCleanup();
+
+      if (pauseFreeEnabled && userSpeakingSec > 0.2) {
+        const refUrl = getEveryAyahAyahUrl(activeReciter.id, surah, fromAyah);
+        void getReciterNetSeconds(refUrl)
+          .then((reciterSec) => {
+            if (reciterSec > 0.2) {
+              setPaceMetrics(calculatePaceMetrics(userSpeakingSec, reciterSec));
+            }
+          })
+          .catch(() => {});
+      }
 
       const session = tilawaSessionRef.current;
       tilawaSessionRef.current = null;
@@ -487,6 +559,52 @@ export function SimpleReciteView({
       chain.outputNode.connect(analyser);
       analyser.connect(proc);
       proc.connect(ctx.destination);
+      const vad = new AdaptiveVAD();
+      vad.start(stream, ctx);
+      vadRef.current = vad;
+      recStartMsRef.current = Date.now();
+      ayahWindowsRef.current = [];
+      setPaceMetrics(null);
+      setMaqamResult(null);
+
+      const maqamEnabled =
+        useDevConsoleStore.getState().abDebugToggles.maqamPitchTrackerEnabled &&
+        !maqamAutoDisabledRef.current;
+      if (maqamEnabled) {
+        const tracker = new MaqamPitchTracker();
+        tracker.start(stream, ctx, (tele) => {
+          useDevConsoleStore.getState().pulseMaqamPitchTelemetry({
+            hz: tele.hz,
+            noteLabel: tele.noteLabel,
+            clarity: tele.clarity,
+            rms: tele.rms,
+            noiseFloor: tele.noiseFloor,
+            voicedFrames: tele.voicedFrames,
+            autoDisabled: maqamAutoDisabledRef.current,
+          });
+        });
+        maqamTrackerRef.current = tracker;
+        maqamWatchdogRef.current = setTimeout(() => {
+          if (
+            maqamTrackerRef.current &&
+            maqamTrackerRef.current.getVoicedFrameCount() > 25 &&
+            trackingRef.current.unlockedWordIndices.length === 0
+          ) {
+            maqamTrackerRef.current.stop(false);
+            maqamTrackerRef.current = null;
+            maqamAutoDisabledRef.current = true;
+            useDevConsoleStore.getState().pulseMaqamPitchTelemetry({ autoDisabled: true });
+            useDevConsoleStore
+              .getState()
+              .logEvent(
+                'AUDIO',
+                'micPcm',
+                'MaqamPitchTracker auto-disabled by 8s iOS audio conflict watchdog'
+              );
+          }
+        }, 8000);
+      }
+
       analyserRef.current = analyser;
       streamRef.current = stream;
       ctxRef.current = ctx;
@@ -704,7 +822,7 @@ export function SimpleReciteView({
                 const ayahWords = flattenedWords.filter((w) => w.ayah === a.numberInSurah);
                 return (
                   <div key={a.numberInSurah} dir="rtl" lang="ar" className="text-right leading-[2.5]">
-                    {ayahWords.map((w) => {
+                    {ayahWords.map((w, idxInAyah) => {
                       const hasError = errorSet.has(w.globalIdx);
                       const isUnlocked = unlockedSet.has(w.globalIdx);
                       const isActive = trackingState.activeWordIndex0 === w.globalIdx;
@@ -720,9 +838,8 @@ export function SimpleReciteView({
                         !isBlurred && !hasError && !isUnlocked && !isActive
                           ? getSimpleWordTajweedColorClass(w.text, tajweedColors)
                           : '';
-                      return (
+                      const wordEl = (
                         <span
-                          key={w.globalIdx}
                           title={isBlurred ? 'Tap or hold to peek' : 'Tap to hear Ayah with Qari'}
                           onClick={() => {
                             if (isBlurred) return;
@@ -784,10 +901,18 @@ export function SimpleReciteView({
                           {w.text}
                         </span>
                       );
+                      if (idxInAyah === ayahWords.length - 1) {
+                        return (
+                          <span key={w.globalIdx} className="inline-block whitespace-nowrap">
+                            {wordEl}
+                            <span className="inline-block font-arabic text-xl text-[var(--accent-brass)] mx-1.5">
+                              ﴿{toArabicIndicDigits(a.numberInSurah)}﴾
+                            </span>
+                          </span>
+                        );
+                      }
+                      return <React.Fragment key={w.globalIdx}>{wordEl}</React.Fragment>;
                     })}
-                    <span className="inline-block font-arabic text-xl text-[var(--accent-brass)] mx-2">
-                      ﴿{a.numberInSurah}﴾
-                    </span>
                   </div>
                 );
               })}
@@ -847,6 +972,43 @@ export function SimpleReciteView({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+        )}
+
+        {paceMetrics && (
+          <div
+            dir="ltr"
+            className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="font-medium text-[var(--ink-primary)]">
+              Pause-Free Pace: <strong>{paceMetrics.score}%</strong> ({paceMetrics.status})
+            </span>
+            <span className="text-[var(--ink-secondary)]">
+              Your speaking: {paceMetrics.userSpeakingSec}s · Qari reference:{' '}
+              {paceMetrics.reciterSpeakingSec}s
+            </span>
+          </div>
+        )}
+
+        {maqamResult && maqamResult.status === 'ok' && (
+          <div
+            dir="ltr"
+            className="p-3.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[6px] space-y-1 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[var(--ink-primary)]">
+                Maqam Detected: <strong>{maqamResult.best.maqam}</strong> (Tonic{' '}
+                {maqamResult.best.tonicLabel})
+              </span>
+              <span className="font-mono text-[#236B4E]">
+                {maqamResult.best.accuracyPct}% fit · {maqamResult.best.avgDeviationCents}&cent; avg
+                dev
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Based on {maqamResult.voicedSeconds}s of voice and {maqamResult.heldNotes} held notes;
+              random pitches score ~40&ndash;50%.
+            </p>
           </div>
         )}
 

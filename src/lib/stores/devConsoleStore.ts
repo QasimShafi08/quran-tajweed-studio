@@ -124,12 +124,91 @@ const MAX_RING_EVENTS = 250;
 let nextEventId = 1;
 let lastUiFlushAtMs = 0;
 
+export interface ReshapeTelemetrySnapshot {
+  rawCount: number;
+  reshapedCount: number;
+  splitsRepaired: number;
+  mergesRepaired: number;
+  stuttersDropped: number;
+}
+
+export interface VadTelemetrySnapshot {
+  currentRms: number;
+  noiseFloor: number;
+  netVoicedSec: number;
+  elapsedWallSec: number;
+}
+
+export interface AbDebugToggles {
+  tokenReshapingEnabled: boolean;
+  pauseFreePaceEnabled: boolean;
+  maqamPitchTrackerEnabled: boolean;
+}
+
+export interface MaqamPitchTelemetrySnapshot {
+  hz: number | null;
+  noteLabel: string;
+  clarity: number;
+  rms: number;
+  noiseFloor: number;
+  voicedFrames: number;
+  autoDisabled: boolean;
+  allScores: Record<string, { accuracyPct: number; tonicLabel: string; avgDeviationCents: number }> | null;
+}
+
+export interface MushafLoaderTelemetrySnapshot {
+  pageNumber: number | null;
+  layoutMode: 'Quran.com exact 15-line' | 'fallback flow';
+  cacheHit: boolean;
+  prefetchScheduled: boolean;
+  reconciliationWarnings: string[];
+}
+
+export interface RepeatLogEntry {
+  atMs: number;
+  wordId: string;
+  rewoundWords: number;
+}
+
+export interface WordAlignmentTelemetrySnapshot {
+  cursorWordId: string | null;
+  startAnchorWordId: string | null;
+  transcriptCutIndex: number;
+  counts: {
+    locked: number;
+    ok: number;
+    near: number;
+    bad: number;
+    hidden: number;
+  };
+  repeatLogs: RepeatLogEntry[];
+}
+
+export interface RangePlayerTelemetrySnapshot {
+  active: boolean;
+  from: { surah: number; ayah: number } | null;
+  to: { surah: number; ayah: number } | null;
+  current: { surah: number; ayah: number } | null;
+  currentRepeat: number;
+  repeatCount: number;
+  playbackRate: number;
+  preloadedNextReady: boolean;
+  failoverStatus: string;
+}
+
 export interface DevConsoleStoreState {
   isOpen: boolean;
   isXrayUnlocked: boolean;
   events: DevTelemetryEvent[];
   pipelinePulse: PipelinePulseState;
   tajweedMetrics: TajweedMetricsSnapshot;
+  reshapeTelemetry: ReshapeTelemetrySnapshot;
+  vadTelemetry: VadTelemetrySnapshot;
+  mushafLoaderTelemetry: MushafLoaderTelemetrySnapshot;
+  wordAlignmentTelemetry: WordAlignmentTelemetrySnapshot;
+  rangePlayerTelemetry: RangePlayerTelemetrySnapshot;
+  maqamPitchTelemetry: MaqamPitchTelemetrySnapshot;
+  abDebugToggles: AbDebugToggles;
   integrity: ReaderIntegrityState;
   anomalies: StateAnomaly[];
   setOpen: (open: boolean) => void;
@@ -158,6 +237,16 @@ export interface DevConsoleStoreState {
   updateIntegrity: (partial: Partial<ReaderIntegrityState>) => void;
   clearEvents: () => void;
   exportDiagnosticJson: () => string;
+  pulseReshapeTelemetry: (data: ReshapeTelemetrySnapshot) => void;
+  pulseVadTelemetry: (data: VadTelemetrySnapshot) => void;
+  pulseMushafLoaderTelemetry: (data: MushafLoaderTelemetrySnapshot) => void;
+  pulseWordAlignmentTelemetry: (
+    data: Partial<Omit<WordAlignmentTelemetrySnapshot, 'repeatLogs'>>
+  ) => void;
+  logRepeatTrigger: (wordId: string, rewoundWords: number) => void;
+  pulseRangePlayerTelemetry: (data: RangePlayerTelemetrySnapshot) => void;
+  pulseMaqamPitchTelemetry: (data: Partial<MaqamPitchTelemetrySnapshot>) => void;
+  setAbDebugToggle: (key: keyof AbDebugToggles, value: boolean) => void;
   formatAiDebugReportMarkdown: (ctx?: {
     pathname?: string;
     userAgent?: string;
@@ -216,6 +305,59 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   events: [],
   pipelinePulse: INITIAL_PULSE,
   tajweedMetrics: INITIAL_TAJWEED_METRICS,
+  reshapeTelemetry: {
+    rawCount: 0,
+    reshapedCount: 0,
+    splitsRepaired: 0,
+    mergesRepaired: 0,
+    stuttersDropped: 0,
+  },
+  vadTelemetry: {
+    currentRms: 0,
+    noiseFloor: 0.003,
+    netVoicedSec: 0,
+    elapsedWallSec: 0,
+  },
+  mushafLoaderTelemetry: {
+    pageNumber: null,
+    layoutMode: 'fallback flow',
+    cacheHit: false,
+    prefetchScheduled: false,
+    reconciliationWarnings: [],
+  },
+  wordAlignmentTelemetry: {
+    cursorWordId: null,
+    startAnchorWordId: null,
+    transcriptCutIndex: 0,
+    counts: { locked: 0, ok: 0, near: 0, bad: 0, hidden: 0 },
+    repeatLogs: [],
+  },
+  rangePlayerTelemetry: {
+    active: false,
+    from: null,
+    to: null,
+    current: null,
+    currentRepeat: 1,
+    repeatCount: 1,
+    playbackRate: 1,
+    preloadedNextReady: false,
+    failoverStatus: 'idle',
+  },
+  maqamPitchTelemetry: {
+    hz: null,
+    noteLabel: '—',
+    clarity: 0,
+    rms: 0,
+    noiseFloor: 0.003,
+    voicedFrames: 0,
+    autoDisabled: false,
+    allScores: null,
+  },
+  abDebugToggles: {
+    tokenReshapingEnabled: true,
+    pauseFreePaceEnabled: true,
+    maqamPitchTrackerEnabled: true,
+  },
   integrity: INITIAL_INTEGRITY,
   anomalies: [],
 
@@ -359,6 +501,36 @@ export const useDevConsoleStore = create<DevConsoleStoreState>((set, get) => ({
   },
 
   clearEvents: () => set({ events: [] }),
+
+  pulseReshapeTelemetry: (data) => set({ reshapeTelemetry: data }),
+  pulseVadTelemetry: (data) => set({ vadTelemetry: data }),
+  pulseMushafLoaderTelemetry: (data) => set({ mushafLoaderTelemetry: data }),
+  pulseWordAlignmentTelemetry: (data) =>
+    set((s) => ({
+      wordAlignmentTelemetry: {
+        ...s.wordAlignmentTelemetry,
+        ...data,
+      },
+    })),
+  logRepeatTrigger: (wordId, rewoundWords) =>
+    set((s) => ({
+      wordAlignmentTelemetry: {
+        ...s.wordAlignmentTelemetry,
+        repeatLogs: [
+          ...s.wordAlignmentTelemetry.repeatLogs.slice(-19),
+          { atMs: Date.now(), wordId, rewoundWords },
+        ],
+      },
+    })),
+  pulseRangePlayerTelemetry: (data) => set({ rangePlayerTelemetry: data }),
+  pulseMaqamPitchTelemetry: (data) =>
+    set((s) => ({
+      maqamPitchTelemetry: { ...s.maqamPitchTelemetry, ...data },
+    })),
+  setAbDebugToggle: (key, value) =>
+    set((s) => ({
+      abDebugToggles: { ...s.abDebugToggles, [key]: value },
+    })),
 
   exportDiagnosticJson: () => {
     const st = get();

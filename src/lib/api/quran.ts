@@ -55,6 +55,7 @@ interface AlQuranAyahPayload {
 interface QuranComWordPayload {
   id: number;
   position: number;
+  line_number?: number;
   text_uthmani?: string;
   text?: string;
   char_type_name: string;
@@ -408,6 +409,57 @@ export async function fetchChapterWords(
   }
 
   return wordsByVerseMap;
+}
+
+export interface MadaniPageLineWord {
+  id: string;
+  surah: number;
+  ayah: number;
+  position: number;
+  lineNumber: number;
+  text: string;
+  isLastWordInAyah: boolean;
+}
+
+export async function fetchMadaniPageLines(
+  pageNumber: number
+): Promise<MadaniPageLineWord[]> {
+  if (!Number.isFinite(pageNumber) || pageNumber < 1 || pageNumber > 604) {
+    return [];
+  }
+  try {
+    const res = await quranComClient.get<{ verses: QuranComVersePayload[] }>(
+      `/verses/by_page/${Math.floor(pageNumber)}`,
+      {
+        params: {
+          words: true,
+          word_fields: 'line_number,text_uthmani',
+          per_page: 50,
+        },
+      }
+    );
+    const verses = res.data?.verses ?? [];
+    const out: MadaniPageLineWord[] = [];
+    for (const v of verses) {
+      const [sStr] = (v.verse_key || '1:1').split(':');
+      const surah = Number(sStr) || 1;
+      const wordList = (v.words || []).filter((w) => w.char_type_name !== 'end');
+      wordList.forEach((w, idx) => {
+        out.push({
+          id: `${v.verse_key}:${w.position || idx + 1}`,
+          surah,
+          ayah: v.verse_number,
+          position: w.position || idx + 1,
+          lineNumber: w.line_number ?? 0,
+          text: w.text_uthmani || w.text || '',
+          isLastWordInAyah: idx === wordList.length - 1,
+        });
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 // ─── EveryAyah & Multi-CDN Direct Audio Stream URL Builder ──────────────────

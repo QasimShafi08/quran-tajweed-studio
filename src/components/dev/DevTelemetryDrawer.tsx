@@ -51,6 +51,14 @@ export function DevTelemetryDrawer() {
     events,
     pipelinePulse,
     tajweedMetrics,
+    reshapeTelemetry,
+    vadTelemetry,
+    mushafLoaderTelemetry,
+    wordAlignmentTelemetry,
+    rangePlayerTelemetry,
+    maqamPitchTelemetry,
+    abDebugToggles,
+    setAbDebugToggle,
     integrity,
     anomalies,
     clearEvents,
@@ -476,6 +484,114 @@ export function DevTelemetryDrawer() {
             </div>
           </div>
 
+          {/* Reshape Tokens & AdaptiveVAD Telemetry + A/B Toggles */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase text-[#B57C24]">
+                  5. ASR Token Reshaper
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAbDebugToggle('tokenReshapingEnabled', !abDebugToggles.tokenReshapingEnabled)
+                  }
+                  className={cn(
+                    'px-2 py-0.5 rounded-[2px] border text-[10px] cursor-pointer',
+                    abDebugToggles.tokenReshapingEnabled
+                      ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                      : 'border-[#2B2824] text-[#968E82]'
+                  )}
+                >
+                  Reshape: {abDebugToggles.tokenReshapingEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div>
+                Tokens: {reshapeTelemetry.rawCount} raw &rarr; {reshapeTelemetry.reshapedCount} reshaped
+              </div>
+              <div>
+                Splits: {reshapeTelemetry.splitsRepaired} · Merges: {reshapeTelemetry.mergesRepaired} · Stutters: {reshapeTelemetry.stuttersDropped}
+              </div>
+            </div>
+
+            <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase text-[#236B4E]">
+                  6. AdaptiveVAD &amp; Pause-Free Pace
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAbDebugToggle('pauseFreePaceEnabled', !abDebugToggles.pauseFreePaceEnabled)
+                  }
+                  className={cn(
+                    'px-2 py-0.5 rounded-[2px] border text-[10px] cursor-pointer',
+                    abDebugToggles.pauseFreePaceEnabled
+                      ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                      : 'border-[#2B2824] text-[#968E82]'
+                  )}
+                >
+                  Pace: {abDebugToggles.pauseFreePaceEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div>
+                RMS: {vadTelemetry.currentRms.toFixed(4)} · Noise Floor: {vadTelemetry.noiseFloor.toFixed(4)}
+              </div>
+              <div>
+                Net Voiced: {vadTelemetry.netVoicedSec.toFixed(2)}s / {vadTelemetry.elapsedWallSec.toFixed(2)}s wall
+              </div>
+            </div>
+          </div>
+
+          {/* Madani Mushaf Loader Telemetry */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase text-[#B57C24]">
+                7. Madani Mushaf Page Loader
+              </span>
+              <span className="text-[10px] text-[#968E82]">
+                Page {mushafLoaderTelemetry.pageNumber ?? '—'} ·{' '}
+                {mushafLoaderTelemetry.layoutMode}
+              </span>
+            </div>
+            <div>
+              Cache: {mushafLoaderTelemetry.cacheHit ? 'HIT' : 'MISS'} · P+1 Prefetch:{' '}
+              {mushafLoaderTelemetry.prefetchScheduled ? 'Scheduled' : 'Idle'}
+            </div>
+            {mushafLoaderTelemetry.reconciliationWarnings.length > 0 && (
+              <div className="text-[10px] text-[#FBBF24]">
+                Reconciliation: {mushafLoaderTelemetry.reconciliationWarnings.join(' | ')}
+              </div>
+            )}
+          </div>
+
+          {/* Word Alignment & Repeat Telemetry */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+            <div className="text-[10px] uppercase text-[#236B4E]">
+              8. Word Alignment &amp; Repeat
+            </div>
+            <div>
+              Cursor: {wordAlignmentTelemetry.cursorWordId ?? '—'} · Anchor:{' '}
+              {wordAlignmentTelemetry.startAnchorWordId ?? '—'} · Cut:{' '}
+              {wordAlignmentTelemetry.transcriptCutIndex}
+            </div>
+            <div>
+              Locked: {wordAlignmentTelemetry.counts.locked} · OK:{' '}
+              {wordAlignmentTelemetry.counts.ok} · Near: {wordAlignmentTelemetry.counts.near} ·
+              Bad: {wordAlignmentTelemetry.counts.bad} · Hidden:{' '}
+              {wordAlignmentTelemetry.counts.hidden}
+            </div>
+            {wordAlignmentTelemetry.repeatLogs.length > 0 && (
+              <div className="text-[10px] text-[#968E82] space-y-0.5 pt-1">
+                {wordAlignmentTelemetry.repeatLogs.slice(-4).map((r, i) => (
+                  <div key={`${r.atMs}-${i}`}>
+                    Repeat &rarr; {r.wordId} (rewound {r.rewoundWords} words)
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Engine Isolation Toggles + Cross-Reference Consensus */}
           <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -525,6 +641,79 @@ export function DevTelemetryDrawer() {
           </div>
 
           <NeuralNetworkPrintout compact />
+
+          {/* Range Player Telemetry */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase text-[#B57C24]">
+                9. Cross-Surah Range Player
+              </span>
+              <span className="text-[10px] text-[#968E82]">
+                {rangePlayerTelemetry.active ? 'ACTIVE' : 'IDLE'} · Failover:{' '}
+                {rangePlayerTelemetry.failoverStatus}
+              </span>
+            </div>
+            <div>
+              Range:{' '}
+              {rangePlayerTelemetry.from && rangePlayerTelemetry.to
+                ? `${rangePlayerTelemetry.from.surah}:${rangePlayerTelemetry.from.ayah} -> ${rangePlayerTelemetry.to.surah}:${rangePlayerTelemetry.to.ayah}`
+                : '—'}{' '}
+              · Current:{' '}
+              {rangePlayerTelemetry.current
+                ? `${rangePlayerTelemetry.current.surah}:${rangePlayerTelemetry.current.ayah}`
+                : '—'}
+            </div>
+              <div>
+                Repeat: {rangePlayerTelemetry.currentRepeat}/{rangePlayerTelemetry.repeatCount} ·
+                Speed: {rangePlayerTelemetry.playbackRate}&times; · Next Preload:{' '}
+                {rangePlayerTelemetry.preloadedNextReady ? 'READY' : 'NONE'}
+              </div>
+            </div>
+
+          {/* Maqam Pitch Tracker Telemetry */}
+          <div className="p-3 border border-[#2B2824] bg-[#1A1816] rounded-[2px] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] uppercase text-[#236B4E]">
+                10. Maqam Pitch Tracker (NSDF)
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setAbDebugToggle(
+                    'maqamPitchTrackerEnabled',
+                    !abDebugToggles.maqamPitchTrackerEnabled
+                  )
+                }
+                className={cn(
+                  'px-2 py-0.5 rounded-[2px] border text-[10px] cursor-pointer',
+                  abDebugToggles.maqamPitchTrackerEnabled
+                    ? 'border-[#236B4E] bg-[#236B4E]/25 text-[#6EE7B7]'
+                    : 'border-[#2B2824] text-[#968E82]'
+                )}
+              >
+                Maqam Pitch Tracker: {abDebugToggles.maqamPitchTrackerEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <div>
+              Pitch: {maqamPitchTelemetry.hz ? `${maqamPitchTelemetry.hz} Hz` : '—'} (
+              {maqamPitchTelemetry.noteLabel}) · Clarity:{' '}
+              {maqamPitchTelemetry.clarity.toFixed(2)} · Voiced: {maqamPitchTelemetry.voicedFrames}
+              {maqamPitchTelemetry.autoDisabled ? ' · [Auto-Disabled by 8s Watchdog]' : ''}
+            </div>
+            <div>
+              RMS: {maqamPitchTelemetry.rms.toFixed(4)} · Noise Floor:{' '}
+              {maqamPitchTelemetry.noiseFloor.toFixed(4)}
+            </div>
+            {maqamPitchTelemetry.allScores && (
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] text-[#968E82]">
+                {Object.entries(maqamPitchTelemetry.allScores).map(([name, sc]) => (
+                  <span key={name}>
+                    {name}: {sc.accuracyPct}% ({sc.tonicLabel})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* 1-Click Action Bar */}
           <div className="flex flex-wrap items-center gap-2">

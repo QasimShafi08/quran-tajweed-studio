@@ -4,6 +4,9 @@
 // & Mutashabihat Verse-Jump Detector
 // ============================================================================
 
+import { normalizeArabicSkeleton, reshapeTokens } from '../asr/reshape';
+import { useDevConsoleStore } from '../stores/devConsoleStore';
+
 const MATCH_DIACRITICS_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
 
 /**
@@ -73,6 +76,7 @@ export interface QuranWordAlignmentResult {
   repeatedSpokenWords: string[];
   extraSpokenWords: string[];
   accuracyPct: number;
+  sourceIndices?: number[];
 }
 
 /**
@@ -153,7 +157,26 @@ export function alignSpokenWordsToTarget(
 ): QuranWordAlignmentResult {
   const spokenRaw = spokenText.trim().split(/\s+/).filter(Boolean);
   const expNorm = expectedWords.map((w) => normalizeArabicForMatching(w));
-  const spkNorm = spokenRaw.map((w) => normalizeArabicForMatching(w));
+  const rawSpkNorm = spokenRaw.map((w) => normalizeArabicForMatching(w));
+  const reshapeEnabled = useDevConsoleStore.getState().abDebugToggles.tokenReshapingEnabled;
+  const reshaped = reshapeEnabled
+    ? reshapeTokens(
+        normalizeArabicSkeleton(spokenText),
+        expectedWords.map((w) => normalizeArabicSkeleton(w).join(''))
+      )
+    : {
+        tokens: rawSpkNorm,
+        sourceIndices: rawSpkNorm.map((_, idx) => idx),
+        stats: {
+          rawCount: rawSpkNorm.length,
+          reshapedCount: rawSpkNorm.length,
+          splitsRepaired: 0,
+          mergesRepaired: 0,
+          stuttersDropped: 0,
+        },
+      };
+  useDevConsoleStore.getState().pulseReshapeTelemetry(reshaped.stats);
+  const spkNorm = reshaped.tokens;
 
   const m = expNorm.length;
   const n = spkNorm.length;

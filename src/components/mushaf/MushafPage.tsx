@@ -1,0 +1,535 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, Lightbulb, RefreshCw, RotateCcw, Volume2 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import {
+  loadMushafPage,
+  type MushafPageData,
+  type MushafWord,
+  type MushafWordStatus,
+} from '@/lib/quran/mushafLoader';
+import {
+  applySlidingWindowLock,
+  computeRepeatFromWordState,
+  findSmartRepeatTarget,
+  useHydratedMushafWords,
+  type HifzHideLevel,
+  type RecitationMode,
+  type WordRecitationState,
+} from '@/lib/quran/mushafHydration';
+import { MushafLineLayout, type MadaniLineWord } from '@/components/mushaf/MushafLineLayout';
+import { useQuranRangePlayer } from '@/hooks/useQuranRangePlayer';
+import { ListenRangeModal } from '@/components/audio/ListenRangeModal';
+import { RangePlayerBar } from '@/components/audio/RangePlayerBar';
+import { useAudioStore, getMushafWordHighlightState } from '@/store/audioStore';
+import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
+import { playQariAyahSync } from '@/lib/audio/qariPlaybackController';
+import { unlockAudioSync } from '@/lib/audio/iosUnlock';
+import { cn } from '@/lib/utils';
+
+export function mapHighlightToMushafStatus(
+  highlight: ReturnType<typeof getMushafWordHighlightState>
+): MushafWordStatus {
+  if (highlight === 'recited' || highlight === 'resolved') return 'ok';
+  if (highlight === 'active' || highlight === 'suspected') return 'near';
+  if (highlight === 'error') return 'bad';
+  return 'idle';
+}
+
+export function MushafPage({
+  pageNumber,
+  juzNumber,
+  headerSurahName,
+  words,
+  showTajweed = true,
+  baseFontSizePx = 28,
+  isReciting = false,
+  playingAyahKey,
+  cursorWordId,
+  startAnchorWordId,
+  onWordClick,
+  onAyahBadgeClick,
+}: {
+  pageNumber: number;
+  juzNumber?: number;
+  headerSurahName: string;
+  words: MushafWord[];
+  showTajweed?: boolean;
+  baseFontSizePx?: number;
+  isReciting?: boolean;
+  playingAyahKey?: string | null;
+  cursorWordId?: string | null;
+  startAnchorWordId?: string | null;
+  onWordClick?: (word: MushafWord) => void;
+  onAyahBadgeClick?: (surah: number, ayah: number, ayahKey: string) => void;
+}) {
+  const liveRecitedWord = useAudioStore((s) => s.liveRecitedWord);
+
+  const lineWords: MadaniLineWord[] = useMemo(() => {
+    return words.map((w) => {
+      const highlight = getMushafWordHighlightState(
+        liveRecitedWord,
+        w.surahNumber,
+        w.ayahNumber,
+        w.wordIndex
+      );
+      const isPlayingWord = Boolean(playingAyahKey && w.ayahKey === playingAyahKey);
+      const status = isPlayingWord
+        ? 'playing'
+        : w.status !== undefined && w.status !== 'idle'
+          ? w.status
+          : mapHighlightToMushafStatus(highlight);
+      return {
+        id: w.id,
+        text: w.text,
+        surah: w.surahNumber,
+        ayah: w.ayahNumber,
+        lineNumber: w.lineNumber,
+        isLastWordInAyah: w.isAyahEnd,
+        isHighlighted: status === 'ok' || status === 'near',
+        hasError: status === 'bad',
+        isHidden: status === 'hidden',
+        isMemorized: status === 'memorized',
+        isPlaying: status === 'playing',
+        isCursor: Boolean(cursorWordId && w.id === cursorWordId),
+        isStartAnchor: Boolean(startAnchorWordId && w.id === startAnchorWordId),
+        tajweedHint: (w as MushafWord & { tajweedHint?: string }).tajweedHint,
+      };
+    });
+  }, [words, liveRecitedWord, playingAyahKey, cursorWordId, startAnchorWordId]);
+
+  return (
+    <div className="border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] p-5 sm:p-8 space-y-4">
+      <div
+        dir="ltr"
+        className="flex items-center justify-between text-xs font-mono text-[var(--ink-secondary)] border-b border-[var(--border-hairline)] pb-2.5"
+      >
+        <span>{juzNumber ? `Juz ${juzNumber}` : 'Madani Mushaf'}</span>
+        <span className="font-arabic text-sm text-[var(--ink-primary)]">{headerSurahName}</span>
+        <span>Page {pageNumber} / 604</span>
+      </div>
+
+      <MushafLineLayout
+        words={lineWords}
+        baseFontSizePx={baseFontSizePx}
+        showTajweed={showTajweed}
+        isReciting={isReciting}
+        cursorWordId={cursorWordId}
+        onWordClick={(lw) => {
+          const matched = words.find((w) => w.id === lw.id);
+          if (matched) onWordClick?.(matched);
+        }}
+        onAyahBadgeClick={(surah, ayah) => {
+          onAyahBadgeClick?.(surah, ayah, `${surah}:${ayah}`);
+        }}
+      />
+    </div>
+  );
+}
+
+export function MadaniMushafPageReader({
+  pageNumber,
+  showTajweed = true,
+  isReciting = false,
+  onLoaded,
+  onNavigatePageSilent,
+}: {
+  pageNumber: number;
+  showTajweed?: boolean;
+  isReciting?: boolean;
+  onLoaded?: (data: MushafPageData) => void;
+  onNavigatePageSilent?: (nextPage: number) => void;
+}) {
+  const activeReciter = useAudioStore((s) => s.activeReciter);
+  const liveRecitedWord = useAudioStore((s) => s.liveRecitedWord);
+
+  const [data, setData] = useState<MushafPageData | null>(null);
+  const rangePlayer = useQuranRangePlayer({
+    activePageData: data,
+    activePageNumber: pageNumber,
+    isReciting,
+    onNavigatePageSilent,
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const [mode, setMode] = useState<RecitationMode>('recite');
+  const [hideLevel, setHideLevel] = useState<HifzHideLevel>('all');
+  const [wordStateMap, setWordStateMap] = useState<Map<string, WordRecitationState>>(
+    () => new Map()
+  );
+  const [revealedWordIds, setRevealedWordIds] = useState<Set<string>>(() => new Set());
+  const [memorizedAyahKeys] = useState<Set<string>>(() => new Set());
+  const [completedAyahKeys, setCompletedAyahKeys] = useState<Set<string>>(() => new Set());
+  const [ayahWindowsByKey, setAyahWindowsByKey] = useState<Map<string, [number, number]>>(
+    () => new Map()
+  );
+  const [startAnchorWordId, setStartAnchorWordId] = useState<string | null>(null);
+  const [cursorWordId, setCursorWordId] = useState<string | null>(null);
+  const transcriptCutIndexRef = useRef<number>(0);
+
+  const retry = useCallback(() => setReloadNonce((n) => n + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    loadMushafPage(pageNumber, {
+      prefetchNext: true,
+      onTelemetry: (info) => {
+        if (cancelled) return;
+        useDevConsoleStore.getState().pulseMushafLoaderTelemetry({
+          pageNumber: info.pageNumber,
+          layoutMode: info.hasExactLines ? 'Quran.com exact 15-line' : 'fallback flow',
+          cacheHit: info.cacheHit,
+          prefetchScheduled: info.prefetchScheduled,
+          reconciliationWarnings: info.reconciliationWarnings,
+        });
+      },
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setWordStateMap(new Map());
+        setRevealedWordIds(new Set());
+        setStartAnchorWordId(res.words[0]?.id ?? null);
+        setCursorWordId(res.words[0]?.id ?? null);
+        onLoaded?.(res);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Unable to load Mushaf page.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pageNumber, reloadNonce, onLoaded]);
+
+  // Project live ASR cursor updates into wordStateMap + sliding window lock
+  useEffect(() => {
+    if (!data || !liveRecitedWord) return;
+    const targetId = `${liveRecitedWord.surah}:${liveRecitedWord.ayah}:${liveRecitedWord.wordIndex}`;
+    const exists = data.words.some((w) => w.id === targetId);
+    if (!exists) return;
+
+    setCursorWordId(targetId);
+    setWordStateMap((prev) => {
+      const next = new Map(prev);
+      const curIdx = data.words.findIndex((w) => w.id === targetId);
+      for (let i = 0; i <= curIdx; i += 1) {
+        const w = data.words[i];
+        const existing = next.get(w.id);
+        if (existing?.locked) continue;
+        const isErr =
+          w.ayahNumber === liveRecitedWord.ayah &&
+          w.surahNumber === liveRecitedWord.surah &&
+          liveRecitedWord.flaggedErrorIndices?.includes(w.wordIndex);
+        const status: WordRecitationState['status'] = isErr
+          ? 'bad'
+          : i === curIdx
+            ? 'near'
+            : 'ok';
+        next.set(w.id, {
+          ...existing,
+          status,
+          flashUntil: isErr && existing?.status !== 'bad' ? Date.now() + 1800 : existing?.flashUntil,
+        });
+      }
+      const locked = applySlidingWindowLock(data.words, next, curIdx + 1);
+      return locked.nextMap;
+    });
+  }, [data, liveRecitedWord]);
+
+  const hydratedWords = useHydratedMushafWords(data?.words ?? [], {
+    wordStateMap,
+    mode,
+    hideLevel,
+    revealedWordIds,
+    memorizedAyahKeys,
+  });
+
+  // Sync Word Alignment telemetry to Dev X-Ray
+  useEffect(() => {
+    let locked = 0;
+    let ok = 0;
+    let near = 0;
+    let bad = 0;
+    let hidden = 0;
+    for (const w of hydratedWords) {
+      if (w.locked) locked += 1;
+      if (w.recitationStatus === 'ok') ok += 1;
+      else if (w.recitationStatus === 'near') near += 1;
+      else if (w.recitationStatus === 'bad') bad += 1;
+      else if (w.recitationStatus === 'hidden') hidden += 1;
+    }
+    useDevConsoleStore.getState().pulseWordAlignmentTelemetry({
+      cursorWordId,
+      startAnchorWordId,
+      transcriptCutIndex: transcriptCutIndexRef.current,
+      counts: { locked, ok, near, bad, hidden },
+    });
+  }, [hydratedWords, cursorWordId, startAnchorWordId]);
+
+  const repeatFromWord = useCallback(
+    (ayahKey: string, wordIndex: number) => {
+      if (!data) return;
+      const result = computeRepeatFromWordState({
+        words: data.words,
+        wordStateMap,
+        completedAyahKeys,
+        ayahWindowsByKey,
+        rawHypothesisLength: transcriptCutIndexRef.current,
+        targetAyahKey: ayahKey,
+        targetWordIndex: wordIndex,
+      });
+      setWordStateMap(result.nextMap);
+      setCompletedAyahKeys(result.nextCompletedAyahKeys);
+      setAyahWindowsByKey(result.nextAyahWindowsByKey);
+      transcriptCutIndexRef.current = result.transcriptCutIndex;
+      setCursorWordId(result.cursorWordId);
+      if (mode === 'memorize') {
+        setRevealedWordIds(new Set());
+      }
+      useDevConsoleStore.getState().logRepeatTrigger(result.cursorWordId, result.rewoundWordCount);
+    },
+    [data, wordStateMap, completedAyahKeys, ayahWindowsByKey, mode]
+  );
+
+  const handleSmartRepeat = useCallback(() => {
+    if (!data || data.words.length === 0) return;
+    const curWord = data.words.find((w) => w.id === cursorWordId) ?? data.words[0];
+    const target = findSmartRepeatTarget({
+      words: data.words,
+      wordStateMap,
+      cursorAyahKey: curWord.ayahKey,
+      cursorWordIndex: curWord.wordIndex,
+    });
+    repeatFromWord(target.ayahKey, target.wordIndex);
+  }, [data, cursorWordId, wordStateMap, repeatFromWord]);
+
+  const revealNextHint = useCallback(() => {
+    if (!cursorWordId) return;
+    setRevealedWordIds((prev) => {
+      const next = new Set(prev);
+      next.add(cursorWordId);
+      return next;
+    });
+  }, [cursorWordId]);
+
+  const handleWordClick = useCallback(
+    (word: MushafWord) => {
+      if (isReciting) {
+        if (word.status === 'bad') {
+          repeatFromWord(word.ayahKey, word.wordIndex);
+          toast('Recite again from this word');
+        }
+        return;
+      }
+
+      if (mode === 'recite' || mode === 'memorize') {
+        setStartAnchorWordId(word.id);
+        setCursorWordId(word.id);
+        return;
+      }
+
+      // Read mode: play Qari audio for this ayah
+      unlockAudioSync();
+      playQariAyahSync({
+        reciterIdOrSlug: activeReciter.id,
+        surah: word.surahNumber,
+        ayah: word.ayahNumber,
+      });
+    },
+    [isReciting, mode, repeatFromWord, activeReciter.id]
+  );
+
+  const handleAyahBadgeClick = useCallback(
+    (surah: number, ayah: number, ayahKey: string) => {
+      if (isReciting) {
+        repeatFromWord(ayahKey, 0);
+        return;
+      }
+      unlockAudioSync();
+      playQariAyahSync({
+        reciterIdOrSlug: activeReciter.id,
+        surah,
+        ayah,
+      });
+    },
+    [isReciting, repeatFromWord, activeReciter.id]
+  );
+
+  if (loading) {
+    return (
+      <div className="p-8 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] rounded-[8px] text-center text-xs text-[var(--ink-muted)]">
+        Loading Madani Mushaf Page {pageNumber}...
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="p-6 border border-[#A8382B]/40 bg-[#A8382B]/10 rounded-[8px] flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span className="text-[#A8382B]">{error || 'Unable to load Mushaf page.'}</span>
+        <button
+          type="button"
+          onClick={retry}
+          className="px-3 py-1.5 rounded-[4px] bg-[#236B4E] text-[#FAF8F2] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Mode, Hifz Masking, Hint & Smart Repeat Toolbar */}
+      <div
+        dir="ltr"
+        className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono"
+      >
+        <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] overflow-hidden">
+          {(['read', 'recite', 'memorize'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={cn(
+                'px-2.5 py-1.5 capitalize cursor-pointer',
+                mode === m
+                  ? 'bg-[#236B4E] text-[#FAF8F2]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              )}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'memorize' && (
+            <>
+              <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] overflow-hidden">
+                {(['show', 'half', 'all'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setHideLevel(lvl)}
+                    className={cn(
+                      'px-2 py-1 capitalize inline-flex items-center gap-1 cursor-pointer',
+                      hideLevel === lvl
+                        ? 'bg-[#B57C24] text-[#FAF8F2]'
+                        : 'text-[var(--ink-secondary)]'
+                    )}
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>{lvl}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={revealNextHint}
+                className="px-2.5 py-1 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Lightbulb className="w-3.5 h-3.5 text-[#B57C24]" />
+                <span>Hint</span>
+              </button>
+            </>
+          )}
+
+          {isReciting && (
+            <button
+              type="button"
+              onClick={handleSmartRepeat}
+              className="px-2.5 py-1 rounded-[4px] border border-[#236B4E] bg-[#236B4E]/15 text-[#236B4E] inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Repeat</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={isReciting}
+            onClick={() => {
+              const anchorWord =
+                data.words.find((w) => w.id === startAnchorWordId) ?? data.words[0];
+              const lastAyah = data.ayahs[data.ayahs.length - 1];
+              rangePlayer.openModal(
+                anchorWord
+                  ? { surah: anchorWord.surahNumber, ayah: anchorWord.ayahNumber }
+                  : undefined,
+                lastAyah
+                  ? { surah: lastAyah.surahNumber, ayah: lastAyah.ayahNumber }
+                  : undefined
+              );
+            }}
+            className="px-2.5 py-1 rounded-[4px] border border-[#236B4E] text-[#236B4E] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>Listen</span>
+          </button>
+        </div>
+      </div>
+
+      <RangePlayerBar
+        isPlaying={rangePlayer.isPlaying}
+        isPaused={rangePlayer.isPaused}
+        current={rangePlayer.current}
+        currentRepeat={rangePlayer.currentRepeat}
+        repeatCount={rangePlayer.repeatCount}
+        playbackRate={rangePlayer.playbackRate}
+        progressIndex={rangePlayer.progressIndex}
+        totalAyahs={rangePlayer.totalAyahs}
+        onPause={rangePlayer.pause}
+        onResume={rangePlayer.resume}
+        onStop={rangePlayer.stop}
+      />
+
+      <MushafPage
+        pageNumber={data.pageNumber}
+        juzNumber={data.juzNumber}
+        headerSurahName={data.headerSurahName}
+        words={hydratedWords}
+        showTajweed={showTajweed}
+        isReciting={isReciting}
+        playingAyahKey={
+          rangePlayer.isPlaying || rangePlayer.isPaused
+            ? `${rangePlayer.current.surah}:${rangePlayer.current.ayah}`
+            : null
+        }
+        cursorWordId={cursorWordId}
+        startAnchorWordId={startAnchorWordId}
+        onWordClick={handleWordClick}
+        onAyahBadgeClick={handleAyahBadgeClick}
+      />
+
+      <ListenRangeModal
+        open={rangePlayer.isOpen}
+        from={rangePlayer.from}
+        to={rangePlayer.to}
+        repeatCount={rangePlayer.repeatCount}
+        playbackRate={rangePlayer.playbackRate}
+        activePageData={data}
+        onChangeRange={(f, t) => {
+          rangePlayer.setFrom(f);
+          rangePlayer.setTo(t);
+        }}
+        onChangeRepeatCount={rangePlayer.setRepeatCount}
+        onChangePlaybackRate={rangePlayer.setPlaybackRate}
+        onClose={rangePlayer.closeModal}
+        onPlay={rangePlayer.startRange}
+      />
+    </div>
+  );
+}

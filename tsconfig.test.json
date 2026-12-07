@@ -45,6 +45,8 @@
     "src/data/recitationMechanicsCurriculum.ts",
     "src/data/maqamCurriculum.ts",
     "src/lib/audio/qariAudioResolver.ts",
+    "src/lib/audio/rangePlayer.ts",
+    "src/lib/audio/maqamPitch.ts",
     "src/lib/audio/ayahTimingEstimator.ts",
     "src/lib/hifz/hifzReviewEngine.ts",
     "src/data/tajweedRuleAudioExamples.ts",
@@ -54,6 +56,11 @@
     "src/lib/__tests__/ayahTimingEstimator.test.ts",
     "src/lib/__tests__/hifzReview.test.ts",
     "src/lib/audio/quranWordAligner.ts",
+    "src/lib/audio/pace.ts",
+    "src/lib/asr/reshape.ts",
+    "src/lib/mushaf/tajweedClusters.ts",
+    "src/lib/quran/mushafLoader.ts",
+    "src/lib/quran/mushafHydration.ts",
     "src/lib/audio/postTakePronunciationAnalyzer.ts",
     "src/lib/audio/studioDiagnostics.ts",
     "src/lib/audio/unifiedRecitationEvaluator.ts",
@@ -93,6 +100,11 @@
     "src/lib/__tests__/mushafUxPolish.test.ts",
     "src/lib/__tests__/learnAndMushafPolish.test.ts",
     "src/lib/__tests__/neuralPrintout.test.ts",
-    "src/lib/__tests__/ipadAndPencil.test.ts"
+    "src/lib/__tests__/ipadAndPencil.test.ts",
+    "src/lib/__tests__/paceReshapeMushaf.test.ts",
+    "src/lib/__tests__/mushafLoader.test.ts",
+    "src/lib/__tests__/mushafHydration.test.ts",
+    "src/lib/__tests__/rangePlayer.test.ts",
+    "src/lib/__tests__/maqamPitch.test.ts"
   ]
 }

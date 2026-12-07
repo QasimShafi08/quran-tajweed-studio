@@ -14,6 +14,7 @@ import { fetchSurahWithTranslation, fetchChapterWords } from '@/lib/api/quran';
 import { TajweedWord } from './TajweedWord';
 import { MakhrajDrawer } from './MakhrajDrawer';
 import { SurahHeader } from './SurahHeader';
+import { MadaniMushafPageReader } from './MushafPage';
 import {
   splitUthmaniAyahWords,
   shouldAutoReverifyTake,
@@ -650,38 +651,45 @@ export const MushafViewer: React.FC<MushafViewerProps> = ({
         {(displayMode === 'continuous' || displayMode === 'page') && (
           <section className="mt-8 space-y-10">
             {displayMode === 'page' && (
-              <div
-                dir="ltr"
-                className="flex items-center justify-between py-2.5 px-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
-              >
-                <button
-                  type="button"
-                  disabled={surahPages.indexOf(currentMadaniPage) <= 0}
-                  onClick={() => {
-                    const prevPg = surahPages[surahPages.indexOf(currentMadaniPage) - 1];
-                    const firstOnPg = ayahs.find((a) => a.page === prevPg);
-                    if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
-                  }}
-                  className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
+              <>
+                <div
+                  dir="ltr"
+                  className="flex items-center justify-between py-2.5 px-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] rounded-[2px] font-mono text-[11px]"
                 >
-                  &larr; Prev Page
-                </button>
-                <span className="uppercase tracking-wider text-[#B57C24]">
-                  Madani Page {currentMadaniPage} / 604 · Juz {currentFocusAyah?.juz ?? 1}
-                </span>
-                <button
-                  type="button"
-                  disabled={surahPages.indexOf(currentMadaniPage) >= surahPages.length - 1}
-                  onClick={() => {
-                    const nextPg = surahPages[surahPages.indexOf(currentMadaniPage) + 1];
-                    const firstOnPg = ayahs.find((a) => a.page === nextPg);
-                    if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
-                  }}
-                  className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
-                >
-                  Next Page &rarr;
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={surahPages.indexOf(currentMadaniPage) <= 0}
+                    onClick={() => {
+                      const prevPg = surahPages[surahPages.indexOf(currentMadaniPage) - 1];
+                      const firstOnPg = ayahs.find((a) => a.page === prevPg);
+                      if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+                    }}
+                    className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
+                  >
+                    &larr; Prev Page
+                  </button>
+                  <span className="uppercase tracking-wider text-[#B57C24]">
+                    Madani Page {currentMadaniPage} / 604 · Juz {currentFocusAyah?.juz ?? 1}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={surahPages.indexOf(currentMadaniPage) >= surahPages.length - 1}
+                    onClick={() => {
+                      const nextPg = surahPages[surahPages.indexOf(currentMadaniPage) + 1];
+                      const firstOnPg = ayahs.find((a) => a.page === nextPg);
+                      if (firstOnPg) handleSelectAyah(firstOnPg.numberInSurah);
+                    }}
+                    className="px-2.5 py-1 border border-[#DCD6C8] dark:border-[#2B2824] rounded-[2px] disabled:opacity-35 cursor-pointer"
+                  >
+                    Next Page &rarr;
+                  </button>
+                </div>
+
+                <MadaniMushafPageReader
+                  pageNumber={currentMadaniPage}
+                  showTajweed={showTajweed}
+                />
+              </>
             )}
 
             <div
