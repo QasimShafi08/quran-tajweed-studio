@@ -1068,6 +1068,12 @@ async def get_cached_mushaf_page(
     return await _fetch_qurancom_cached_json("mushaf", cache_key, upstream)
 
 
+TAFSIR_EDITION_IDS: dict[str, int] = {
+    "mukhtasar": 169,
+    "muyassar": 16,
+}
+
+
 @app.get("/v1/tafsir/mukhtasar/{surah}/{ayah}")
 async def get_cached_mukhtasar_tafsir(
     request: Request,
@@ -1086,6 +1092,34 @@ async def get_cached_mukhtasar_tafsir(
     upstream = (
         f"https://api.quran.com/api/v4/verses/by_key/{surah}:{ayah}"
         f"?tafsirs={tafsirId}&language={lang_clean}"
+    )
+    if translationId > 0:
+        upstream += f"&translations={translationId}"
+    return await _fetch_qurancom_cached_json("tafsir", cache_key, upstream)
+
+
+@app.get("/v1/tafsir/{edition}/{surah}/{ayah}")
+async def get_cached_tafsir_by_edition(
+    request: Request,
+    edition: str = ApiPath(min_length=2, max_length=24),
+    surah: int = ApiPath(ge=1, le=114),
+    ayah: int = ApiPath(ge=1, le=286),
+    translationId: int = Query(default=20, ge=0, le=9999),
+    lang: str = Query(default="ar", min_length=2, max_length=8),
+) -> JSONResponse:
+    _enforce_rate_limit(request)
+    edition_clean = edition.strip().lower()
+    tafsir_id = TAFSIR_EDITION_IDS.get(edition_clean)
+    if tafsir_id is None:
+        raise HTTPException(status_code=400, detail="Unsupported tafsir edition.")
+    lang_clean = lang.strip().lower()
+    if not LANG_CODE_RE.match(lang_clean):
+        raise HTTPException(status_code=400, detail="Invalid language parameter.")
+
+    cache_key = f"s{surah}:a{ayah}:t{tafsir_id}:tr{translationId}:l{lang_clean}"
+    upstream = (
+        f"https://api.quran.com/api/v4/verses/by_key/{surah}:{ayah}"
+        f"?tafsirs={tafsir_id}&language={lang_clean}"
     )
     if translationId > 0:
         upstream += f"&translations={translationId}"

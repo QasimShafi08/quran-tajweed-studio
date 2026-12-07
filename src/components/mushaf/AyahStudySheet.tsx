@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, BookOpen, Share2, Sparkles, Volume2, X } from 'lucide-react';
+import { Bookmark, BookOpen, ChevronDown, ChevronUp, Share2, Sparkles, Volume2, X } from 'lucide-react';
 import type { MushafWord } from '../../lib/quran/mushafLoader';
 import {
   fetchAyahTafsirAndTranslation,
@@ -40,6 +40,7 @@ export function AyahStudySheet({
 }: AyahStudySheetProps) {
   const [studyContent, setStudyContent] = useState<AyahStudyContent | null>(null);
   const [loadingStudy, setLoadingStudy] = useState(false);
+  const [showTafsir, setShowTafsir] = useState(true);
   const [wordMorphs, setWordMorphs] = useState<
     Array<{ word: string; analysis: WordMorphologyAnalysis }>
   >([]);
@@ -150,21 +151,50 @@ export function AyahStudySheet({
           </div>
         </div>
 
-        {/* Translation & Concise Tafsir */}
+        {/* Translation & Collapsible Al-Mukhtasar Tafsir */}
         <div className="space-y-2 p-3 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-            Translation &amp; Al-Mukhtasar Tafsir
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+                Translation &amp; Concise Commentary
+              </span>
+              {studyContent?.cachedOffline && (
+                <span className="px-1.5 py-0.5 rounded-[3px] bg-[#236B4E]/15 text-[#236B4E] text-[10px] font-medium">
+                  Available offline
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-expanded={showTafsir}
+              onClick={() => setShowTafsir((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-emerald)] hover:underline cursor-pointer"
+            >
+              <span>{showTafsir ? 'Hide Tafsir' : 'Show Tafsir'}</span>
+              {showTafsir ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
           {loadingStudy ? (
-            <p className="text-[var(--ink-muted)]">Loading translation &amp; tafsir...</p>
+            <p className="text-[var(--ink-muted)]">Loading translation &amp; commentary...</p>
           ) : (
             <>
               <p className="text-[var(--ink-primary)] leading-relaxed">
                 {studyContent?.translationText}
               </p>
-              <p className="text-[var(--ink-secondary)] leading-relaxed pt-1 border-t border-[var(--border-hairline)]">
-                {studyContent?.tafsirText}
-              </p>
+              {showTafsir && (
+                <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1">
+                  <p className="text-[var(--ink-secondary)] leading-relaxed">
+                    {studyContent?.tafsirText}
+                  </p>
+                  <p className="text-[10px] text-[var(--ink-muted)]">
+                    Source: {studyContent?.editionLabel ?? 'Al-Mukhtasar fi Tafsir · Sahih International'}
+                  </p>
+                </div>
+              )}
             </>
           )}
         </div>
