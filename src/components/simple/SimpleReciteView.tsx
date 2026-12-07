@@ -191,6 +191,10 @@ export function SimpleReciteView({
   useEffect(() => {
     registerDefaultAudioWorkerFactory(createDefaultAudioWorker);
     return () => {
+      if (spotCueTimerRef.current) {
+        clearTimeout(spotCueTimerRef.current);
+        spotCueTimerRef.current = null;
+      }
       stopReplaySyncLoop();
       mistakeAlertRef.current?.dispose();
       selfRecorderRef.current?.dispose();

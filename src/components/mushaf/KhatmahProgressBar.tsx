@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import {
   computeKhatmahMetrics,
+  createDefaultKhatmahPlan,
   getJuzForMadaniPage,
   loadKhatmahPlan,
   markKhatmahPageRead,
@@ -23,7 +24,9 @@ export function KhatmahProgressBar({
   onAdvancePage,
   onOpenNavigator,
 }: KhatmahProgressBarProps) {
-  const [plan, setPlan] = useState<KhatmahPlanState>(() => loadKhatmahPlan());
+  const [plan, setPlan] = useState<KhatmahPlanState>(() =>
+    createDefaultKhatmahPlan('2026-01-01')
+  );
 
   useEffect(() => {
     setPlan(loadKhatmahPlan());

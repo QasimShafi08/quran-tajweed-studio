@@ -219,8 +219,12 @@ export function MadaniMushafPageReader({
   const [selectedMistakeWord, setSelectedMistakeWord] = useState<HydratedMushafWord | null>(null);
   const [studyTarget, setStudyTarget] = useState<AyahStudyTarget | null>(null);
   const [navigatorOpen, setNavigatorOpen] = useState(false);
-  const [mushafTheme, setMushafTheme] = useState<MushafTheme>(() => loadMushafTheme('recite'));
+  const [mushafTheme, setMushafTheme] = useState<MushafTheme>('sepia');
   const transcriptCutIndexRef = useRef<number>(0);
+
+  useEffect(() => {
+    setMushafTheme(loadMushafTheme('recite'));
+  }, []);
 
   // Pre-warm whole-Quran index when entering Recite or Memorize mode
   useEffect(() => {
