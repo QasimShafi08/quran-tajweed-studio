@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { APP_ARABIC_NAME, APP_NAME } from '../../config/brand';
+import { SupportItqanTrigger } from '../../components/about/SupportItqanModal';
 import { AboutFeedbackTrigger } from '../../components/about/AboutFeedbackTrigger';
 
 const MISSION_PILLARS = [
@@ -178,7 +179,10 @@ export default function AboutPage() {
             Privacy, Terms &amp; Attributions
           </Link>
         </div>
-        <AboutFeedbackTrigger />
+        <div className="flex flex-wrap items-center gap-2">
+          <SupportItqanTrigger />
+          <AboutFeedbackTrigger />
+        </div>
       </section>
     </div>
   );

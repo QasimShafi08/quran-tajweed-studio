@@ -92,6 +92,7 @@
     "src/lib/utils.ts",
     "src/components/simple/SimpleBugReportModal.tsx",
     "src/components/about/AboutFeedbackTrigger.tsx",
+    "src/components/about/SupportItqanModal.tsx",
     "src/app/about/page.tsx",
     "src/app/legal/page.tsx",
     "src/lib/__tests__/tilawaEngine.test.ts",

@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, BookOpen, Database, Mic, Moon, Scale } from 'lucide-react';
+import { SupportItqanTrigger } from '../../components/about/SupportItqanModal';
 
 export default function LegalPage() {
   return (
@@ -14,13 +15,16 @@ export default function LegalPage() {
             Methodology, microphone audio policy, open-data attributions, and terms of use.
           </p>
         </div>
-        <Link
-          href="/about"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-xs text-[var(--ink-primary)] hover:border-[#236B4E]"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to About</span>
-        </Link>
+        <div className="flex items-center gap-2">
+          <SupportItqanTrigger />
+          <Link
+            href="/about"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-xs text-[var(--ink-primary)] hover:border-[#236B4E]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to About</span>
+          </Link>
+        </div>
       </div>
 
       {/* 1. Sharia & Adab al-Quran Methodology */}

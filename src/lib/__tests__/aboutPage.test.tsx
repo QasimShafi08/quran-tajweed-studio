@@ -4,6 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AboutPage from '../../app/about/page';
 import LegalPage from '../../app/legal/page';
+import { SupportItqanModal } from '../../components/about/SupportItqanModal';
 
 test('AboutPage renders Itqan definition, 4 mission pillars, and Start Reciting link to /', () => {
   const html = renderToStaticMarkup(React.createElement(AboutPage));
@@ -34,4 +35,43 @@ test('LegalPage renders Sharia/Adab Methodology, Microphone Privacy Policy, Attr
   assert.match(html, /Quran\.com/);
   assert.match(html, /EveryAyah\.com/);
   assert.match(html, /Terms of Use &amp; Limitation of Liability/);
+});
+
+test('SupportItqanModal renders preset links with donateUrl and share fallback without it', () => {
+  const withUrl = renderToStaticMarkup(
+    React.createElement(SupportItqanModal, {
+      open: true,
+      onClose: () => {},
+      donateUrl: 'https://donate.stripe.com/test_itqan',
+      isRestrictedNativeIos: false,
+    })
+  );
+  assert.match(withUrl, /\$5/);
+  assert.match(withUrl, /\$15/);
+  assert.match(withUrl, /\$50/);
+  assert.match(withUrl, /Custom/);
+  assert.match(withUrl, /https:\/\/donate\.stripe\.com\/test_itqan/);
+  assert.match(withUrl, /rel="noopener noreferrer"/);
+
+  const withoutUrl = renderToStaticMarkup(
+    React.createElement(SupportItqanModal, {
+      open: true,
+      onClose: () => {},
+      donateUrl: '',
+    })
+  );
+  assert.match(withoutUrl, /Share Itqan with a Friend/);
+  assert.match(withoutUrl, /Star on GitHub/);
+
+  // Restricted native iOS hides external payment links even if donateUrl is set
+  const nativeIos = renderToStaticMarkup(
+    React.createElement(SupportItqanModal, {
+      open: true,
+      onClose: () => {},
+      donateUrl: 'https://donate.stripe.com/test_itqan',
+      isRestrictedNativeIos: true,
+    })
+  );
+  assert.match(nativeIos, /Share Itqan with a Friend/);
+  assert.doesNotMatch(nativeIos, /donate\.stripe\.com/);
 });
