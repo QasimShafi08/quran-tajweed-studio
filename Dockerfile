@@ -7,7 +7,9 @@ RUN npm ci
 
 FROM node:20-alpine AS builder
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_PUBLIC_QURANLAB_KEY=""
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_QURANLAB_KEY=$NEXT_PUBLIC_QURANLAB_KEY
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

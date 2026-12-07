@@ -1,6 +1,10 @@
 {$DOMAIN:localhost} {
 	encode gzip zstd
 
+	header {
+		Permissions-Policy "microphone=(self)"
+	}
+
 	@api_v1 path /v1/* /api/v1/*
 	handle @api_v1 {
 		uri strip_prefix /api

@@ -104,6 +104,20 @@ const nextConfig = {
                 { key: 'X-Content-Type-Options', value: 'nosniff' },
                 { key: 'X-Frame-Options', value: 'DENY' },
                 { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+                { key: 'Permissions-Policy', value: 'microphone=(self)' },
+                {
+                  key: 'Content-Security-Policy',
+                  value: [
+                    "default-src 'self'",
+                    "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://web.quranlab.ai https://web2.quranlab.ai https://web-a.tajweedformer.com https://web-b.tajweedformer.com https://web-g.tajweedformer.com https://sdk.quranlab.ai https://cdn.quranlab.ai",
+                    "worker-src 'self' blob:",
+                    "style-src 'self' 'unsafe-inline'",
+                    "img-src 'self' data: blob:",
+                    "font-src 'self' data:",
+                    "media-src 'self' blob: https://everyayah.com https://audio.qurancdn.com",
+                    "connect-src 'self' blob: ws: wss: https://web.quranlab.ai https://web2.quranlab.ai https://web-a.tajweedformer.com https://web-b.tajweedformer.com https://web-g.tajweedformer.com https://sdk.quranlab.ai https://cdn.quranlab.ai https://tilawa.dev https://api.alquran.cloud https://api.aladhan.com https://everyayah.com https://audio.qurancdn.com",
+                  ].join('; '),
+                },
               ],
             },
           ];

@@ -24,10 +24,13 @@ cd quran-tajweed-studio
 
 ```bash
 cp .env.example .env
-# Edit .env and set your domain and database password:
+# Edit .env and set your domain, database password, and Quran Lab SDK key:
 # DOMAIN=studio.yourdomain.com
 # POSTGRES_PASSWORD=your-strong-random-password
+# NEXT_PUBLIC_QURANLAB_KEY=your-quranlab-sdk-key
 ```
+
+> **Note (`sdk.quranlab.ai`):** Add your live `https://$DOMAIN` origin in your dashboard at `https://sdk.quranlab.ai` so TajweedFormer V4 initializes cleanly on your custom domain without `needs_connection`.
 
 ### 3. Start the production stack
 

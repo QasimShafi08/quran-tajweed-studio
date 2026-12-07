@@ -20,10 +20,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_SERVER_API_URL: /api/v1
+      NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     security_opt:
