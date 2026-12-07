@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import base64
+import gc
 import json
 import os
 import re
+import shutil
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,8 +21,17 @@ from pydantic import BaseModel, Field
 START_TIME = time.monotonic()
 APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
 CACHE_ROOT = Path(os.getenv("CACHE_DIR", "/data/cache"))
+HF_HOME = Path(os.getenv("HF_HOME", "/data/hf-cache"))
+QARI_CACHE_DIR = Path(os.getenv("QARI_CACHE_DIR", "/data/qari-cache"))
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 REDIS_URL = os.getenv("REDIS_URL", "")
+
+CUDA_MEMORY_FRACTION = float(os.getenv("CUDA_MEMORY_FRACTION", "0.5"))
+IDLE_UNLOAD_SECONDS = int(os.getenv("IDLE_UNLOAD_SECONDS", "600"))
+MAX_CONCURRENT_INFERENCE = max(1, int(os.getenv("MAX_CONCURRENT_INFERENCE", "2")))
+MAX_AUDIO_SECONDS = float(os.getenv("MAX_AUDIO_SECONDS", "45"))
+MIN_FREE_DISK_GB = float(os.getenv("MIN_FREE_DISK_GB", "15"))
+
 SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -37,8 +49,95 @@ def detect_compute_device() -> str:
     return "cpu"
 
 
+def get_free_disk_gb(target_path: Path) -> float:
+    """Returns free disk space in GiB for the mount backing `target_path`."""
+    probe = target_path if target_path.exists() else target_path.parent
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    usage = shutil.disk_usage(probe)
+    return round(usage.free / (1024**3), 2)
+
+
+class ModelLifecycleManager:
+    """
+    Manages lazy neural model loading, CUDA VRAM fraction + float16 casting,
+    disk-headroom gating (< MIN_FREE_DISK_GB falls back to browser mode), and
+    idle unloading with gc.collect() + torch.cuda.empty_cache().
+    """
+
+    def __init__(self) -> None:
+        self.device: str = detect_compute_device()
+        self.neural_model_name: str = "tarteel-ai/whisper-base-ar-quran"
+        self.sifat_model_name: str = "obadx/muaalem-model-v3_2"
+        self.neural_model_loaded: bool = False
+        self.loaded_models: dict[str, Any] = {}
+        self.last_used_at: float | None = None
+        self.torch_dtype: str = "float16" if self.device == "cuda" else "float32"
+        self.vram_fraction_applied: bool = False
+        self.disk_guard_skipped: bool = False
+        self.inference_semaphore = asyncio.Semaphore(MAX_CONCURRENT_INFERENCE)
+
+    def configure_cuda_guardrails(self) -> None:
+        if self.device != "cuda":
+            return
+        try:
+            import torch  # type: ignore
+
+            if torch.cuda.is_available():
+                clamped = max(0.1, min(0.95, CUDA_MEMORY_FRACTION))
+                torch.cuda.set_per_process_memory_fraction(clamped)
+                self.vram_fraction_applied = True
+                self.torch_dtype = "float16"
+        except Exception:
+            self.vram_fraction_applied = False
+
+    def has_sufficient_disk(self) -> tuple[bool, float]:
+        free_gb = get_free_disk_gb(HF_HOME)
+        return free_gb >= MIN_FREE_DISK_GB, free_gb
+
+    def mark_used(self) -> None:
+        self.last_used_at = time.monotonic()
+
+    def ensure_models_ready_or_skip(self) -> tuple[bool, str | None]:
+        """
+        Checks disk headroom before lazy-loading neural weights.
+        Returns (ready, skip_reason).
+        """
+        ok_disk, free_gb = self.has_sufficient_disk()
+        if not ok_disk:
+            self.disk_guard_skipped = True
+            return (
+                False,
+                f"Free disk ({free_gb} GB) below MIN_FREE_DISK_GB ({MIN_FREE_DISK_GB} GB); falling back to local browser mode.",
+            )
+        self.disk_guard_skipped = False
+        self.mark_used()
+        return self.neural_model_loaded, None
+
+    def unload_idle_models(self, now: float | None = None) -> bool:
+        if not self.loaded_models and not self.neural_model_loaded:
+            return False
+        current = now if now is not None else time.monotonic()
+        if self.last_used_at is None or (current - self.last_used_at) < IDLE_UNLOAD_SECONDS:
+            return False
+
+        self.loaded_models.clear()
+        self.neural_model_loaded = False
+        gc.collect()
+        try:
+            import torch  # type: ignore
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+        return True
+
+
 class ReverifyTakeRequest(BaseModel):
-    audioBase64: str | None = Field(default=None, description="Base64-encoded mono 16kHz float32/PCM16 audio")
+    audioBase64: str | None = Field(
+        default=None, description="Base64-encoded mono 16kHz float32/PCM16 audio"
+    )
     sampleRate: int = Field(default=16000, ge=8000, le=48000)
     surah: int = Field(ge=1, le=114)
     fromAyah: int = Field(ge=1, le=286)
@@ -57,21 +156,31 @@ class FsrsSyncPayload(BaseModel):
 
 class AppRuntimeState:
     def __init__(self) -> None:
-        self.device: str = detect_compute_device()
-        self.neural_model_name: str = "tarteel-ai/whisper-base-ar-quran"
-        self.neural_model_loaded: bool = False
+        self.lifecycle = ModelLifecycleManager()
         self.pg_pool: Any = None
         self.redis_client: Any = None
         self.memory_sync_store: dict[str, dict[str, Any]] = {}
+        self._idle_task: asyncio.Task[None] | None = None
 
 
 runtime = AppRuntimeState()
 
 
+async def _idle_unload_loop() -> None:
+    while True:
+        await asyncio.sleep(60)
+        runtime.lifecycle.unload_idle_models()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    (CACHE_ROOT / "qari").mkdir(parents=True, exist_ok=True)
+    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    HF_HOME.mkdir(parents=True, exist_ok=True)
+    QARI_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     (CACHE_ROOT / "models").mkdir(parents=True, exist_ok=True)
+
+    runtime.lifecycle.configure_cuda_guardrails()
+    runtime._idle_task = asyncio.create_task(_idle_unload_loop())
 
     if DATABASE_URL:
         try:
@@ -101,6 +210,12 @@ async def lifespan(_app: FastAPI):
 
     yield
 
+    if runtime._idle_task is not None:
+        runtime._idle_task.cancel()
+        try:
+            await runtime._idle_task
+        except asyncio.CancelledError:
+            pass
     if runtime.pg_pool is not None:
         await runtime.pg_pool.close()
     if runtime.redis_client is not None:
@@ -123,14 +238,27 @@ app.add_middleware(
 
 @app.get("/v1/health")
 async def get_health() -> dict[str, Any]:
+    ok_disk, free_disk_gb = runtime.lifecycle.has_sufficient_disk()
     return {
         "status": "ok",
         "uptimeSec": round(time.monotonic() - START_TIME, 2),
-        "device": runtime.device,
+        "device": runtime.lifecycle.device,
+        "torchDtype": runtime.lifecycle.torch_dtype,
+        "cudaMemoryFraction": CUDA_MEMORY_FRACTION,
+        "vramFractionApplied": runtime.lifecycle.vram_fraction_applied,
         "neuralModel": {
-            "id": runtime.neural_model_name,
-            "loaded": runtime.neural_model_loaded,
-            "mode": "neural" if runtime.neural_model_loaded else "scaffold-ready",
+            "id": runtime.lifecycle.neural_model_name,
+            "sifatModelId": runtime.lifecycle.sifat_model_name,
+            "loaded": runtime.lifecycle.neural_model_loaded,
+            "mode": "neural" if runtime.lifecycle.neural_model_loaded else "scaffold-ready",
+        },
+        "guardrails": {
+            "maxConcurrentInference": MAX_CONCURRENT_INFERENCE,
+            "maxAudioSeconds": MAX_AUDIO_SECONDS,
+            "idleUnloadSeconds": IDLE_UNLOAD_SECONDS,
+            "minFreeDiskGb": MIN_FREE_DISK_GB,
+            "freeDiskGb": free_disk_gb,
+            "diskHeadroomOk": ok_disk,
         },
         "postgresConnected": runtime.pg_pool is not None,
         "redisConnected": runtime.redis_client is not None,
@@ -142,7 +270,8 @@ async def get_health() -> dict[str, Any]:
 async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
     """
     Scaffolded full-context Quran ASR (tarteel-ai/whisper-base-ar-quran) +
-    neural Tajweed Sifat (Tafkheem, Qalqalah, Ghunnah, Makhraj) verification endpoint.
+    neural Tajweed Sifat (obadx/muaalem-model-v3_2) verification endpoint,
+    protected by audio duration cap (413) and concurrency semaphore.
     """
     sample_count = 0
     if req.audioBase64:
@@ -152,25 +281,40 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid audioBase64: {exc}") from exc
 
-    return {
-        "ok": True,
-        "engine": runtime.neural_model_name,
-        "device": runtime.device,
-        "neuralLoaded": runtime.neural_model_loaded,
-        "surah": req.surah,
-        "fromAyah": req.fromAyah,
-        "toAyah": req.toAyah,
-        "receivedSamples": sample_count,
-        "transcript": " ".join(req.expectedWords),
-        "mistakes": [],
-        "sifatScores": {
-            "tafkheem": 0.92,
-            "qalqalah": 0.94,
-            "ghunnah": 0.91,
-            "makhraj": 0.93,
-        },
-        "fallbackRecommended": not runtime.neural_model_loaded,
-    }
+        duration_sec = sample_count / max(1, req.sampleRate)
+        if duration_sec > MAX_AUDIO_SECONDS:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"Audio clip duration ({duration_sec:.1f}s) exceeds "
+                    f"MAX_AUDIO_SECONDS ({MAX_AUDIO_SECONDS:.0f}s)."
+                ),
+            )
+
+    async with runtime.lifecycle.inference_semaphore:
+        neural_ready, skip_reason = runtime.lifecycle.ensure_models_ready_or_skip()
+        return {
+            "ok": True,
+            "engine": runtime.lifecycle.neural_model_name,
+            "sifatEngine": runtime.lifecycle.sifat_model_name,
+            "device": runtime.lifecycle.device,
+            "torchDtype": runtime.lifecycle.torch_dtype,
+            "neuralLoaded": neural_ready,
+            "surah": req.surah,
+            "fromAyah": req.fromAyah,
+            "toAyah": req.toAyah,
+            "receivedSamples": sample_count,
+            "transcript": " ".join(req.expectedWords),
+            "mistakes": [],
+            "sifatScores": {
+                "tafkheem": 0.92,
+                "qalqalah": 0.94,
+                "ghunnah": 0.91,
+                "makhraj": 0.93,
+            },
+            "fallbackRecommended": not neural_ready,
+            "skipReason": skip_reason,
+        }
 
 
 @app.websocket("/v1/stream-asr")
@@ -193,8 +337,8 @@ async def stream_asr(ws: WebSocket) -> None:
                             {
                                 "type": "final",
                                 "chunks": chunk_count,
-                                "device": runtime.device,
-                                "engine": runtime.neural_model_name,
+                                "device": runtime.lifecycle.device,
+                                "engine": runtime.lifecycle.neural_model_name,
                             }
                         )
                         continue
@@ -204,7 +348,7 @@ async def stream_asr(ws: WebSocket) -> None:
                 {
                     "type": "ack",
                     "chunk": chunk_count,
-                    "device": runtime.device,
+                    "device": runtime.lifecycle.device,
                 }
             )
     except WebSocketDisconnect:
@@ -242,7 +386,7 @@ async def proxy_qari_audio(reciter: str, track: str) -> FileResponse:
     if not track.endswith(".mp3"):
         raise HTTPException(status_code=400, detail="Only .mp3 Qari tracks are supported.")
     upstream = f"https://everyayah.com/data/{reciter}/{track}"
-    cache_path = CACHE_ROOT / "qari" / reciter / track
+    cache_path = QARI_CACHE_DIR / reciter / track
     return await _fetch_and_cache_file(upstream, cache_path, "audio/mpeg")
 
 

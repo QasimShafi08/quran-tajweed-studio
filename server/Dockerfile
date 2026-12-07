@@ -4,7 +4,9 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    CACHE_DIR=/data/cache
+    CACHE_DIR=/data/cache \
+    HF_HOME=/data/hf-cache \
+    QARI_CACHE_DIR=/data/qari-cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -16,8 +18,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /data/cache && useradd --create-home --shell /bin/bash appuser \
-    && chown -R appuser:appuser /app /data/cache
+RUN mkdir -p /data/cache /data/hf-cache /data/qari-cache && useradd --create-home --shell /bin/bash appuser \
+    && chown -R appuser:appuser /app /data/cache /data/hf-cache /data/qari-cache
 USER appuser
 
 EXPOSE 8000

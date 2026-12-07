@@ -26,6 +26,13 @@ services:
       NEXT_PUBLIC_SERVER_API_URL: /api/v1
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
+    security_opt:
+      - "no-new-privileges:true"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     expose:
       - "3000"
 
@@ -35,15 +42,33 @@ services:
       context: ./server
       dockerfile: Dockerfile
     restart: unless-stopped
+    mem_limit: ${API_MEMORY_LIMIT:-10G}
+    cpus: ${API_CPU_LIMIT:-4.0}
     environment:
       APP_VERSION: ${APP_VERSION:-2.0.0}
       CACHE_DIR: /data/cache
+      HF_HOME: /data/hf-cache
+      QARI_CACHE_DIR: /data/qari-cache
+      CUDA_MEMORY_FRACTION: ${CUDA_MEMORY_FRACTION:-0.5}
+      IDLE_UNLOAD_SECONDS: ${IDLE_UNLOAD_SECONDS:-600}
+      MAX_CONCURRENT_INFERENCE: ${MAX_CONCURRENT_INFERENCE:-2}
+      MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-45}
+      MIN_FREE_DISK_GB: ${MIN_FREE_DISK_GB:-15}
       DATABASE_URL: postgresql://quran:${POSTGRES_PASSWORD:-quran_secret_change_me}@postgres:5432/quran_studio
       REDIS_URL: redis://redis:6379/0
     volumes:
-      - api_cache:/data/cache
+      - ./server-data/cache:/data/cache
+      - ./server-data/hf-cache:/data/hf-cache
+      - ./server-data/qari-cache:/data/qari-cache
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
+    security_opt:
+      - "no-new-privileges:true"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     expose:
       - "8000"
     depends_on:
@@ -93,6 +118,5 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  api_cache:
   pg_data:
   redis_data:

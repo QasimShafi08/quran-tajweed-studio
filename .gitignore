@@ -20,4 +20,5 @@ ios/App/build/
 # misc
 .DS_Store
 coverage/
+server-data/
 .agents/skills/quranlab-sdk/quranlab-sdk.checked
