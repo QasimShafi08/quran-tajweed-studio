@@ -90,6 +90,7 @@
     "src/lib/__tests__/aboutPage.test.tsx",
     "src/lib/__tests__/engineCrossReference.test.ts",
     "src/lib/__tests__/mushafUxPolish.test.ts",
-    "src/lib/__tests__/learnAndMushafPolish.test.ts"
+    "src/lib/__tests__/learnAndMushafPolish.test.ts",
+    "src/lib/__tests__/neuralPrintout.test.ts"
   ]
 }

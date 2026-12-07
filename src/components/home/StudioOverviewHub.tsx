@@ -34,6 +34,7 @@ import {
 } from '@/lib/audio/studioDiagnostics';
 import { useEngineConfig } from '@/context/EngineConfigContext';
 import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
+import { NeuralNetworkPrintout } from '@/components/studio/NeuralNetworkPrintout';
 import { cn } from '@/lib/utils';
 
 export interface StudioOverviewHubProps {
@@ -505,6 +506,8 @@ export function StudioOverviewHub({ resumeHref, resumeLabel }: StudioOverviewHub
           </div>
         </section>
       </div>
+      {/* Neural Network Printout & Consensus Topology (Studio Mode only) */}
+      <NeuralNetworkPrintout />
     </div>
   );
 }

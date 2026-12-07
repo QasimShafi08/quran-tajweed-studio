@@ -19,6 +19,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.engines.quran_g2p_oracle import oracle as tajweed_oracle
+from app.engines.dsp_acoustics import analyze_pcm_acoustics
+from app.engines.wav2vec2_ctc import Wav2Vec2CtcScorer
+
+wav2vec2_scorer = Wav2Vec2CtcScorer()
 
 START_TIME = time.monotonic()
 APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
@@ -305,6 +309,50 @@ async def get_health() -> dict[str, Any]:
         "postgresConnected": runtime.pg_pool is not None,
         "redisConnected": runtime.redis_client is not None,
         "version": APP_VERSION,
+    }
+
+
+class AnalyzeRequest(BaseModel):
+    surah: int = Field(ge=1, le=114)
+    ayah: int = Field(ge=1, le=286)
+    expectedWords: list[str] = Field(default_factory=list)
+    audioBase64: str | None = None
+    sampleRate: int = Field(default=16000, ge=8000, le=48000)
+    useDspAcoustics: bool = True
+    useWav2Vec2: bool = False
+
+
+@app.post("/v1/analyze")
+async def analyze_acoustics(req: AnalyzeRequest) -> dict[str, Any]:
+    _decode_and_validate_audio(req.audioBase64, req.sampleRate)
+    import numpy as np
+
+    pcm = np.zeros(0, dtype=np.float32)
+    if req.audioBase64:
+        raw = base64.b64decode(req.audioBase64, validate=True)
+        pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+    dsp_result = (
+        analyze_pcm_acoustics(pcm, sample_rate=req.sampleRate, expected_words=req.expectedWords)
+        if req.useDspAcoustics
+        else {"engine": "dspAcoustics", "enabled": False, "status": "disabled"}
+    )
+    ctc_result = wav2vec2_scorer.score_pcm(
+        pcm,
+        sample_rate=req.sampleRate,
+        device=runtime.lifecycle.device,
+        enabled=req.useWav2Vec2,
+    )
+    oracle = tajweed_oracle.get_ayah_oracle(req.surah, req.ayah)
+
+    return {
+        "ok": True,
+        "surah": req.surah,
+        "ayah": req.ayah,
+        "accelerator": runtime.lifecycle.device,
+        "dspAcoustics": dsp_result,
+        "wav2vec2Ctc": ctc_result,
+        "quranG2P": oracle,
     }
 
 

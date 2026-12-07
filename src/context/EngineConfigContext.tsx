@@ -10,8 +10,10 @@ export const ENGINE_TOGGLES_STORAGE_KEY = 'qts_engine_toggles';
 export interface EngineToggles {
   tilawaAligner: boolean;
   tajweedFormer: boolean;
+  dspAcoustics: boolean;
   cloudWhisper: boolean;
   phonemeG2P: boolean;
+  wav2vec2Ctc: boolean;
 }
 
 export type EngineToggleKey = keyof EngineToggles;
@@ -19,8 +21,10 @@ export type EngineToggleKey = keyof EngineToggles;
 export const DEFAULT_ENGINE_TOGGLES: EngineToggles = {
   tilawaAligner: true,
   tajweedFormer: true,
+  dspAcoustics: true,
   cloudWhisper: false,
   phonemeG2P: false,
+  wav2vec2Ctc: false,
 };
 
 interface EngineConfigContextValue {
@@ -54,6 +58,12 @@ export function EngineConfigProvider({ children }: { children: React.ReactNode }
             : {}),
           ...(typeof parsed.tajweedFormer === 'boolean'
             ? { tajweedFormer: parsed.tajweedFormer }
+            : {}),
+          ...(typeof parsed.dspAcoustics === 'boolean'
+            ? { dspAcoustics: parsed.dspAcoustics }
+            : {}),
+          ...(typeof parsed.wav2vec2Ctc === 'boolean'
+            ? { wav2vec2Ctc: parsed.wav2vec2Ctc }
             : {}),
           ...(hasStoredCloud ? { cloudWhisper: parsed.cloudWhisper } : {}),
           ...(hasStoredG2P ? { phonemeG2P: parsed.phonemeG2P } : {}),
@@ -130,8 +140,10 @@ export function EngineConfigProvider({ children }: { children: React.ReactNode }
     const next: EngineToggles = {
       tilawaAligner: true,
       tajweedFormer: true,
+      dspAcoustics: true,
       cloudWhisper: serverReachable,
       phonemeG2P: serverReachable,
+      wav2vec2Ctc: false,
     };
     setToggles(next);
     persistAndSync(next);

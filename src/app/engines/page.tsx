@@ -109,6 +109,11 @@ export default function EnginesPage() {
       detail: 'On-device acoustic Tajweed classifier',
     },
     {
+      key: 'dspAcoustics',
+      label: 'DSP Acoustics (NumPy Formant & Nasal)',
+      detail: 'Madd duration, F2 Tafkheem drop & Ghunnah nasal ratio',
+    },
+    {
       key: 'cloudWhisper',
       label: 'Cloud Whisper (faster-whisper)',
       detail: serverReachable
@@ -122,6 +127,12 @@ export default function EnginesPage() {
       detail: serverReachable
         ? 'Server classical Tajweed reference lattice'
         : 'Server classical lattice (/v1/health offline)',
+      serverOnly: true,
+    },
+    {
+      key: 'wav2vec2Ctc',
+      label: 'Wav2Vec2-CTC Acoustic Scorer (Optional)',
+      detail: 'Raw CTC frame logits without LM auto-correction',
       serverOnly: true,
     },
   ];
@@ -366,7 +377,7 @@ export default function EnginesPage() {
               <span>AI Engine Isolation Toggles (qts_engine_toggles)</span>
             </div>
             <span className="px-2.5 py-1 rounded-full border border-[#236B4E]/40 bg-[#236B4E]/10 font-mono text-[11px] text-[#236B4E]">
-              {crossRefPreview.summaryLabel} · {crossRefPreview.activeEnginesCount}/4 Active
+              {crossRefPreview.summaryLabel} · {crossRefPreview.activeEnginesCount}/6 Active
             </span>
           </div>
 

@@ -29,6 +29,7 @@ import { useQuranStore } from '@/store/quranStore';
 import { useEngineConfig, type EngineToggleKey } from '@/context/EngineConfigContext';
 import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
 import { checkServerHealth } from '@/lib/api/serverComputeClient';
+import { NeuralNetworkPrintout } from '@/components/studio/NeuralNetworkPrintout';
 import { cn } from '@/lib/utils';
 
 const STAGE_LABELS: Array<{ key: PipelineStageKey; label: string }> = [
@@ -497,8 +498,10 @@ export function DevTelemetryDrawer() {
                 [
                   { key: 'tilawaAligner', label: 'Tilawa Aligner' },
                   { key: 'tajweedFormer', label: 'TajweedFormer V4' },
+                  { key: 'dspAcoustics', label: 'DSP Acoustics' },
                   { key: 'cloudWhisper', label: 'Cloud Whisper' },
                   { key: 'phonemeG2P', label: 'Phoneme G2P' },
+                  { key: 'wav2vec2Ctc', label: 'Wav2Vec2 CTC' },
                 ] as Array<{ key: EngineToggleKey; label: string }>
               ).map((item) => {
                 const enabled = toggles[item.key];
@@ -520,6 +523,8 @@ export function DevTelemetryDrawer() {
               })}
             </div>
           </div>
+
+          <NeuralNetworkPrintout compact />
 
           {/* 1-Click Action Bar */}
           <div className="flex flex-wrap items-center gap-2">
