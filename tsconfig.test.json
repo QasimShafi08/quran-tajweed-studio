@@ -135,6 +135,8 @@
     "src/lib/__tests__/mushafStudyExperience.test.ts",
     "src/lib/study/tarawihTracker.ts",
     "src/lib/__tests__/khatmahAndVerseCard.test.ts",
-    "src/lib/__tests__/tarawihTracker.test.ts"
+    "src/lib/audio/khutbahLiveEngine.ts",
+    "src/lib/__tests__/tarawihTracker.test.ts",
+    "src/lib/__tests__/khutbahLiveEngine.test.ts"
   ]
 }

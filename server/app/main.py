@@ -11,7 +11,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
@@ -582,6 +582,98 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
             },
             "fallbackRecommended": not neural_ready,
             "skipReason": skip_reason,
+        }
+
+
+class KhutbahTranscribeChunkRequest(BaseModel):
+    audioBase64: str
+    sampleRate: int = Field(default=16000, ge=8000, le=48000)
+    target_lang: Literal["en", "ur", "fr", "es", "tr", "id"] = "en"
+
+
+_KHUTBAH_GLOSSARY_TERMS: dict[str, str] = {
+    "التقوى": "Taqwa",
+    "تقوى": "Taqwa",
+    "الخطبة": "Khutbah",
+    "خطبة": "Khutbah",
+    "السنة": "Sunnah",
+    "سنة": "Sunnah",
+    "الصلاة": "Salah",
+    "صلاة": "Salah",
+    "الزكاة": "Zakah",
+    "رمضان": "Ramadan",
+    "الإيمان": "Iman",
+    "إيمان": "Iman",
+}
+
+
+def _preserve_islamic_terms_in_translation(arabic_text: str, target_lang: str) -> str:
+    found_terms = [
+        label for ar_term, label in _KHUTBAH_GLOSSARY_TERMS.items() if ar_term in arabic_text
+    ]
+    unique_terms = list(dict.fromkeys(found_terms))
+    if unique_terms:
+        joined = ", ".join(unique_terms)
+        return f"[{target_lang.upper()}] Reminder on {joined} — {arabic_text}"
+    return f"[{target_lang.upper()}] {arabic_text}"
+
+
+@app.post("/v1/khutbah/transcribe-chunk")
+async def transcribe_khutbah_chunk(req: KhutbahTranscribeChunkRequest) -> dict[str, Any]:
+    _decode_and_validate_audio(req.audioBase64, req.sampleRate)
+    import numpy as np
+
+    raw = base64.b64decode(req.audioBase64, validate=True)
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    rms = float(np.sqrt(np.mean(pcm * pcm))) if pcm.size > 0 else 0.0
+    if rms < 0.005:
+        return {
+            "ok": True,
+            "skippedSilent": True,
+            "arabicText": "",
+            "translatedText": "",
+            "targetLang": req.target_lang,
+            "engine": runtime.lifecycle.neural_model_name,
+            "fallbackUsed": False,
+        }
+
+    async with runtime.lifecycle.inference_semaphore:
+        def _transcribe_sync() -> tuple[str, bool]:
+            with runtime.lifecycle.model_lock:
+                ready, _ = runtime.lifecycle.ensure_models_ready_or_skip()
+                if not ready:
+                    return "", True
+                model = runtime.lifecycle.loaded_models.get("whisper")
+                if model is None:
+                    return "", True
+                segments, _ = model.transcribe(
+                    pcm,
+                    language="ar",
+                    vad_filter=True,
+                    no_speech_threshold=0.6,
+                    compression_ratio_threshold=2.4,
+                )
+                text = " ".join(
+                    seg.text.strip()
+                    for seg in segments
+                    if getattr(seg, "no_speech_prob", 0.0) < 0.65 and seg.text.strip()
+                ).strip()
+                return text, False
+
+        arabic_text, fallback_used = await asyncio.to_thread(_transcribe_sync)
+        translated_text = (
+            _preserve_islamic_terms_in_translation(arabic_text, req.target_lang)
+            if arabic_text
+            else ""
+        )
+        return {
+            "ok": True,
+            "skippedSilent": False,
+            "arabicText": arabic_text,
+            "translatedText": translated_text,
+            "targetLang": req.target_lang,
+            "engine": runtime.lifecycle.neural_model_name,
+            "fallbackUsed": fallback_used,
         }
 
 
