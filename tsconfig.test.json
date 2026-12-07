@@ -121,6 +121,8 @@
     "src/components/mushaf/WordMistakePopover.tsx",
     "src/lib/__tests__/audioWorkerClient.test.ts",
     "src/lib/__tests__/wordMistakePopover.test.ts",
-    "src/lib/__tests__/selfPlaybackSync.test.ts"
+    "src/components/audio/RangePlayerBar.tsx",
+    "src/lib/__tests__/selfPlaybackSync.test.ts",
+    "src/lib/__tests__/rangeShadowPause.test.ts"
   ]
 }

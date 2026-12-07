@@ -10,6 +10,7 @@ import {
   type AyahRef,
   type PlaybackRateOption,
   type RepeatCountOption,
+  type ShadowPauseMultiplier,
 } from '@/lib/audio/rangePlayer';
 import type { MushafPageData } from '@/lib/quran/mushafLoader';
 import { cn } from '@/lib/utils';
@@ -109,10 +110,12 @@ export function ListenRangeModal({
   to,
   repeatCount,
   playbackRate,
+  shadowPauseMultiplier = 0,
   activePageData,
   onChangeRange,
   onChangeRepeatCount,
   onChangePlaybackRate,
+  onChangeShadowPauseMultiplier,
   onClose,
   onPlay,
 }: {
@@ -121,10 +124,12 @@ export function ListenRangeModal({
   to: AyahRef;
   repeatCount: RepeatCountOption;
   playbackRate: PlaybackRateOption;
+  shadowPauseMultiplier?: ShadowPauseMultiplier;
   activePageData?: MushafPageData | null;
   onChangeRange: (from: AyahRef, to: AyahRef) => void;
   onChangeRepeatCount: (val: RepeatCountOption) => void;
   onChangePlaybackRate: (val: PlaybackRateOption) => void;
+  onChangeShadowPauseMultiplier?: (val: ShadowPauseMultiplier) => void;
   onClose: () => void;
   onPlay: (from: AyahRef, to: AyahRef) => void;
 }) {
@@ -346,6 +351,37 @@ export function ListenRangeModal({
               ))}
             </div>
           </div>
+
+          {onChangeShadowPauseMultiplier && (
+            <div className="space-y-1.5">
+              <span className="text-[var(--ink-secondary)] font-medium block">
+                Echo
+              </span>
+              <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] overflow-hidden">
+                {(
+                  [
+                    { val: 0, label: 'Off' },
+                    { val: 1, label: '1x' },
+                    { val: 1.5, label: '1.5x' },
+                  ] as const
+                ).map(({ val, label }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => onChangeShadowPauseMultiplier(val)}
+                    className={cn(
+                      'px-2.5 py-1.5 cursor-pointer',
+                      shadowPauseMultiplier === val
+                        ? 'bg-[#236B4E] text-[#FAF8F2] font-semibold'
+                        : 'bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Live Summary */}

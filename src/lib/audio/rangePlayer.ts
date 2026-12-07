@@ -19,10 +19,32 @@ export interface AyahRef {
 
 export type RepeatCountOption = 1 | 2 | 3;
 export type PlaybackRateOption = 0.5 | 0.75 | 1 | 1.25 | 1.5;
+export type ShadowPauseMultiplier = 0 | 1 | 1.5;
+export type RangePlayerStatus = 'idle' | 'playing' | 'paused' | 'shadow_pause';
+
+export const SHADOW_PAUSE_MIN_MS = 1500;
+export const SHADOW_PAUSE_MAX_MS = 25000;
+
+export interface RangePlayerConfig {
+  repeatCount: RepeatCountOption;
+  playbackRate: PlaybackRateOption;
+  shadowPauseMultiplier: ShadowPauseMultiplier;
+}
 
 export interface ListenPrefs {
   repeatCount: RepeatCountOption;
   playbackRate: PlaybackRateOption;
+  shadowPauseMultiplier?: ShadowPauseMultiplier;
+}
+
+export function computeShadowPauseDurationMs(
+  ayahDurationMs: number,
+  multiplier: ShadowPauseMultiplier
+): number {
+  if (multiplier <= 0) return 0;
+  const safeDuration = Number.isFinite(ayahDurationMs) && ayahDurationMs > 0 ? ayahDurationMs : 0;
+  const scaled = Math.round(safeDuration * multiplier);
+  return Math.max(SHADOW_PAUSE_MIN_MS, Math.min(SHADOW_PAUSE_MAX_MS, scaled));
 }
 
 export function clampAyahRef(ref: AyahRef): AyahRef {
@@ -107,11 +129,11 @@ export function advanceRepeatOrAyah(params: {
 
 export function loadListenPrefs(): ListenPrefs {
   if (typeof window === 'undefined') {
-    return { repeatCount: 1, playbackRate: 1 };
+    return { repeatCount: 1, playbackRate: 1, shadowPauseMultiplier: 0 };
   }
   try {
     const raw = window.localStorage.getItem(LISTEN_PREFS_STORAGE_KEY);
-    if (!raw) return { repeatCount: 1, playbackRate: 1 };
+    if (!raw) return { repeatCount: 1, playbackRate: 1, shadowPauseMultiplier: 0 };
     const parsed = JSON.parse(raw) as Partial<ListenPrefs>;
     const repeatCount: RepeatCountOption =
       parsed.repeatCount === 1 || parsed.repeatCount === 2 || parsed.repeatCount === 3
@@ -125,9 +147,13 @@ export function loadListenPrefs(): ListenPrefs {
       parsed.playbackRate === 1.5
         ? parsed.playbackRate
         : 1;
-    return { repeatCount, playbackRate };
+    const shadowPauseMultiplier: ShadowPauseMultiplier =
+      parsed.shadowPauseMultiplier === 1 || parsed.shadowPauseMultiplier === 1.5
+        ? parsed.shadowPauseMultiplier
+        : 0;
+    return { repeatCount, playbackRate, shadowPauseMultiplier };
   } catch {
-    return { repeatCount: 1, playbackRate: 1 };
+    return { repeatCount: 1, playbackRate: 1, shadowPauseMultiplier: 0 };
   }
 }
 

@@ -525,9 +525,12 @@ export function MadaniMushafPageReader({
         playbackRate={rangePlayer.playbackRate}
         progressIndex={rangePlayer.progressIndex}
         totalAyahs={rangePlayer.totalAyahs}
+        playerStatus={rangePlayer.playerStatus}
+        shadowRemainingMs={rangePlayer.shadowRemainingMs}
         onPause={rangePlayer.pause}
         onResume={rangePlayer.resume}
         onStop={rangePlayer.stop}
+        onSkipShadowPause={rangePlayer.skipShadowPause}
       />
 
       {/* Isti'adha & Basmalah Pre-Recitation Status Chips */}
@@ -619,6 +622,7 @@ export function MadaniMushafPageReader({
         to={rangePlayer.to}
         repeatCount={rangePlayer.repeatCount}
         playbackRate={rangePlayer.playbackRate}
+        shadowPauseMultiplier={rangePlayer.shadowPauseMultiplier}
         activePageData={data}
         onChangeRange={(f, t) => {
           rangePlayer.setFrom(f);
@@ -626,6 +630,7 @@ export function MadaniMushafPageReader({
         }}
         onChangeRepeatCount={rangePlayer.setRepeatCount}
         onChangePlaybackRate={rangePlayer.setPlaybackRate}
+        onChangeShadowPauseMultiplier={rangePlayer.setShadowPauseMultiplier}
         onClose={rangePlayer.closeModal}
         onPlay={rangePlayer.startRange}
       />

@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import {
   advanceRepeatOrAyah,
   clampRangeToValid,
+  computeShadowPauseDurationMs,
   countAyahsInRange,
   isAyahLessOrEqual,
   loadListenPrefs,
@@ -13,7 +14,9 @@ import {
   saveListenPrefs,
   type AyahRef,
   type PlaybackRateOption,
+  type RangePlayerStatus,
   type RepeatCountOption,
+  type ShadowPauseMultiplier,
 } from '@/lib/audio/rangePlayer';
 import type { MushafPageData } from '@/lib/quran/mushafLoader';
 import { useAudioStore } from '@/store/audioStore';
@@ -44,42 +47,94 @@ export function useQuranRangePlayer({
   const [currentRepeat, setCurrentRepeat] = useState(1);
   const [repeatCount, setRepeatCountState] = useState<RepeatCountOption>(1);
   const [playbackRate, setPlaybackRateState] = useState<PlaybackRateOption>(1);
+  const [shadowPauseMultiplier, setShadowPauseMultiplierState] =
+    useState<ShadowPauseMultiplier>(0);
+  const [playerStatus, setPlayerStatus] = useState<RangePlayerStatus>('idle');
+  const [shadowRemainingMs, setShadowRemainingMs] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const preloadedNextReadyRef = useRef(false);
   const failoverStatusRef = useRef('primary');
   const sessionRef = useRef(0);
+  const shadowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shadowIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pendingShadowStepRef = useRef<{
+    current: AyahRef;
+    currentRepeat: number;
+    activeSession: number;
+  } | null>(null);
 
   // Refs for latest state inside audio event listeners
-  const stateRef = useRef({ from, to, current, currentRepeat, repeatCount, playbackRate });
-  stateRef.current = { from, to, current, currentRepeat, repeatCount, playbackRate };
+  const stateRef = useRef({
+    from,
+    to,
+    current,
+    currentRepeat,
+    repeatCount,
+    playbackRate,
+    shadowPauseMultiplier,
+  });
+  stateRef.current = {
+    from,
+    to,
+    current,
+    currentRepeat,
+    repeatCount,
+    playbackRate,
+    shadowPauseMultiplier,
+  };
 
   useEffect(() => {
     const prefs = loadListenPrefs();
     setRepeatCountState(prefs.repeatCount);
     setPlaybackRateState(prefs.playbackRate);
+    setShadowPauseMultiplierState(prefs.shadowPauseMultiplier ?? 0);
   }, []);
 
-  const setRepeatCount = useCallback(
-    (val: RepeatCountOption) => {
-      setRepeatCountState(val);
-      saveListenPrefs({ repeatCount: val, playbackRate: stateRef.current.playbackRate });
-    },
-    []
-  );
+  const clearShadowTimers = useCallback(() => {
+    if (shadowTimerRef.current) {
+      clearTimeout(shadowTimerRef.current);
+      shadowTimerRef.current = null;
+    }
+    if (shadowIntervalRef.current) {
+      clearInterval(shadowIntervalRef.current);
+      shadowIntervalRef.current = null;
+    }
+    pendingShadowStepRef.current = null;
+    setShadowRemainingMs(0);
+  }, []);
 
-  const setPlaybackRate = useCallback(
-    (val: PlaybackRateOption) => {
-      setPlaybackRateState(val);
-      saveListenPrefs({ repeatCount: stateRef.current.repeatCount, playbackRate: val });
-      if (audioRef.current) {
-        audioRef.current.defaultPlaybackRate = val;
-        audioRef.current.playbackRate = val;
-      }
-    },
-    []
-  );
+  const setRepeatCount = useCallback((val: RepeatCountOption) => {
+    setRepeatCountState(val);
+    saveListenPrefs({
+      repeatCount: val,
+      playbackRate: stateRef.current.playbackRate,
+      shadowPauseMultiplier: stateRef.current.shadowPauseMultiplier,
+    });
+  }, []);
+
+  const setPlaybackRate = useCallback((val: PlaybackRateOption) => {
+    setPlaybackRateState(val);
+    saveListenPrefs({
+      repeatCount: stateRef.current.repeatCount,
+      playbackRate: val,
+      shadowPauseMultiplier: stateRef.current.shadowPauseMultiplier,
+    });
+    if (audioRef.current) {
+      audioRef.current.defaultPlaybackRate = val;
+      audioRef.current.playbackRate = val;
+    }
+  }, []);
+
+  const setShadowPauseMultiplier = useCallback((val: ShadowPauseMultiplier) => {
+    setShadowPauseMultiplierState(val);
+    saveListenPrefs({
+      repeatCount: stateRef.current.repeatCount,
+      playbackRate: stateRef.current.playbackRate,
+      shadowPauseMultiplier: val,
+    });
+  }, []);
 
   const publishTelemetry = useCallback(
     (active: boolean, cur: AyahRef, curRepeat: number) => {
@@ -100,6 +155,7 @@ export function useQuranRangePlayer({
 
   const stop = useCallback(() => {
     sessionRef.current += 1;
+    clearShadowTimers();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -109,8 +165,9 @@ export function useQuranRangePlayer({
     preloadedNextReadyRef.current = false;
     setIsPlaying(false);
     setIsPaused(false);
+    setPlayerStatus('idle');
     publishTelemetry(false, stateRef.current.current, 1);
-  }, [publishTelemetry]);
+  }, [clearShadowTimers, publishTelemetry]);
 
   // Mutual exclusion: stop range playback if mic recitation starts
   useEffect(() => {
@@ -187,6 +244,41 @@ export function useQuranRangePlayer({
             toast.success('Finished listening to selected range');
             return;
           }
+
+          const mult = stateRef.current.shadowPauseMultiplier;
+          if (mult > 0) {
+            const rawDurationMs =
+              Number.isFinite(audio.duration) && audio.duration > 0
+                ? (audio.duration * 1000) / Math.max(0.5, stateRef.current.playbackRate)
+                : 3000;
+            const pauseMs = computeShadowPauseDurationMs(rawDurationMs, mult);
+            const deadlineMs = Date.now() + pauseMs;
+            clearShadowTimers();
+            pendingShadowStepRef.current = {
+              current: step.current,
+              currentRepeat: step.currentRepeat,
+              activeSession,
+            };
+            setPlayerStatus('shadow_pause');
+            setShadowRemainingMs(pauseMs);
+
+            shadowIntervalRef.current = setInterval(() => {
+              const rem = Math.max(0, deadlineMs - Date.now());
+              setShadowRemainingMs(rem);
+            }, 100);
+
+            shadowTimerRef.current = setTimeout(() => {
+              const pending = pendingShadowStepRef.current;
+              clearShadowTimers();
+              if (!pending || sessionRef.current !== pending.activeSession) return;
+              setPlayerStatus('playing');
+              setCurrent(pending.current);
+              setCurrentRepeat(pending.currentRepeat);
+              void playAyahAt(pending.current, pending.currentRepeat, pending.activeSession);
+            }, pauseMs);
+            return;
+          }
+
           setCurrent(step.current);
           setCurrentRepeat(step.currentRepeat);
           void playAyahAt(step.current, step.currentRepeat, activeSession);
@@ -198,12 +290,14 @@ export function useQuranRangePlayer({
             if (sessionRef.current !== activeSession) return;
             setIsPlaying(true);
             setIsPaused(false);
+            setPlayerStatus('playing');
             publishTelemetry(true, target, repeatIdx);
           })
           .catch(() => {
             if (sessionRef.current !== activeSession) return;
             setIsPlaying(true);
             setIsPaused(true);
+            setPlayerStatus('paused');
             publishTelemetry(true, target, repeatIdx);
           });
       };
@@ -257,9 +351,11 @@ export function useQuranRangePlayer({
   );
 
   const pause = useCallback(() => {
+    clearShadowTimers();
     audioRef.current?.pause();
     setIsPaused(true);
-  }, []);
+    setPlayerStatus('paused');
+  }, [clearShadowTimers]);
 
   const resume = useCallback(() => {
     unlockAudioSync();
@@ -268,9 +364,25 @@ export function useQuranRangePlayer({
     audio.playbackRate = stateRef.current.playbackRate;
     audio
       .play()
-      .then(() => setIsPaused(false))
-      .catch(() => setIsPaused(true));
+      .then(() => {
+        setIsPaused(false);
+        setPlayerStatus('playing');
+      })
+      .catch(() => {
+        setIsPaused(true);
+        setPlayerStatus('paused');
+      });
   }, []);
+
+  const skipShadowPause = useCallback(() => {
+    const pending = pendingShadowStepRef.current;
+    clearShadowTimers();
+    if (!pending || sessionRef.current !== pending.activeSession) return;
+    setPlayerStatus('playing');
+    setCurrent(pending.current);
+    setCurrentRepeat(pending.currentRepeat);
+    void playAyahAt(pending.current, pending.currentRepeat, pending.activeSession);
+  }, [clearShadowTimers, playAyahAt]);
 
   const openModal = useCallback(
     (prefillFrom?: AyahRef, prefillTo?: AyahRef) => {
@@ -306,18 +418,23 @@ export function useQuranRangePlayer({
     isOpen,
     isPlaying,
     isPaused,
+    playerStatus,
+    shadowRemainingMs,
     from,
     to,
     current,
     currentRepeat,
     repeatCount,
     playbackRate,
+    shadowPauseMultiplier,
     progressIndex,
     totalAyahs,
     setFrom,
     setTo,
     setRepeatCount,
     setPlaybackRate,
+    setShadowPauseMultiplier,
+    skipShadowPause,
     openModal,
     closeModal,
     startRange,
