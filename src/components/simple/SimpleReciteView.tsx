@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight, Shuffle, GitFork } from 'lucide-react';
+import { Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag, Palette, FastForward, PanelRight, Shuffle, GitFork, Moon } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
@@ -26,6 +26,7 @@ import { SimpleWelcomeCard } from '@/components/simple/SimpleWelcomeCard';
 import { SimpleMicDock } from '@/components/simple/SimpleMicDock';
 import { ApplePencilCanvas } from '@/components/ipad/ApplePencilCanvas';
 import { IosSafariInstallBanner } from '@/components/ipad/IosSafariInstallBanner';
+import { TarawihModeView } from '@/components/recitation/TarawihModeView';
 import { fetchSurah } from '@/lib/api/quran';
 import {
   HIFZ_SURAH_CATALOG,
@@ -125,6 +126,7 @@ export function SimpleReciteView({
   const [micLevel, setMicLevel] = useState(0);
   const [tappedWordIdx, setTappedWordIdx] = useState<number | null>(null);
   const [ipadSidePanelOpen, setIpadSidePanelOpen] = useState(false);
+  const [tarawihModeOpen, setTarawihModeOpen] = useState(false);
   const [spotTestActive, setSpotTestActive] = useState(false);
   const [twinDrillOpen, setTwinDrillOpen] = useState(false);
   const [twinDrillIdx, setTwinDrillIdx] = useState(1);
@@ -801,6 +803,10 @@ export function SimpleReciteView({
     [selfPlaybackTimeline, replayTimeMs]
   );
 
+  if (tarawihModeOpen) {
+    return <TarawihModeView onExit={() => setTarawihModeOpen(false)} />;
+  }
+
   return (
     <div className="min-h-[calc(100dvh-3rem)] flex flex-col justify-between max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
       <MistakeAlertOverlay />
@@ -974,6 +980,15 @@ export function SimpleReciteView({
           >
             <GitFork className="w-3.5 h-3.5" />
             <span>Twin-Verse Drill</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTarawihModeOpen(true)}
+            className="px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)] hover:text-[#236B4E] cursor-pointer"
+          >
+            <Moon className="w-3.5 h-3.5" />
+            <span>Tarawih</span>
           </button>
 
           <button
