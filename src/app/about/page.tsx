@@ -148,9 +148,36 @@ export default function AboutPage() {
         </div>
       </section>
 
+      {/* Methodology & Adab al-Quran */}
+      <section className="border border-[#236B4E]/30 bg-[#236B4E]/5 rounded-[8px] p-6 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
+            Methodology &amp; Adab al-Quran
+          </h2>
+          <Link
+            href="/legal"
+            className="text-xs font-medium text-[#236B4E] hover:underline inline-flex items-center gap-1"
+          >
+            <span>Privacy, Terms &amp; Attributions</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+        <p className="text-xs sm:text-sm text-[var(--ink-secondary)] leading-relaxed">
+          Mushaf text follows the <strong>Hafs &apos;an &apos;Asim</strong> Uthmani script with
+          vetted translations (Sahih International). Microphone audio is used strictly for
+          self-study alignment and never sold or permanently stored—built to support, never
+          replace, direct <em>Talaqqi</em> with a qualified teacher.
+        </p>
+      </section>
+
       {/* Feedback & Footer */}
       <section className="border-t border-[var(--border-hairline)] pt-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--ink-secondary)]">
-        <p>Have an idea or spotted an issue? Share feedback directly with the developer.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p>Have an idea or spotted an issue? Share feedback directly with the developer.</p>
+          <Link href="/legal" className="text-[#236B4E] hover:underline">
+            Privacy, Terms &amp; Attributions
+          </Link>
+        </div>
         <AboutFeedbackTrigger />
       </section>
     </div>

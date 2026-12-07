@@ -1471,6 +1471,13 @@ export function SimpleReciteView({
             About
           </Link>
           <span>·</span>
+          <Link
+            href="/legal"
+            className="hover:text-[var(--ink-primary)] py-1 transition-colors"
+          >
+            Privacy &amp; Terms
+          </Link>
+          <span>·</span>
           <button
             type="button"
             onClick={() => setBugModalOpen(true)}
