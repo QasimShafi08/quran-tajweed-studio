@@ -130,6 +130,9 @@
     "src/lib/api/tafsirService.ts",
     "src/lib/stores/mushafStudyStore.ts",
     "src/lib/__tests__/spotTestAndMutashabihat.test.ts",
-    "src/lib/__tests__/mushafStudyExperience.test.ts"
+    "src/lib/study/khatmahPlanner.ts",
+    "src/lib/mushaf/verseCardRenderer.ts",
+    "src/lib/__tests__/mushafStudyExperience.test.ts",
+    "src/lib/__tests__/khatmahAndVerseCard.test.ts"
   ]
 }

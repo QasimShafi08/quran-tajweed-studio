@@ -21,6 +21,8 @@ import {
 } from '@/lib/quran/mushafHydration';
 import { WordMistakePopover } from './WordMistakePopover';
 import { AyahStudySheet, type AyahStudyTarget } from './AyahStudySheet';
+import { KhatmahProgressBar } from './KhatmahProgressBar';
+import { PageNavigatorDrawer } from './PageNavigatorDrawer';
 import {
   MUSHAF_THEME_STYLES,
   loadMushafTheme,
@@ -216,6 +218,7 @@ export function MadaniMushafPageReader({
   const [dismissedSwitchKeys, setDismissedSwitchKeys] = useState<Set<string>>(() => new Set());
   const [selectedMistakeWord, setSelectedMistakeWord] = useState<HydratedMushafWord | null>(null);
   const [studyTarget, setStudyTarget] = useState<AyahStudyTarget | null>(null);
+  const [navigatorOpen, setNavigatorOpen] = useState(false);
   const [mushafTheme, setMushafTheme] = useState<MushafTheme>(() => loadMushafTheme('recite'));
   const transcriptCutIndexRef = useRef<number>(0);
 
@@ -455,6 +458,12 @@ export function MadaniMushafPageReader({
 
   return (
     <div className="space-y-3">
+      <KhatmahProgressBar
+        currentPage={data.pageNumber}
+        onAdvancePage={(nextPg) => onNavigatePageSilent?.(nextPg)}
+        onOpenNavigator={() => setNavigatorOpen(true)}
+      />
+
       {/* Mode, Hifz Masking, Hint & Smart Repeat Toolbar */}
       <div
         dir="ltr"
@@ -648,6 +657,14 @@ export function MadaniMushafPageReader({
           });
         }}
         onClose={() => setStudyTarget(null)}
+      />
+
+      <PageNavigatorDrawer
+        open={navigatorOpen}
+        currentPage={data.pageNumber}
+        currentSurahName={data.headerSurahName}
+        onSelectPage={(pg) => onNavigatePageSilent?.(pg)}
+        onClose={() => setNavigatorOpen(false)}
       />
 
       <WordMistakePopover

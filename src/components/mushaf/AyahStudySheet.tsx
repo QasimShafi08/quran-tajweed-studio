@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bookmark, BookOpen, Volume2, X } from 'lucide-react';
+import { Bookmark, BookOpen, Share2, Volume2, X } from 'lucide-react';
 import type { MushafWord } from '../../lib/quran/mushafLoader';
 import {
   fetchAyahTafsirAndTranslation,
@@ -12,6 +12,11 @@ import {
   type WordMorphologyAnalysis,
 } from '../../lib/arabic/morphologyService';
 import { useMushafStudyStore } from '../../lib/stores/mushafStudyStore';
+import {
+  shareOrDownloadVerseCard,
+  type VerseCardStyleId,
+} from '../../lib/mushaf/verseCardRenderer';
+import { resolveSurahMeta } from '../../lib/hifz/hifzReviewEngine';
 
 export interface AyahStudyTarget {
   surah: number;
@@ -37,6 +42,8 @@ export function AyahStudySheet({
   const [wordMorphs, setWordMorphs] = useState<
     Array<{ word: string; analysis: WordMorphologyAnalysis }>
   >([]);
+  const [cardStyle, setCardStyle] = useState<VerseCardStyleId>('sepia');
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   const bookmarks = useMushafStudyStore((s) => s.bookmarks);
   const notes = useMushafStudyStore((s) => s.notes);
@@ -204,6 +211,60 @@ export function AyahStudySheet({
             placeholder="Write a reflection or memorization cue for this ayah..."
             className="w-full p-2.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs"
           />
+        </div>
+
+        {/* Shareable Verse Card Generator */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+          <div className="inline-flex rounded-[4px] border border-[var(--border-hairline)] overflow-hidden">
+            {(
+              [
+                { id: 'sepia', label: 'Sepia' },
+                { id: 'emerald_dark', label: 'Emerald Dark' },
+                { id: 'ivory', label: 'Ivory' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setCardStyle(opt.id)}
+                className={`px-2 py-1 text-[10px] cursor-pointer ${
+                  cardStyle === opt.id
+                    ? 'bg-[#B57C24] text-[#FAF8F2] font-semibold'
+                    : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const arabicText = target.words.map((w) => w.plainText || w.text).join(' ');
+              const meta = resolveSurahMeta(target.surah);
+              const res = await shareOrDownloadVerseCard({
+                arabicText,
+                translationText: studyContent?.translationText ?? '',
+                surahName: meta.englishName,
+                surahNumber: target.surah,
+                ayahNumber: target.ayah,
+                style: cardStyle,
+              });
+              setShareFeedback(
+                res === 'shared'
+                  ? 'Shared verse card'
+                  : res === 'downloaded'
+                    ? 'Downloaded PNG card'
+                    : 'Canvas unavailable'
+              );
+              setTimeout(() => setShareFeedback(null), 2200);
+            }}
+            className="px-3 py-1.5 rounded-[4px] border border-[#236B4E]/50 bg-[#236B4E]/15 text-[#236B4E] inline-flex items-center gap-1.5 font-medium cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>{shareFeedback ?? 'Share Verse Card'}</span>
+          </button>
         </div>
       </div>
     </div>
