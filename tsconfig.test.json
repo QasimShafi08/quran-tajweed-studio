@@ -3,6 +3,7 @@
     "target": "ES2020",
     "module": "commonjs",
     "moduleResolution": "node",
+    "jsx": "react-jsx",
     "esModuleInterop": true,
     "strict": true,
     "skipLibCheck": true,
@@ -72,11 +73,17 @@
     "src/lib/ui/uiMode.ts",
     "src/lib/ui/simpleHideWords.ts",
     "src/lib/ui/simpleDiagnostics.ts",
+    "src/config/brand.ts",
+    "src/lib/utils.ts",
+    "src/components/simple/SimpleBugReportModal.tsx",
+    "src/components/about/AboutFeedbackTrigger.tsx",
+    "src/app/about/page.tsx",
     "src/lib/__tests__/tilawaEngine.test.ts",
     "src/lib/__tests__/devAuth.test.ts",
     "src/lib/__tests__/serverComputeClient.test.ts",
     "src/lib/__tests__/uiMode.test.ts",
     "src/lib/__tests__/simpleHideWords.test.ts",
-    "src/lib/__tests__/simpleDiagnostics.test.ts"
+    "src/lib/__tests__/simpleDiagnostics.test.ts",
+    "src/lib/__tests__/aboutPage.test.tsx"
   ]
 }

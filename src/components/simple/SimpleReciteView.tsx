@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
@@ -8,6 +9,7 @@ import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHide
 import { type SimpleReadinessSnapshot } from '@/lib/ui/simpleDiagnostics';
 import { SimpleReadyCheck } from '@/components/simple/SimpleReadyCheck';
 import { SimpleBugReportModal } from '@/components/simple/SimpleBugReportModal';
+import { SimpleWelcomeCard } from '@/components/simple/SimpleWelcomeCard';
 import { fetchSurah } from '@/lib/api/quran';
 import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
@@ -440,6 +442,8 @@ export function SimpleReciteView({
 
       {/* Center-Stage Uthmani Mushaf */}
       <div className="flex-1 flex flex-col justify-center space-y-6 py-4">
+        <SimpleWelcomeCard />
+
         {loadingSurah ? (
           <div className="text-center text-sm text-[var(--ink-muted)] py-16">
             Loading Surah {surahMeta.englishName}...
@@ -604,14 +608,23 @@ export function SimpleReciteView({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setBugModalOpen(true)}
-          className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 py-1 transition-colors cursor-pointer"
-        >
-          <Flag className="w-3 h-3" />
-          <span>Report a problem</span>
-        </button>
+        <div className="flex items-center gap-4 text-xs text-[var(--ink-muted)]">
+          <Link
+            href="/about"
+            className="hover:text-[var(--ink-primary)] py-1 transition-colors"
+          >
+            About
+          </Link>
+          <span>·</span>
+          <button
+            type="button"
+            onClick={() => setBugModalOpen(true)}
+            className="hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 py-1 transition-colors cursor-pointer"
+          >
+            <Flag className="w-3 h-3" />
+            <span>Report a problem</span>
+          </button>
+        </div>
       </div>
 
       <SimpleBugReportModal

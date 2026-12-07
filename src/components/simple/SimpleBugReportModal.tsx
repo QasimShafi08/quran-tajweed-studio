@@ -7,8 +7,8 @@ import {
   getRecentDiagnosticLogs,
   type BugReportCategory,
   type SimpleReadinessSnapshot,
-} from '@/lib/ui/simpleDiagnostics';
-import { cn } from '@/lib/utils';
+} from '../../lib/ui/simpleDiagnostics';
+import { cn } from '../../lib/utils';
 
 export function SimpleBugReportModal({
   open,
