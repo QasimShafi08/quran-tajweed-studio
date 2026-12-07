@@ -5,6 +5,7 @@
   "scripts": {
     "predev": "node scripts/copy-ort-wasm.mjs",
     "dev": "next dev",
+    "dev:mac": "bash scripts/dev-mac.sh",
     "prebuild": "node scripts/copy-ort-wasm.mjs",
     "build": "next build",
     "start": "next start",

@@ -28,6 +28,7 @@ import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { useEngineConfig, type EngineToggleKey } from '@/context/EngineConfigContext';
 import { crossReferenceEnginePredictions } from '@/lib/engineCrossReference';
+import { checkServerHealth } from '@/lib/api/serverComputeClient';
 import { cn } from '@/lib/utils';
 
 const STAGE_LABELS: Array<{ key: PipelineStageKey; label: string }> = [
@@ -68,6 +69,7 @@ export function DevTelemetryDrawer() {
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [checkingPasscode, setCheckingPasscode] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [serverAccelerator, setServerAccelerator] = useState<string | null>(null);
   const { toggles, toggleEngine } = useEngineConfig();
   const crossRef = crossReferenceEnginePredictions(
     [
@@ -100,6 +102,14 @@ export function DevTelemetryDrawer() {
       })
       .catch(() => {
         if (active) setXrayUnlocked(false);
+      });
+    checkServerHealth()
+      .then((health) => {
+        if (!active) return;
+        setServerAccelerator(health?.accelerator ?? health?.device ?? null);
+      })
+      .catch(() => {
+        if (active) setServerAccelerator(null);
       });
     const id = setInterval(() => setNowMs(Date.now()), 250);
     return () => {
@@ -473,6 +483,13 @@ export function DevTelemetryDrawer() {
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded-[2px] bg-[#236B4E]/20 text-[#6EE7B7]">
                 {crossRef.summaryLabel}
+                {serverAccelerator
+                  ? ` · Server: ${
+                      serverAccelerator === 'mps'
+                        ? 'Apple Metal (MPS)'
+                        : serverAccelerator.toUpperCase()
+                    }`
+                  : ''}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">

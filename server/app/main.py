@@ -42,8 +42,13 @@ ENABLE_QARI_ALIGNER = os.getenv("ENABLE_QARI_ALIGNER", "true").lower() == "true"
 SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+DEVICE_PREFERENCE = os.getenv("DEVICE", "auto").strip().lower()
+
+
 def detect_compute_device() -> str:
-    """Auto-detects CUDA -> MPS -> CPU without hard-requiring PyTorch at import time."""
+    """Auto-detects CUDA -> MPS -> CPU (or honors explicit DEVICE override)."""
+    if DEVICE_PREFERENCE in ("cuda", "mps", "cpu"):
+        return DEVICE_PREFERENCE
     try:
         import torch  # type: ignore
 
@@ -74,6 +79,8 @@ class ModelLifecycleManager:
 
     def __init__(self) -> None:
         self.device: str = detect_compute_device()
+        self.whisper_device: str = "cuda" if self.device == "cuda" else "cpu"
+        self.whisper_compute_type: str = "float16" if self.device == "cuda" else "int8"
         self.neural_model_name: str = "hkhan0327/faster-whisper-base-ar-quran"
         self.sifat_model_name: str = "obadx/muaalem-model-v3_2"
         self.waqf_model_name: str = "obadx/recitation-segmenter-v2"
@@ -267,6 +274,9 @@ async def get_health() -> dict[str, Any]:
         "status": "ok",
         "uptimeSec": round(time.monotonic() - START_TIME, 2),
         "device": runtime.lifecycle.device,
+        "accelerator": runtime.lifecycle.device,
+        "whisperDevice": runtime.lifecycle.whisper_device,
+        "whisperComputeType": runtime.lifecycle.whisper_compute_type,
         "torchDtype": runtime.lifecycle.torch_dtype,
         "cudaMemoryFraction": CUDA_MEMORY_FRACTION,
         "vramFractionApplied": runtime.lifecycle.vram_fraction_applied,

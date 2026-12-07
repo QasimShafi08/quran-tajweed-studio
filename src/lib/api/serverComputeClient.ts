@@ -18,6 +18,7 @@ export interface ServerHealthStatus {
   status: string;
   uptimeSec: number;
   device: 'cuda' | 'mps' | 'cpu' | string;
+  accelerator?: 'cuda' | 'mps' | 'cpu' | string;
   neuralModel?: { id: string; loaded: boolean; mode: string };
   postgresConnected?: boolean;
   redisConnected?: boolean;
