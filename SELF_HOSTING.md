@@ -63,3 +63,9 @@ docker compose ps
 # Check API health & compute device (cuda / mps / cpu)
 curl -fsS https://$DOMAIN/api/v1/health
 ```
+
+---
+
+## Licensing Notice (`Quran-Lab NPL-1.3`)
+
+The server-side classical Tajweed oracle (`Quran-Lab/quran-g2p` & `Quran-Lab/quran-p2g`) and `obadx/muaalem-model-v3_2` are licensed under the **Quran-Lab No-Profit License (`NPL-1.3`)**, which permits non-commercial and free public educational use. Ensure your self-hosted deployment complies with `NPL-1.3` terms.

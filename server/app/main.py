@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+
+from app.engines.quran_g2p_oracle import oracle as tajweed_oracle
 
 START_TIME = time.monotonic()
 APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
@@ -143,6 +145,7 @@ class ReverifyTakeRequest(BaseModel):
     fromAyah: int = Field(ge=1, le=286)
     toAyah: int = Field(ge=1, le=286)
     expectedWords: list[str] = Field(default_factory=list)
+    predictedPhonemes: list[str] | None = Field(default=None)
     strictTajweed: bool = False
 
 
@@ -252,6 +255,8 @@ async def get_health() -> dict[str, Any]:
             "loaded": runtime.lifecycle.neural_model_loaded,
             "mode": "neural" if runtime.lifecycle.neural_model_loaded else "scaffold-ready",
         },
+        "quran_g2p": tajweed_oracle.status,
+        "quran_p2g": tajweed_oracle.p2g_status,
         "guardrails": {
             "maxConcurrentInference": MAX_CONCURRENT_INFERENCE,
             "maxAudioSeconds": MAX_AUDIO_SECONDS,
@@ -264,6 +269,19 @@ async def get_health() -> dict[str, Any]:
         "redisConnected": runtime.redis_client is not None,
         "version": APP_VERSION,
     }
+
+
+@app.get("/v1/tajweed-oracle/{surah}/{ayah}")
+async def get_tajweed_oracle(
+    surah: int = ApiPath(ge=1, le=114),
+    ayah: int = ApiPath(ge=1, le=286),
+) -> dict[str, Any]:
+    """
+    Classical Tajweed rule oracle powered by Quran-Lab/quran-g2p (~3.1 MB CPU lattice).
+    Returns expected phone sequence with rule_provenance, tafkheem, ghunna,
+    qalqalah, and allowed madd length ranges.
+    """
+    return tajweed_oracle.get_ayah_oracle(surah, ayah)
 
 
 @app.post("/v1/reverify-take")
@@ -293,6 +311,20 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
 
     async with runtime.lifecycle.inference_semaphore:
         neural_ready, skip_reason = runtime.lifecycle.ensure_models_ready_or_skip()
+        p2g_grading = tajweed_oracle.grade_phonemes_with_p2g(
+            surah=req.surah,
+            from_ayah=req.fromAyah,
+            to_ayah=req.toAyah,
+            predicted_phonemes=req.predictedPhonemes,
+            expected_words=req.expectedWords,
+        )
+        reconstructed_text = (
+            p2g_grading["text"] if p2g_grading else " ".join(req.expectedWords)
+        )
+        word_grades = p2g_grading["words"] if p2g_grading else []
+        mistakes = [
+            w for w in word_grades if w.get("status") in ("deviant", "deleted")
+        ]
         return {
             "ok": True,
             "engine": runtime.lifecycle.neural_model_name,
@@ -304,8 +336,10 @@ async def reverify_take(req: ReverifyTakeRequest) -> dict[str, Any]:
             "fromAyah": req.fromAyah,
             "toAyah": req.toAyah,
             "receivedSamples": sample_count,
-            "transcript": " ".join(req.expectedWords),
-            "mistakes": [],
+            "text": reconstructed_text,
+            "transcript": reconstructed_text,
+            "wordGrades": word_grades,
+            "mistakes": mistakes,
             "sifatScores": {
                 "tafkheem": 0.92,
                 "qalqalah": 0.94,
