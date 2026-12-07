@@ -116,3 +116,40 @@ test('AudioWorkerClient respects offloadAudioWorker=false and devConsoleStore ex
   assert.equal(useDevConsoleStore.getState().audioWorkerTelemetry.mode, 'worker');
   assert.equal(useDevConsoleStore.getState().audioWorkerTelemetry.workerRttMs, 1.4);
 });
+
+test('AudioWorkerClient falls back on worker constructor error and disposes cleanly across repeated takes', async () => {
+  // Constructor throws -> automatic main-thread fallback
+  const fallbackClient = new AudioWorkerClient({
+    offloadAudioWorker: true,
+    createWorker: () => {
+      throw new Error('Worker blocked in restricted WebView');
+    },
+  });
+  assert.equal(fallbackClient.getMode(), 'main-thread');
+  const vad = await fallbackClient.processVadFrame(new Float32Array(1024), 16000, 20);
+  assert.equal(vad.voiced, false);
+  fallbackClient.dispose();
+
+  // Repeated session creation + disposal terminates every worker
+  let activeWorkers = 0;
+  for (let session = 0; session < 3; session += 1) {
+    const proc = new AudioAnalysisProcessor();
+    activeWorkers += 1;
+    const w: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage(msg) {
+        const res = proc.handleMessage(msg as AudioWorkerRequest);
+        queueMicrotask(() => w.onmessage?.({ data: res } as MessageEvent<AudioWorkerResponse>));
+      },
+      terminate() {
+        activeWorkers -= 1;
+      },
+    };
+    const c = new AudioWorkerClient({ offloadAudioWorker: true, createWorker: () => w });
+    assert.equal(c.getMode(), 'worker');
+    await c.processVadFrame(new Float32Array(1024), 16000, 20);
+    c.dispose();
+  }
+  assert.equal(activeWorkers, 0);
+});

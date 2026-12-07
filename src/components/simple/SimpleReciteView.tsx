@@ -79,7 +79,10 @@ import {
   findActiveTimelineWordKey,
   type RecordedWordSpan,
 } from '@/lib/audio/recitationRecorder';
-import { registerDefaultAudioWorkerFactory } from '@/lib/audio/audioWorkerClient';
+import {
+  AudioWorkerClient,
+  registerDefaultAudioWorkerFactory,
+} from '@/lib/audio/audioWorkerClient';
 import { createDefaultAudioWorker } from '@/lib/audio/createAudioWorker';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
@@ -177,6 +180,7 @@ export function SimpleReciteView({
   const maqamWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mistakeAlertRef = useRef<MistakeAlertController | null>(null);
   const selfRecorderRef = useRef<RecitationSelfRecorder | null>(null);
+  const audioWorkerRef = useRef<AudioWorkerClient | null>(null);
   const selfAudioRef = useRef<HTMLAudioElement | null>(null);
   const replayRafRef = useRef<number | null>(null);
   const prevMistakeCountRef = useRef<number>(0);
@@ -259,6 +263,8 @@ export function SimpleReciteView({
   }, []);
 
   const stopAudioCleanup = useCallback(() => {
+    audioWorkerRef.current?.dispose();
+    audioWorkerRef.current = null;
     if (maqamWatchdogRef.current) {
       clearTimeout(maqamWatchdogRef.current);
       maqamWatchdogRef.current = null;
@@ -691,6 +697,17 @@ export function SimpleReciteView({
       analyser.fftSize = 512;
       const proc = ctx.createScriptProcessor(2048, 1, 1);
 
+      audioWorkerRef.current?.dispose();
+      const offloadAudioWorker =
+        useDevConsoleStore.getState().abDebugToggles.offloadAudioWorker;
+      const workerClient = new AudioWorkerClient({
+        offloadAudioWorker,
+        onTelemetry: (tele) => {
+          useDevConsoleStore.getState().pulseAudioWorkerTelemetry(tele);
+        },
+      });
+      audioWorkerRef.current = workerClient;
+
       const timeData = new Float32Array(analyser.fftSize);
       const updateLevel = () => {
         if (!analyserRef.current) return;
@@ -716,6 +733,21 @@ export function SimpleReciteView({
         }
         const pcm16k = downsampleMonoPCM(input, ctx.sampleRate, 16000);
         pcmChunksRef.current.push(pcm16k);
+        if (audioWorkerRef.current) {
+          const elapsedMs = Math.max(0, Date.now() - recStartMsRef.current);
+          const vadCopy = new Float32Array(pcm16k);
+          void audioWorkerRef.current
+            .processVadFrame(vadCopy, 16000, elapsedMs)
+            .then((vadRes) => {
+              useDevConsoleStore.getState().pulseVadTelemetry({
+                currentRms: vadRes.rms,
+                noiseFloor: vadRes.noiseFloor,
+                netVoicedSec: vadRes.netVoicedSec,
+                elapsedWallSec: Number((elapsedMs / 1000).toFixed(2)),
+              });
+            })
+            .catch(() => {});
+        }
         batcherRef.current.push(pcm16k, (readyBatch) => {
           if (tilawaSessionRef.current) {
             void tilawaSessionRef.current.pushAudio(readyBatch, 16000).catch(() => {});
