@@ -71,10 +71,12 @@
     "src/lib/api/serverComputeClient.ts",
     "src/lib/ui/uiMode.ts",
     "src/lib/ui/simpleHideWords.ts",
+    "src/lib/ui/simpleDiagnostics.ts",
     "src/lib/__tests__/tilawaEngine.test.ts",
     "src/lib/__tests__/devAuth.test.ts",
     "src/lib/__tests__/serverComputeClient.test.ts",
     "src/lib/__tests__/uiMode.test.ts",
-    "src/lib/__tests__/simpleHideWords.test.ts"
+    "src/lib/__tests__/simpleHideWords.test.ts",
+    "src/lib/__tests__/simpleDiagnostics.test.ts"
   ]
 }

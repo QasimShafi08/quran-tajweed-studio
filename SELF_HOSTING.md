@@ -31,6 +31,8 @@ cp .env.example .env
 ```
 
 > **Note (`sdk.quranlab.ai`):** Add your live `https://$DOMAIN` origin in your dashboard at `https://sdk.quranlab.ai` so TajweedFormer V4 initializes cleanly on your custom domain without `needs_connection`.
+>
+> **Optional (`GITHUB_BUG_TOKEN`):** To let visitors submit **Report a problem** bugs in one click without a GitHub account, set `GITHUB_BUG_TOKEN` in `.env` to a fine-grained PAT scoped solely to `QasimShafi08/quran-tajweed-studio` with **Issues: Read & write**. If unset, Simple Mode automatically opens a pre-filled GitHub issue URL instead.
 
 ### 3. Start the production stack
 

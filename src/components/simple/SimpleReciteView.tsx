@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { Mic, Square, Volume2, ArrowRight, Sparkles, CheckCircle2, Eye, EyeOff, Flag } from 'lucide-react';
 import { useUiMode } from '@/context/UiModeContext';
 import { translateTechnicalTipToPlainEnglish } from '@/lib/ui/uiMode';
 import { getSimpleWordBlurClass, isSimpleWordBlurred } from '@/lib/ui/simpleHideWords';
+import { type SimpleReadinessSnapshot } from '@/lib/ui/simpleDiagnostics';
+import { SimpleReadyCheck } from '@/components/simple/SimpleReadyCheck';
+import { SimpleBugReportModal } from '@/components/simple/SimpleBugReportModal';
 import { fetchSurah } from '@/lib/api/quran';
 import { HIFZ_SURAH_CATALOG, resolveSurahMeta } from '@/lib/hifz/hifzReviewEngine';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
@@ -44,7 +47,7 @@ export function SimpleReciteView({
   initialSurah?: number;
   initialAyah?: number;
 }) {
-  const { setUiMode } = useUiMode();
+  const { uiMode, setUiMode } = useUiMode();
   const activeReciter = useAudioStore((s) => s.activeReciter);
   const currentSurah = useAudioStore((s) => s.currentSurah);
   const currentAyah = useAudioStore((s) => s.currentAyah);
@@ -67,6 +70,17 @@ export function SimpleReciteView({
   const [takeCompleteSuccess, setTakeCompleteSuccess] = useState(false);
   const [hideWords, setHideWords] = useState(false);
   const [peekedWordIndex, setPeekedWordIndex] = useState<number | null>(null);
+  const [bugModalOpen, setBugModalOpen] = useState(false);
+  const [readinessSnapshot, setReadinessSnapshot] = useState<SimpleReadinessSnapshot>({
+    mic: 'ready',
+    micDetail: 'Checking microphone...',
+    tajweed: 'loading',
+    tajweedDetail: 'Loading Tajweed AI...',
+    wordTracker: 'loading',
+    wordTrackerDetail: 'Loading word tracker...',
+    cloudBoost: 'checking',
+    cloudBoostDetail: 'Checking Cloud AI Boost...',
+  });
 
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -390,7 +404,9 @@ export function SimpleReciteView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <SimpleReadyCheck onSnapshotChange={setReadinessSnapshot} />
+
           <button
             type="button"
             aria-pressed={hideWords}
@@ -566,7 +582,7 @@ export function SimpleReciteView({
       </div>
 
       {/* Single Bottom Action Dock */}
-      <div dir="ltr" className="flex flex-col items-center gap-2 pt-2">
+      <div dir="ltr" className="flex flex-col items-center gap-3 pt-2">
         <button
           type="button"
           onClick={handleToggleRecite}
@@ -587,7 +603,25 @@ export function SimpleReciteView({
                 : 'Start Reciting'}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setBugModalOpen(true)}
+          className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 py-1 transition-colors cursor-pointer"
+        >
+          <Flag className="w-3 h-3" />
+          <span>Report a problem</span>
+        </button>
       </div>
+
+      <SimpleBugReportModal
+        open={bugModalOpen}
+        onClose={() => setBugModalOpen(false)}
+        surah={surah}
+        ayah={fromAyah}
+        uiMode={uiMode}
+        readiness={readinessSnapshot}
+      />
     </div>
   );
 }
