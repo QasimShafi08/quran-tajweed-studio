@@ -488,7 +488,7 @@ export function SimpleReciteView({
       setIsReciting(false);
       useDevConsoleStore.getState().updateIntegrity({ isRecording: false });
       setHideWords(false);
-      clearPeekTimer();
+      clearPeek();
       setPeekedWordIndex(null);
 
       if (selfRecorderRef.current) {
