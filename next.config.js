@@ -68,6 +68,13 @@ const nextConfig = {
         }
       }
     }
+    config.ignoreWarnings = [
+      ...(config.ignoreWarnings || []),
+      {
+        module: /node_modules[\\/]onnxruntime-web/,
+        message: /Critical dependency: require function is used in a way in which dependencies cannot be statically extracted/,
+      },
+    ];
     return config;
   },
   ...(isNativeExport ? { output: 'export' } : { output: 'standalone' }),
@@ -81,6 +88,21 @@ const nextConfig = {
   ...(isNativeExport
     ? {}
     : {
+        async rewrites() {
+          const backendOrigin = (
+            process.env.BACKEND_URL ||
+            process.env.API_INTERNAL_URL ||
+            process.env.NEXT_PUBLIC_API_BASE_URL ||
+            process.env.NEXT_PUBLIC_SERVER_API_URL ||
+            'http://127.0.0.1:8000'
+          ).replace(/\/+$/, '');
+          return [
+            {
+              source: '/v1/:path*',
+              destination: `${backendOrigin}/v1/:path*`,
+            },
+          ];
+        },
         async headers() {
           return [
             {
@@ -115,7 +137,7 @@ const nextConfig = {
                     "style-src 'self' 'unsafe-inline'",
                     "img-src 'self' data: blob:",
                     "font-src 'self' data:",
-                    "media-src 'self' blob: https://everyayah.com https://audio.qurancdn.com",
+                    "media-src 'self' data: blob: https://everyayah.com https://audio.qurancdn.com",
                     "connect-src 'self' blob: ws: wss: https://web.quranlab.ai https://web2.quranlab.ai https://web-a.tajweedformer.com https://web-b.tajweedformer.com https://web-g.tajweedformer.com https://sdk.quranlab.ai https://cdn.quranlab.ai https://tilawa.dev https://api.alquran.cloud https://api.aladhan.com https://everyayah.com https://audio.qurancdn.com",
                   ].join('; '),
                 },

@@ -82,6 +82,9 @@ export const metadata: Metadata = {
     type: 'website',
   },
   appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: APP_NAME },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
 };
 
 export const viewport: Viewport = {

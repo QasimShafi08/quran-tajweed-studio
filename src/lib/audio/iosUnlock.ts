@@ -7,7 +7,16 @@ let sharedAudioElement: HTMLAudioElement | null = null;
 let sharedPreloadElement: HTMLAudioElement | null = null;
 let audioGesturePrimed = false;
 let globalUnlockInstalled = false;
+let hasObservedUserGesture = false;
 let currentActiveSessionId = 0;
+
+function canUnlockAudioNow(): boolean {
+  if (hasObservedUserGesture) return true;
+  if (typeof navigator !== 'undefined' && 'userActivation' in navigator && navigator.userActivation) {
+    return Boolean(navigator.userActivation.isActive || navigator.userActivation.hasBeenActive);
+  }
+  return !globalUnlockInstalled;
+}
 
 declare global {
   interface Window {
@@ -72,6 +81,7 @@ export function getPreloadAudioElement(): HTMLAudioElement | null {
  */
 export function unlockAudioSync(): void {
   if (typeof window === 'undefined') return;
+  if (!canUnlockAudioNow()) return;
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -129,6 +139,7 @@ export function installGlobalAudioGestureUnlock(): () => void {
   globalUnlockInstalled = true;
 
   const onFirstGesture = () => {
+    hasObservedUserGesture = true;
     unlockAudioSync();
   };
 
