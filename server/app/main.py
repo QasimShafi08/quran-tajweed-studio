@@ -19,9 +19,10 @@ import httpx
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.content_cache import BoundedTTLCache
+from app.telemetry_store import NonPiiTelemetryAggregator
 from app.engines.quran_g2p_oracle import oracle as tajweed_oracle
 from app.engines.dsp_acoustics import analyze_pcm_acoustics
 from app.engines.wav2vec2_ctc import Wav2Vec2CtcScorer
@@ -52,6 +53,7 @@ QURANCOM_CACHE_MAX_ENTRIES = max(16, int(os.getenv("QURANCOM_CACHE_MAX_ENTRIES",
 QURANCOM_DISK_CACHE_ENABLED = os.getenv("QURANCOM_DISK_CACHE_ENABLED", "true").lower() == "true"
 QURANCOM_DISK_CACHE_MAX_MB = max(1, int(os.getenv("QURANCOM_DISK_CACHE_MAX_MB", "128")))
 QURANCOM_UPSTREAM_TIMEOUT_SEC = max(1.0, min(30.0, float(os.getenv("QURANCOM_UPSTREAM_TIMEOUT_SEC", "10.0"))))
+TELEMETRY_PERSIST_PATH = os.getenv("TELEMETRY_PERSIST_PATH", "").strip()
 
 ENABLE_MUAALEM_MODEL = os.getenv("ENABLE_MUAALEM_MODEL", "true").lower() == "true"
 ENABLE_WAQF_SEGMENTER = os.getenv("ENABLE_WAQF_SEGMENTER", "true").lower() == "true"
@@ -400,38 +402,34 @@ def _enforce_rate_limit(request: Request) -> None:
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Please retry shortly.")
 
 
-class _NonPiiTelemetryAggregator:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._counters: dict[str, int] = {}
-
-    def record(self, event: str, count: int = 1) -> dict[str, Any]:
-        safe_event = re.sub(r"[^a-zA-Z0-9_.:-]", "_", event.strip())[:64]
-        if not safe_event:
-            raise HTTPException(status_code=400, detail="Invalid telemetry event name.")
-        with self._lock:
-            self._counters[safe_event] = self._counters.get(safe_event, 0) + max(1, count)
-            total = sum(self._counters.values())
-            snapshot = dict(self._counters)
-        return {"ok": True, "event": safe_event, "totalEvents": total, "counters": snapshot}
-
-    def snapshot(self) -> dict[str, int]:
-        with self._lock:
-            return dict(self._counters)
-
-
-usage_telemetry = _NonPiiTelemetryAggregator()
+usage_telemetry = NonPiiTelemetryAggregator(
+    persist_path=Path(TELEMETRY_PERSIST_PATH) if TELEMETRY_PERSIST_PATH else None,
+)
 
 
 class TelemetryEventRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     event: str = Field(min_length=1, max_length=64)
     count: int = Field(default=1, ge=1, le=100)
+    mode: str | None = Field(default=None, max_length=32)
+    props: dict[str, Any] | None = Field(default=None)
 
 
 @app.post("/v1/telemetry/events")
 async def post_telemetry_event(req: TelemetryEventRequest, request: Request) -> dict[str, Any]:
     _enforce_rate_limit(request)
-    return usage_telemetry.record(req.event, req.count)
+    if req.props is not None and len(req.props) > 16:
+        raise HTTPException(status_code=400, detail="Too many telemetry properties (max 16).")
+    try:
+        return usage_telemetry.record(
+            req.event,
+            req.count,
+            mode=req.mode,
+            props=req.props,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.middleware("http")
@@ -452,6 +450,7 @@ async def _collect_operational_metrics(request: Request, call_next: Callable[[Re
 async def get_metrics_summary() -> dict[str, Any]:
     out = operational_metrics.summary()
     out["usageCounters"] = usage_telemetry.snapshot()
+    out["telemetry"] = usage_telemetry.summary()
     out["contentCache"] = qurancom_cache.stats()
     return out
 
