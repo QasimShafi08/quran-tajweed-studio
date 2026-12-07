@@ -27,12 +27,19 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        NEXT_PUBLIC_DSP_URL: ${NEXT_PUBLIC_DSP_URL:-}
+        NEXT_PUBLIC_BETA_PASSCODE: ${NEXT_PUBLIC_BETA_PASSCODE:-}
+        NEXT_PUBLIC_UMAMI_SCRIPT_URL: ${NEXT_PUBLIC_UMAMI_SCRIPT_URL:-}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
+        NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
     restart: unless-stopped
     ports:
       - "${WEB_HOST_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+      NEXT_PUBLIC_DSP_URL: ${NEXT_PUBLIC_DSP_URL:-}
       NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
       NEXT_PUBLIC_BETA_PASSCODE: ${NEXT_PUBLIC_BETA_PASSCODE:-}
       NEXT_PUBLIC_UMAMI_SCRIPT_URL: ${NEXT_PUBLIC_UMAMI_SCRIPT_URL:-}
@@ -40,6 +47,7 @@ services:
       NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
       DEV_CONSOLE_PASSWORD: ${DEV_CONSOLE_PASSWORD:-}
       BUG_REPORT_TOKEN: ${BUG_REPORT_TOKEN:-}
+      GITHUB_BUG_TOKEN: ${GITHUB_BUG_TOKEN:-}
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     security_opt:
@@ -59,6 +67,8 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile
+      args:
+        INSTALL_CUDA: ${INSTALL_CUDA:-false}
     restart: unless-stopped
     ports:
       - "${API_HOST_PORT:-8000}:8000"
@@ -66,6 +76,7 @@ services:
     cpus: ${API_CPU_LIMIT:-2.0}
     environment:
       APP_VERSION: ${APP_VERSION:-2.0.0}
+      DEVICE: ${DEVICE:-auto}
       CACHE_DIR: /data/cache
       HF_HOME: /data/hf-cache
       QARI_CACHE_DIR: /data/qari-cache
@@ -76,6 +87,14 @@ services:
       MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-45}
       MIN_FREE_DISK_GB: ${MIN_FREE_DISK_GB:-15}
       MAX_QARI_CACHE_GB: ${MAX_QARI_CACHE_GB:-2}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-60}
+      RATE_LIMIT_WINDOW_SEC: ${RATE_LIMIT_WINDOW_SEC:-60.0}
+      MAX_AUDIO_BASE64_BYTES: ${MAX_AUDIO_BASE64_BYTES:-8388608}
+      FSRS_SYNC_TOKEN: ${FSRS_SYNC_TOKEN:-}
+      QURANCOM_DISK_CACHE_ENABLED: ${QURANCOM_DISK_CACHE_ENABLED:-true}
+      QURANCOM_CACHE_TTL_SEC: ${QURANCOM_CACHE_TTL_SEC:-86400}
+      QURANCOM_DISK_CACHE_MAX_MB: ${QURANCOM_DISK_CACHE_MAX_MB:-128}
+      TELEMETRY_PERSIST_PATH: ${TELEMETRY_PERSIST_PATH:-/data/cache/telemetry.json}
       ENABLE_MUAALEM_MODEL: ${ENABLE_MUAALEM_MODEL:-true}
       ENABLE_WAQF_SEGMENTER: ${ENABLE_WAQF_SEGMENTER:-true}
       ENABLE_QARI_ALIGNER: ${ENABLE_QARI_ALIGNER:-true}
