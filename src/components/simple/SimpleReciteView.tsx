@@ -88,6 +88,7 @@ import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { toArabicIndicDigits } from '@/lib/mushaf/tajweedClusters';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
+import { useSimpleReciteTimers } from './useSimpleReciteTimers';
 
 interface AyahItem {
   numberInSurah: number;
@@ -137,7 +138,16 @@ export function SimpleReciteView({
   const [twinDrillIdx, setTwinDrillIdx] = useState(1);
   const [twinDrillRevealed, setTwinDrillRevealed] = useState(false);
   const [twinDrillGrade, setTwinDrillGrade] = useState<MutashabihatForkGrade | null>(null);
-  const spotCueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const {
+    scheduleSpotCue,
+    clearSpotCue,
+    schedulePeekClear,
+    clearPeek,
+    scheduleAutoAdvance,
+    clearAutoAdvance,
+    isAutoAdvanceScheduled,
+    clearAllTimers,
+  } = useSimpleReciteTimers();
   const curatedDrills = useMemo(() => getCuratedMutashabihatDrills(), []);
   const activeTwinDrill = curatedDrills[twinDrillIdx] ?? curatedDrills[0];
   const [paceMetrics, setPaceMetrics] = useState<PaceMetrics | null>(null);
@@ -166,12 +176,10 @@ export function SimpleReciteView({
   const batcherRef = useRef<TilawaPcmBatcher>(new TilawaPcmBatcher(2048));
   const pcmChunksRef = useRef<Float32Array[]>([]);
   const trackingRef = useRef<TilawaSessionTrackingState>(createInitialTilawaTrackingState());
-  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const levelRafRef = useRef<number | null>(null);
   const noiseFloorRef = useRef<number>(0.003);
   const speechStartedRef = useRef<boolean>(false);
-  const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vadRef = useRef<AdaptiveVAD | null>(null);
   const recStartMsRef = useRef<number>(0);
   const ayahWindowsRef = useRef<Array<[number, number]>>([]);
@@ -195,15 +203,12 @@ export function SimpleReciteView({
   useEffect(() => {
     registerDefaultAudioWorkerFactory(createDefaultAudioWorker);
     return () => {
-      if (spotCueTimerRef.current) {
-        clearTimeout(spotCueTimerRef.current);
-        spotCueTimerRef.current = null;
-      }
+      clearAllTimers();
       stopReplaySyncLoop();
       mistakeAlertRef.current?.dispose();
       selfRecorderRef.current?.dispose();
     };
-  }, [stopReplaySyncLoop]);
+  }, [clearAllTimers, stopReplaySyncLoop]);
 
   useEffect(() => {
     return () => {
@@ -292,40 +297,28 @@ export function SimpleReciteView({
     streamRef.current = null;
   }, []);
 
-  const clearPeekTimer = useCallback(() => {
-    if (peekTimerRef.current) {
-      clearTimeout(peekTimerRef.current);
-      peekTimerRef.current = null;
-    }
-  }, []);
-
   useEffect(() => {
     return () => {
-      clearPeekTimer();
-      if (autoAdvanceTimerRef.current) {
-        clearTimeout(autoAdvanceTimerRef.current);
-      }
+      clearAllTimers();
       stopAudioCleanup();
       stopQariPlayback();
     };
-  }, [clearPeekTimer, stopAudioCleanup]);
+  }, [clearAllTimers, stopAudioCleanup]);
 
   const handleToggleHideWords = () => {
-    clearPeekTimer();
+    clearPeek();
     setPeekedWordIndex(null);
     setHideWords((prev) => !prev);
   };
 
   const handlePeekStart = (wordIdx: number) => {
-    clearPeekTimer();
+    clearPeek();
     setPeekedWordIndex(wordIdx);
   };
 
   const handlePeekEnd = (wordIdx: number) => {
-    clearPeekTimer();
-    peekTimerRef.current = setTimeout(() => {
+    schedulePeekClear(() => {
       setPeekedWordIndex((prev) => (prev === wordIdx ? null : prev));
-      peekTimerRef.current = null;
     }, 1400);
   };
 
@@ -338,6 +331,7 @@ export function SimpleReciteView({
   };
 
   const resetTrackingForNewPassage = useCallback(() => {
+    clearAllTimers();
     const fresh = createInitialTilawaTrackingState();
     trackingRef.current = fresh;
     setTrackingState(fresh);
@@ -345,19 +339,16 @@ export function SimpleReciteView({
     setTakeCompleteSuccess(false);
     speechStartedRef.current = false;
     noiseFloorRef.current = 0.003;
-  }, []);
+  }, [clearAllTimers]);
 
   const handleNextAyah = useCallback(() => {
-    if (autoAdvanceTimerRef.current) {
-      clearTimeout(autoAdvanceTimerRef.current);
-      autoAdvanceTimerRef.current = null;
-    }
+    clearAutoAdvance();
     const nextRange = advanceToNextAyahRange(fromAyah, toAyah, surahMeta.numberOfAyahs);
     setFromAyah(nextRange.fromAyah);
     setToAyah(nextRange.toAyah);
     setCurrentTrack(surah, nextRange.fromAyah);
     resetTrackingForNewPassage();
-  }, [fromAyah, toAyah, surahMeta.numberOfAyahs, setCurrentTrack, surah, resetTrackingForNewPassage]);
+  }, [clearAutoAdvance, fromAyah, toAyah, surahMeta.numberOfAyahs, setCurrentTrack, surah, resetTrackingForNewPassage]);
 
   const handleStartSpotTest = useCallback(() => {
     stopQariPlayback();
@@ -376,10 +367,7 @@ export function SimpleReciteView({
   }, [surah, fromAyah, setCurrentTrack, resetTrackingForNewPassage]);
 
   const handlePlay2sCue = useCallback(() => {
-    if (spotCueTimerRef.current) {
-      clearTimeout(spotCueTimerRef.current);
-      spotCueTimerRef.current = null;
-    }
+    clearSpotCue();
     unlockAudioSync();
     stopQariPlayback();
     setIsPlayingQari(true);
@@ -391,12 +379,11 @@ export function SimpleReciteView({
       onError: () => setIsPlayingQari(false),
       onBlocked: () => setIsPlayingQari(false),
     });
-    spotCueTimerRef.current = setTimeout(() => {
+    scheduleSpotCue(() => {
       stopQariPlayback();
       setIsPlayingQari(false);
-      spotCueTimerRef.current = null;
     }, 2000);
-  }, [activeReciter.id, surah, fromAyah]);
+  }, [activeReciter.id, clearSpotCue, fromAyah, scheduleSpotCue, surah]);
 
   const handleTryAgain = useCallback(() => {
     stopQariPlayback();
@@ -414,15 +401,14 @@ export function SimpleReciteView({
         isReciting,
         activeWordIndex0: trackingState.activeWordIndex0,
         lastWordGlobalIdx,
-        alreadyScheduled: autoAdvanceTimerRef.current !== null,
+        alreadyScheduled: isAutoAdvanceScheduled(),
       })
     ) {
       return;
     }
     if (toAyah >= surahMeta.numberOfAyahs) return;
 
-    autoAdvanceTimerRef.current = setTimeout(() => {
-      autoAdvanceTimerRef.current = null;
+    scheduleAutoAdvance(() => {
       handleNextAyah();
     }, 1200);
   }, [
@@ -433,6 +419,8 @@ export function SimpleReciteView({
     toAyah,
     surahMeta.numberOfAyahs,
     handleNextAyah,
+    isAutoAdvanceScheduled,
+    scheduleAutoAdvance,
   ]);
 
   const handlePrevAyah = useCallback(() => {

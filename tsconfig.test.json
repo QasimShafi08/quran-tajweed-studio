@@ -152,6 +152,7 @@
     "src/lib/__tests__/engineVerificationAndGlossary.test.ts",
     "src/lib/beta/betaModeStore.ts",
     "src/lib/beta/snapshotReportGenerator.ts",
-    "src/lib/__tests__/betaModeAndSnapshot.test.ts"
+    "src/lib/__tests__/betaModeAndSnapshot.test.ts",
+    "src/components/simple/useSimpleReciteTimers.ts"
   ]
 }
