@@ -33,7 +33,7 @@ import {
   type CompositeWordScore,
   type IbtidaRecommendation,
 } from '@/lib/tajweedRules';
-import { findMutashabihatForAyah, computeMutashabihDiffMask } from '@/data/mutashabihat';
+import { findMutashabihatForAyah } from '@/data/mutashabihat';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import {
@@ -80,6 +80,8 @@ import { PitchContourChart, type PitchComparisonData } from './PitchContourChart
 import { VoiceCoachingGauges } from './VoiceCoachingGauges';
 import { VoiceTakeSummaryPanel } from './VoiceTakeSummaryPanel';
 import { VoiceFloatingMicDock } from './VoiceFloatingMicDock';
+import { VoiceMutashabihDrawer } from './VoiceMutashabihDrawer';
+import { VoiceHeardTranscriptPanel } from './VoiceHeardTranscriptPanel';
 import {
   type StudioAyahPageItem,
   type VoiceRecorderProps,
@@ -1821,74 +1823,11 @@ export function VoiceRecorder({
           </div>
         )}
 
-        {/* Mutashabihat Micro-Drawer */}
-        {showMutashabihDrawer && mutashabihatMatches.length > 0 && (
-          <div className="px-5 py-4 bg-[#EFECE3] dark:bg-[#1A1816] space-y-3" dir="ltr">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
-                <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Mutashabihat Comparison · Word-Diff Highlighter</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowMutashabihDrawer(false)}
-                className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82] hover:underline cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-            {mutashabihatMatches.map((m) => {
-              const diffMask = computeMutashabihDiffMask(m.current.arabic, m.twin.arabic);
-              const twinWords = m.twin.arabic.trim().split(/\s+/).filter(Boolean);
-              return (
-                <div
-                  key={m.id}
-                  className="p-3 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-2 rounded-[2px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">{m.topic}</span>
-                    <span className="font-mono text-[10px] text-[#635E56] dark:text-[#968E82]">
-                      Twin: {m.twin.surahName} {m.twin.surah}:{m.twin.ayah}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#635E56] dark:text-[#968E82] leading-relaxed">
-                    {m.note}
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                    <div>
-                      <div className="font-mono text-[9px] uppercase tracking-wider text-[#236B4E]">
-                        Current ({m.current.surah}:{m.current.ayah})
-                      </div>
-                      <p dir="rtl" lang="ar" className="font-quran text-xl leading-[2.1]">
-                        {m.current.arabic}
-                      </p>
-                    </div>
-                    <div>
-                      <div className="font-mono text-[9px] uppercase tracking-wider text-[#B57C24]">
-                        Similar ({m.twin.surah}:{m.twin.ayah} · Diff Highlighted)
-                      </div>
-                      <p dir="rtl" lang="ar" className="font-quran text-xl leading-[2.1]">
-                        {twinWords.map((w, wi) => (
-                          <React.Fragment key={wi}>
-                            <span
-                              className={
-                                diffMask[wi]
-                                  ? 'border-b-2 border-[#A8382B] text-[#A8382B] px-0.5'
-                                  : undefined
-                              }
-                            >
-                              {w}
-                            </span>
-                            {wi < twinWords.length - 1 ? ' ' : ''}
-                          </React.Fragment>
-                        ))}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        {showMutashabihDrawer && (
+          <VoiceMutashabihDrawer
+            matches={mutashabihatMatches}
+            onClose={() => setShowMutashabihDrawer(false)}
+          />
         )}
 
         {/* Centerpiece Ayah Canvas */}
@@ -2389,131 +2328,21 @@ export function VoiceRecorder({
               maddBeatsRounded={maddBeatsRounded}
             />
 
-            {/* Human-Readable Word-Grouped Heard Transcript */}
-            {(settledText || tailText || liveWordCount > 0 || isFinalTake) && (
-              <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-2">
-                <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
-                  <span>Heard · {isFinalTake ? 'Final' : 'Live'}</span>
-                  {userAudioUrl && <span>Tap word to replay</span>}
-                </div>
-                <div dir="rtl" lang="ar" className="font-quran text-xl leading-[2.2] text-right flex flex-wrap justify-start gap-x-1.5 gap-y-1">
-                  {(() => {
-                    const gradedList = compositeScores.filter((s) => s.status !== 'ungraded');
-                    const visibleCount = isFinalTake
-                      ? Math.max(gradedList.length, liveWordCount, settledWordCount)
-                      : Math.max(liveWordCount, settledWordCount);
-                    const visibleWords = ayahWords.slice(0, Math.min(ayahWords.length, visibleCount));
-                    if (visibleWords.length === 0) {
-                      return (
-                        <span className="text-sm font-sans text-[#635E56]">
-                          {isListening ? 'Listening…' : 'Ready — press Recite (R) to begin'}
-                        </span>
-                      );
-                    }
-                    return visibleWords.map((w, wi) => {
-                      const comp = scoreByWord.get(wi);
-                      const tone =
-                        comp?.status === 'missed'
-                          ? 'text-[#A8382B]'
-                          : comp?.status === 'needs_polish'
-                          ? 'text-[#B57C24]'
-                          : comp?.status === 'mastered'
-                          ? 'text-[#236B4E]'
-                          : 'text-[#181715] dark:text-[#EDE8DE]';
-                      return (
-                        <React.Fragment key={wi}>
-                          <button
-                            type="button"
-                            onClick={() => handleWordButtonClick(wi, false, w, null)}
-                            className={cn('hover:underline cursor-pointer', tone)}
-                          >
-                            {w}
-                          </button>
-                          {wi < visibleWords.length - 1 && (
-                            <span className="text-[#635E56] dark:text-[#968E82]">·</span>
-                          )}
-                        </React.Fragment>
-                      );
-                    });
-                  })()}
-                </div>
-
-                {!formantData && (settledText || tailText) && (
-                  <details className="pt-1 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                    <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
-                      Phoneme Stream
-                    </summary>
-                    <p className="font-mono text-xs text-[#635E56] dark:text-[#968E82] pt-1.5 break-words" dir="rtl">
-                      <span>{settledText}</span>
-                      {tailText && <span className="opacity-50">{tailText}</span>}
-                    </p>
-                  </details>
-                )}
-              </div>
-            )}
-
-            {noCalibrationNote && (
-              <p className="text-xs text-[#635E56] dark:text-[#968E82]">
-                Calibrated feedback unavailable for this model build; showing decoded output.
-              </p>
-            )}
-
-            {formantData && formantData.f1MeanHz !== null && (
-              <details className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] p-3.5 rounded-[2px]">
-                <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] flex items-center justify-between gap-2 select-none">
-                  <span>Acoustic Details (F₁/F₂ · Cavity DSP)</span>
-                  <span className="text-[#B57C24]">
-                    {formantData.tafkheemIndexPct !== null
-                      ? `Depth ${formantData.tafkheemIndexPct}%`
-                      : 'Expand'}
-                  </span>
-                </summary>
-                <div className="pt-3 mt-2 border-t border-[#DCD6C8] dark:border-[#2B2824] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#635E56] dark:text-[#968E82]">
-                      {formantData.tafkheemLabel}
-                    </span>
-                    <span
-                      className={cn(
-                        'font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 border rounded-[2px]',
-                        formantData.source === 'praat-dsp'
-                          ? 'border-[#236B4E] text-[#236B4E]'
-                          : 'border-[#B57C24] text-[#B57C24]'
-                      )}
-                    >
-                      {formantData.source === 'praat-dsp' ? 'Praat DSP' : 'On-Device LPC'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
-                    <div>
-                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F1 MEAN</div>
-                      <div className="font-semibold">{formantData.f1MeanHz} Hz</div>
-                    </div>
-                    <div>
-                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F2 MEAN</div>
-                      <div className="font-semibold">{formantData.f2MeanHz ?? '—'} Hz</div>
-                    </div>
-                    <div>
-                      <div className="text-[9px] text-[#635E56] dark:text-[#968E82]">F2 − F1</div>
-                      <div className="font-semibold text-[#B57C24]">
-                        {formantData.f2MinusF1Hz !== null ? `${formantData.f2MinusF1Hz} Hz` : '—'}
-                      </div>
-                    </div>
-                  </div>
-                  {(settledText || tailText) && (
-                    <details className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                      <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
-                        Phoneme Stream
-                      </summary>
-                      <p className="font-mono text-xs text-[#635E56] dark:text-[#968E82] pt-1.5 break-words" dir="rtl">
-                        <span>{settledText}</span>
-                        {tailText && <span className="opacity-50">{tailText}</span>}
-                      </p>
-                    </details>
-                  )}
-                </div>
-              </details>
-            )}
+            <VoiceHeardTranscriptPanel
+              settledText={settledText}
+              tailText={tailText}
+              liveWordCount={liveWordCount}
+              settledWordCount={settledWordCount}
+              isFinalTake={isFinalTake}
+              isListening={isListening}
+              userAudioUrl={userAudioUrl}
+              ayahWords={ayahWords}
+              compositeScores={compositeScores}
+              scoreByWord={scoreByWord}
+              formantData={formantData}
+              noCalibrationNote={noCalibrationNote}
+              onWordClick={handleWordButtonClick}
+            />
 
             {engineResult && (
               <VoiceTakeSummaryPanel
