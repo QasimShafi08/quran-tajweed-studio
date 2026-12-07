@@ -155,6 +155,7 @@
     "src/lib/__tests__/betaModeAndSnapshot.test.ts",
     "src/components/simple/useSimpleReciteTimers.ts",
     "src/lib/audio/simpleSessionSummary.ts",
-    "src/components/voice/voiceTakeSummaryHelper.ts"
+    "src/components/voice/voiceTakeSummaryHelper.ts",
+    "src/lib/audio/voiceCaptureLifecycle.ts"
   ]
 }

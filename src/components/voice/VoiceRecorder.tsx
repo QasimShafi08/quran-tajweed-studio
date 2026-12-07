@@ -36,13 +36,10 @@ import { findMutashabihatForAyah } from '@/data/mutashabihat';
 import { unlockWebAudio, unlockAudioSync, formatMicErrorMessage } from '@/lib/audio/iosUnlock';
 import { playQariAyahSync, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
 import {
-  getFocusedVocalStream,
-  createVocalFocusChain,
-  AdaptiveRmsNormalizer,
   TakePcm16kRetainer,
-  type VocalFocusChain,
   type MicSignalStatus,
 } from '@/lib/audio/micStreamManager';
+import { useVoiceCaptureSession } from '@/lib/audio/useVoiceCaptureSession';
 import { MicSignalMeter } from './MicSignalMeter';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
 import {
@@ -117,7 +114,6 @@ import {
   extractLPCFormantsFromBlob,
   fetchOptionalPraatAnalyze,
   RollingPCMRingBuffer,
-  downsampleMonoPCM,
   encodePCMToWavBlob,
   type FormantAnalysisResult,
 } from '@/lib/audio/pitchEngine';
@@ -221,10 +217,6 @@ export function VoiceRecorder({
   const sessionRef = useRef<TajweedSession | null>(null);
   const modelRef = useRef<TajweedModel | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const pcmAudioCtxRef = useRef<AudioContext | null>(null);
-  const pcmProcessorRef = useRef<ScriptProcessorNode | null>(null);
-  const vocalChainRef = useRef<VocalFocusChain | null>(null);
   const pcmRingBufferRef = useRef<RollingPCMRingBuffer>(new RollingPCMRingBuffer(4.0, 16000));
   const activePcmSessionRef = useRef<TajweedSession | null>(null);
   const continuousRunActiveRef = useRef(false);
@@ -383,20 +375,6 @@ export function VoiceRecorder({
       refAudioElRef.current?.pause();
       userAudioElRef.current?.pause();
       if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
-      try {
-        pcmProcessorRef.current?.disconnect();
-      } catch {
-        // ignore
-      }
-      pcmProcessorRef.current = null;
-      vocalChainRef.current?.disconnect();
-      vocalChainRef.current = null;
-      if (pcmAudioCtxRef.current && pcmAudioCtxRef.current.state !== 'closed') {
-        pcmAudioCtxRef.current.close().catch(() => {});
-      }
-      pcmAudioCtxRef.current = null;
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-      mediaStreamRef.current = null;
       if (tilawaSessionRef.current) {
         void closeTilawaSession(tilawaSessionRef.current);
         tilawaSessionRef.current = null;
@@ -507,151 +485,102 @@ export function VoiceRecorder({
     }
   }
 
+  const { ensureCapture, releaseCapture, getActiveStream } = useVoiceCaptureSession({
+    onBeforeStreamInit: () => {
+      pcmRingBufferRef.current.clear();
+      takePcmRetainerRef.current.clear();
+      useAudioStore.getState().clearLastTakeBuffer();
+    },
+    onFrame: ({ pcm16k, sampleRate, signalPercent, signalStatus, signalRms }) => {
+      pcmRingBufferRef.current.push(pcm16k);
+      if (activePcmSessionRef.current) {
+        takePcmRetainerRef.current.push(pcm16k);
+      }
+      setMicLevelPct(signalPercent);
+      setMicSignalStatus(signalStatus);
+      const liveDb = signalRms > 1e-6 ? Math.round(20 * Math.log10(signalRms)) : -60;
+      useDevConsoleStore.getState().pulseMicPcm({
+        hardwareSampleRate: sampleRate,
+        liveDb,
+        liveRms: signalRms,
+      });
+      recordWarmPreRoll16k(pcm16k);
+      if (activePcmSessionRef.current) {
+        if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
+          tilawaBatcherRef.current.push(pcm16k, (chunk) => {
+            const activeSession = tilawaSessionRef.current;
+            if (activeSession && activeSession.state === 'active') {
+              const sent = tilawaBatcherRef.current.getFramesSent();
+              setTilawaFramesSent(sent);
+              useDevConsoleStore.getState().pulseBatch16k({
+                chunksSent: sent,
+                lastChunkMs: Math.round((chunk.length / 16000) * 1000),
+              });
+              void activeSession.pushAudio(chunk, 16000).catch((err) => {
+                useDevConsoleStore
+                  .getState()
+                  .logEvent(
+                    'ERRORS',
+                    'tilawaV2',
+                    'Mushaf pushAudio failed',
+                    err instanceof Error ? err.message : String(err)
+                  );
+              });
+            }
+          });
+          if (tilawaLostTrackerRef.current.shouldRecover(signalRms)) {
+            const prev = tilawaSessionRef.current;
+            void closeTilawaSession(prev);
+            startTilawaFreeRecitation()
+              .then((fallbackSession) => {
+                tilawaSessionRef.current = fallbackSession;
+                fallbackSession.subscribe((tev) => {
+                  tilawaLostTrackerRef.current.observeState(
+                    (tev as { state?: string }).state ?? 'acquiring'
+                  );
+                  forwardTilawaPositionToStore(tev, []);
+                  if (tev.type === 'position') {
+                    const top = tev.observed?.[0]?.word;
+                    setTilawaLiveDiag({
+                      state: tev.state,
+                      ayah: top?.ayah,
+                      word: top?.word,
+                    });
+                  }
+                });
+              })
+              .catch(() => {});
+          }
+        }
+        try {
+          activePcmSessionRef.current.push(pcm16k);
+        } catch {
+          // ignore closed session
+        }
+      }
+    },
+    onError: (err) => {
+      if ((err as { name?: string })?.name) {
+        setSdkError((prev) => prev ?? formatMicErrorMessage(err));
+      }
+    },
+  });
+
   function stopMediaRecorder() {
     stopTakeRecorderOnly();
-    if (pcmProcessorRef.current) {
-      pcmProcessorRef.current.disconnect();
-      pcmProcessorRef.current.onaudioprocess = null;
-      pcmProcessorRef.current = null;
-    }
-    if (pcmAudioCtxRef.current) {
-      pcmAudioCtxRef.current.close().catch(() => {});
-      pcmAudioCtxRef.current = null;
-    }
-    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-    mediaStreamRef.current = null;
+    releaseCapture();
     activePcmSessionRef.current = null;
     continuousRunActiveRef.current = false;
   }
 
   function releasePersistentMicCapture() {
-    if (vocalChainRef.current) {
-      vocalChainRef.current.disconnect();
-      vocalChainRef.current = null;
-    }
-    if (pcmProcessorRef.current) {
-      pcmProcessorRef.current.disconnect();
-      pcmProcessorRef.current = null;
-    }
-    if (pcmAudioCtxRef.current && pcmAudioCtxRef.current.state !== 'closed') {
-      pcmAudioCtxRef.current.close().catch(() => {});
-      pcmAudioCtxRef.current = null;
-    }
-    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-    mediaStreamRef.current = null;
+    releaseCapture();
     activePcmSessionRef.current = null;
     continuousRunActiveRef.current = false;
   }
 
   async function ensurePersistentMicCapture(): Promise<MediaStream | null> {
-    if (mediaStreamRef.current && mediaStreamRef.current.active) {
-      if (pcmAudioCtxRef.current?.state === 'suspended') {
-        await pcmAudioCtxRef.current.resume().catch(() => {});
-      }
-      return mediaStreamRef.current;
-    }
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null;
-    try {
-      const stream = await getFocusedVocalStream();
-      mediaStreamRef.current = stream;
-      pcmRingBufferRef.current.clear();
-      takePcmRetainerRef.current.clear();
-      useAudioStore.getState().clearLastTakeBuffer();
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
-      }
-      pcmAudioCtxRef.current = ctx;
-      const chain = createVocalFocusChain(ctx, stream);
-      vocalChainRef.current = chain;
-      const rmsNormalizer = new AdaptiveRmsNormalizer({ targetRms: 0.22, maxGain: 3.0 });
-      const proc = ctx.createScriptProcessor(2048, 1, 1);
-      proc.onaudioprocess = (ev) => {
-        const raw = ev.inputBuffer.getChannelData(0);
-        const pcm16k = rmsNormalizer.process(downsampleMonoPCM(raw, ctx.sampleRate, 16000));
-        pcmRingBufferRef.current.push(pcm16k);
-        if (activePcmSessionRef.current) {
-          takePcmRetainerRef.current.push(pcm16k);
-        }
-        const level = chain.readSignalLevel();
-        setMicLevelPct(level.percent);
-        setMicSignalStatus(level.status);
-        const liveDb = level.rms > 1e-6 ? Math.round(20 * Math.log10(level.rms)) : -60;
-        useDevConsoleStore.getState().pulseMicPcm({
-          hardwareSampleRate: ctx.sampleRate,
-          liveDb,
-          liveRms: level.rms,
-        });
-        recordWarmPreRoll16k(pcm16k);
-        if (activePcmSessionRef.current) {
-          if (tilawaSessionRef.current && tilawaSessionRef.current.state === 'active') {
-            // Adaptive batching: 64ms (1,024 samples) for first 1.5s, then 128ms (2,048 samples)
-            tilawaBatcherRef.current.push(pcm16k, (chunk) => {
-              const activeSession = tilawaSessionRef.current;
-              if (activeSession && activeSession.state === 'active') {
-                const sent = tilawaBatcherRef.current.getFramesSent();
-                setTilawaFramesSent(sent);
-                useDevConsoleStore.getState().pulseBatch16k({
-                  chunksSent: sent,
-                  lastChunkMs: Math.round((chunk.length / 16000) * 1000),
-                });
-                void activeSession.pushAudio(chunk, 16000).catch((err) => {
-                  useDevConsoleStore
-                    .getState()
-                    .logEvent(
-                      'ERRORS',
-                      'tilawaV2',
-                      'Mushaf pushAudio failed',
-                      err instanceof Error ? err.message : String(err)
-                    );
-                });
-              }
-            });
-            if (tilawaLostTrackerRef.current.shouldRecover(level.rms)) {
-              const prev = tilawaSessionRef.current;
-              void closeTilawaSession(prev);
-              startTilawaFreeRecitation()
-                .then((fallbackSession) => {
-                  tilawaSessionRef.current = fallbackSession;
-                  fallbackSession.subscribe((tev) => {
-                    tilawaLostTrackerRef.current.observeState(
-                      (tev as { state?: string }).state ?? 'acquiring'
-                    );
-                    forwardTilawaPositionToStore(tev, []);
-                    if (tev.type === 'position') {
-                      const top = tev.observed?.[0]?.word;
-                      setTilawaLiveDiag({
-                        state: tev.state,
-                        ayah: top?.ayah,
-                        word: top?.word,
-                      });
-                    }
-                  });
-                })
-                .catch(() => {});
-            }
-          }
-          try {
-            activePcmSessionRef.current.push(pcm16k);
-          } catch {
-            // ignore closed session
-          }
-        }
-      };
-      chain.outputNode.connect(proc);
-      proc.connect(ctx.destination);
-      pcmProcessorRef.current = proc;
-      return stream;
-    } catch (err) {
-      if ((err as { name?: string })?.name) {
-        setSdkError((prev) => prev ?? formatMicErrorMessage(err));
-      }
-      return null;
-    }
+    return ensureCapture();
   }
 
   async function ensureModel(): Promise<TajweedModel> {
@@ -738,8 +667,9 @@ export function VoiceRecorder({
             ayahNumber: curAyah,
           });
 
-          if (!fromClip && mediaStreamRef.current) {
-            startTakeRecorderOnStream(mediaStreamRef.current);
+          const streamNow = getActiveStream();
+          if (!fromClip && streamNow) {
+            startTakeRecorderOnStream(streamNow);
           }
 
           emaRef.current = { ghunnah: null, tafkheem: null };

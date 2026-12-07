@@ -10,6 +10,11 @@ import {
   type AudioWorkerResponse,
 } from '../audio/audioAnalysisProcessor';
 import { useDevConsoleStore } from '../stores/devConsoleStore';
+import {
+  acquireOrReuseMicStream,
+  teardownCaptureResources,
+  type CaptureResourceBag,
+} from '../audio/voiceCaptureLifecycle';
 
 function makeSineFrame(hz: number, sampleRate = 16000, len = 1024, amp = 0.25): Float32Array {
   const buf = new Float32Array(len);
@@ -152,4 +157,88 @@ test('AudioWorkerClient falls back on worker constructor error and disposes clea
     c.dispose();
   }
   assert.equal(activeWorkers, 0);
+});
+
+test('useVoiceCaptureSession helpers enforce single-MediaStream reuse and deterministic teardown', async () => {
+  let acquireCalls = 0;
+  let resumed = false;
+  const activeStream = { active: true };
+  const suspendedCtx = {
+    state: 'suspended',
+    resume: async () => {
+      resumed = true;
+    },
+  };
+
+  // Reuses existing active stream without calling acquireFn again
+  const reused = await acquireOrReuseMicStream(activeStream, suspendedCtx, async () => {
+    acquireCalls += 1;
+    return { active: true };
+  });
+  assert.equal(reused.reused, true);
+  assert.equal(reused.stream, activeStream);
+  assert.equal(acquireCalls, 0);
+  assert.equal(resumed, true);
+
+  // Acquires once when current stream is null or inactive
+  const fresh = await acquireOrReuseMicStream(null, null, async () => {
+    acquireCalls += 1;
+    return { active: true };
+  });
+  assert.equal(fresh.reused, false);
+  assert.equal(acquireCalls, 1);
+
+  // Teardown releases every resource and nulls all fields
+  let chainDisconnected = false;
+  let procDisconnected = false;
+  let workerDisposed = false;
+  let ctxClosed = false;
+  let trackStopped = false;
+
+  const bag: CaptureResourceBag = {
+    vocalChain: {
+      disconnect: () => {
+        chainDisconnected = true;
+      },
+    },
+    processor: {
+      onaudioprocess: () => {},
+      disconnect: () => {
+        procDisconnected = true;
+      },
+    },
+    audioWorker: {
+      dispose: () => {
+        workerDisposed = true;
+      },
+    },
+    audioContext: {
+      state: 'running',
+      close: async () => {
+        ctxClosed = true;
+      },
+    },
+    mediaStream: {
+      active: true,
+      getTracks: () => [
+        {
+          stop: () => {
+            trackStopped = true;
+          },
+        },
+      ],
+    },
+  };
+
+  teardownCaptureResources(bag);
+  assert.equal(chainDisconnected, true);
+  assert.equal(procDisconnected, true);
+  assert.equal(workerDisposed, true);
+  assert.equal(ctxClosed, true);
+  assert.equal(trackStopped, true);
+  assert.equal(bag.vocalChain, null);
+  assert.equal(bag.processor, null);
+  assert.equal(bag.audioWorker, null);
+  assert.equal(bag.audioContext, null);
+  assert.equal(bag.mediaStream, null);
 });
