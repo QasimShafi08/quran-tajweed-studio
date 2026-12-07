@@ -11,8 +11,6 @@ import {
   Repeat,
   ChevronLeft,
   ChevronRight,
-  Copy,
-  Check,
   BookOpen,
 } from 'lucide-react';
 import { getTajweedClient, getTajweedModel, prefetchTajweedModel } from '@/lib/quranlab/client';
@@ -72,7 +70,6 @@ import { DualTimingTracker } from '@/components/mushaf/DualTimingTracker';
 import {
   estimateAyahWordTimings,
   findWordIndexAtTime,
-  buildWordDurationComparisons,
 } from '@/lib/audio/ayahTimingEstimator';
 import type { TajweedModel, TajweedSession, TajweedClip, TajweedWord } from '@quran-lab/tajweedformer';
 import { cn } from '@/lib/utils';
@@ -80,10 +77,30 @@ import { useAudioStore } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
 import { PitchContourChart, type PitchComparisonData } from './PitchContourChart';
+import { VoiceCoachingGauges } from './VoiceCoachingGauges';
+import { VoiceTakeSummaryPanel } from './VoiceTakeSummaryPanel';
+import { VoiceFloatingMicDock } from './VoiceFloatingMicDock';
 import {
-  MistakeSnippetCompareList,
-  PostTakePronunciationBreakdown,
-} from '@/components/coach/RecitationFeedbackCard';
+  type StudioAyahPageItem,
+  type VoiceRecorderProps,
+  type AyahMasteryLevel,
+  type AyahMasteryRecord,
+  DSP_URL,
+  REVIEW_STORAGE_KEY,
+  MASTERY_STORAGE_KEY,
+  SHOW_RULES_STORAGE_KEY,
+  REFERENCE_RECITERS,
+  SITE_CLASS_LABELS,
+  FAMILY_TICK_COLOR,
+  FAMILY_TEXT_COLOR,
+  RULE_LEGEND_ITEMS,
+  formatMicroRuleLabel,
+  buildReferenceUrl,
+  stripHarakat,
+  loadJsonStorage,
+  saveJsonStorage,
+} from './voiceRecorderUtils';
+export type { StudioAyahPageItem };
 import type { PostTakePronunciationReport } from '@/lib/audio/postTakePronunciationAnalyzer';
 import { saveMistakeSnippet, type MistakeAudioSnippet } from '@/lib/offline/storage';
 import {
@@ -98,158 +115,6 @@ import {
   encodePCMToWavBlob,
   type FormantAnalysisResult,
 } from '@/lib/audio/pitchEngine';
-
-export interface StudioAyahPageItem {
-  numberInSurah: number;
-  text: string;
-  textUthmani?: string;
-  page: number;
-  juz: number;
-}
-
-interface VoiceRecorderProps {
-  surahNumber: number;
-  ayahNumber: number;
-  totalAyahs?: number;
-  ayahText: string;
-  surahAyahs?: StudioAyahPageItem[];
-  masterAudioUrl: string;
-  onNavigateAyah?: (nextAyah: number) => void;
-}
-
-interface ReferenceReciter {
-  id: string;
-  name: string;
-  baseUrl: string;
-}
-
-type AyahMasteryLevel = 'unpracticed' | 'needs_review' | 'mastered';
-
-interface AyahMasteryRecord {
-  surah: number;
-  ayah: number;
-  status: AyahMasteryLevel;
-  accuracy: number;
-  mistakes: number;
-  updatedAt: number;
-}
-
-const DSP_URL = process.env.NEXT_PUBLIC_DSP_URL || 'http://localhost:8000';
-const REVIEW_STORAGE_KEY = 'quranlab_needs_review_v1';
-const MASTERY_STORAGE_KEY = 'quranlab_ayah_mastery_v1';
-const SHOW_RULES_STORAGE_KEY = 'quranlab_show_tajweed_rules_v1';
-
-const REFERENCE_RECITERS: ReferenceReciter[] = [
-  { id: 'husary', name: 'Al-Husary', baseUrl: 'https://everyayah.com/data/Husary_128kbps' },
-  { id: 'minshawi', name: 'Al-Minshawi Murattal', baseUrl: 'https://everyayah.com/data/Minshawy_Murattal_128kbps' },
-  { id: 'muaiqly', name: 'Maher Al-Muaiqly', baseUrl: 'https://everyayah.com/data/MaherAlMuaiqly128kbps' },
-];
-
-const SITE_CLASS_LABELS: Record<string, string> = {
-  vowel_sub: 'Vowel substitution',
-  short_to_long: 'Short vowel lengthened',
-  long_to_short: 'Long vowel shortened',
-  vowel_del: 'Vowel omitted',
-  vowel_ins: 'Extra vowel',
-  cons_sub: 'Letter substitution',
-  cons_del: 'Letter omitted',
-};
-
-const FAMILY_TICK_COLOR: Record<TajweedRuleFamily, string> = {
-  nasal: 'bg-[#236B4E]',
-  madd: 'bg-[#B57C24]',
-  heavy: 'bg-[#3B5278]',
-  echo: 'bg-[#9E473B]',
-  clear: 'bg-[#635E56]',
-};
-
-const FAMILY_TEXT_COLOR: Record<TajweedRuleFamily, string> = {
-  nasal: 'text-[#236B4E]',
-  madd: 'text-[#B57C24]',
-  heavy: 'text-[#3B5278] dark:text-[#7A94BD]',
-  echo: 'text-[#9E473B] dark:text-[#C86E62]',
-  clear: 'text-[#635E56] dark:text-[#968E82]',
-};
-
-const RULE_LEGEND_ITEMS: Array<{ family: TajweedRuleFamily | 'all'; label: string; dotColor?: string }> = [
-  { family: 'all', label: 'All' },
-  { family: 'nasal', label: 'Ghunnah / Ikhfa', dotColor: 'bg-[#236B4E]' },
-  { family: 'madd', label: 'Madd', dotColor: 'bg-[#B57C24]' },
-  { family: 'heavy', label: 'Tafkheem', dotColor: 'bg-[#3B5278]' },
-  { family: 'echo', label: 'Qalqalah', dotColor: 'bg-[#9E473B]' },
-  { family: 'clear', label: 'Izhar', dotColor: 'bg-[#635E56]' },
-];
-
-function formatMicroRuleLabel(rule: DetectedTajweedRule): string {
-  const shortKind: Record<string, string> = {
-    istiadhah_basmalah: 'BASMALAH',
-    izhar_halqi: 'IZHAR',
-    idgham_bi_ghunnah: 'IDGHAM',
-    idgham_bila_ghunnah: 'IDGHAM',
-    iqlab: 'IQLAB',
-    ikhfa_haqiqi: 'IKHFA',
-    ikhfa_shafawi: 'IKHFA SH.',
-    idgham_mithlayn_saghir: 'IDGHAM SH.',
-    izhar_shafawi: 'IZHAR SH.',
-    ghunnah_mushaddadah: 'GHUNNAH',
-    qalqalah_sughra: 'QALQALAH',
-    qalqalah_kubra: 'QALQALAH',
-    tafkheem_istila: 'TAFKHEEM',
-    lam_jalalah: 'LAM',
-    raa_ahkam: 'RAA',
-    alif_maddiyah: 'ALIF',
-    lam_shamsiyyah: 'SHAMS',
-    lam_qamariyyah: 'QAMAR',
-    lam_fiil_ism_harf: 'LAM',
-    idgham_relations: 'IDGHAM',
-    madd_tabii: 'MADD',
-    madd_wajib_muttasil: 'MUTTASIL',
-    madd_jaiz_munfasil: 'MUNFASIL',
-    madd_lazim_kalimi: 'LAZIM',
-    madd_lazim_harfi: 'HARFI',
-    madd_arid_lissukun: 'AARED',
-    sakt_hafs: 'SAKT',
-    imalah_kubra: 'IMALAH',
-    tashil: 'TASHIL',
-    ishmam_rawm: 'ISHMAM',
-    naql_qasr_specials: 'HAFS',
-  };
-  const base = shortKind[rule.kind] ?? rule.nameEn.toUpperCase();
-  if (rule.targetBeats !== null) {
-    return `${base} · ${rule.targetBeats === 6 ? '6B' : rule.targetBeats >= 4 ? '4B' : `${rule.targetBeats}B`}`;
-  }
-  return base;
-}
-
-function buildReferenceUrl(baseUrl: string, surah: number, ayah: number): string {
-  const sss = String(surah).padStart(3, '0');
-  const aaa = String(ayah).padStart(3, '0');
-  return `${baseUrl}/${sss}${aaa}.mp3`;
-}
-
-function stripHarakat(text: string): string {
-  return text.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
-}
-
-function loadJsonStorage<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveJsonStorage(key: string, value: unknown) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage errors
-  }
-}
 
 export function VoiceRecorder({
   surahNumber,
@@ -512,7 +377,24 @@ export function VoiceRecorder({
       refAudioElRef.current?.pause();
       userAudioElRef.current?.pause();
       if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+      try {
+        pcmProcessorRef.current?.disconnect();
+      } catch {
+        // ignore
+      }
+      pcmProcessorRef.current = null;
+      vocalChainRef.current?.disconnect();
+      vocalChainRef.current = null;
+      if (pcmAudioCtxRef.current && pcmAudioCtxRef.current.state !== 'closed') {
+        pcmAudioCtxRef.current.close().catch(() => {});
+      }
+      pcmAudioCtxRef.current = null;
       mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      if (tilawaSessionRef.current) {
+        void closeTilawaSession(tilawaSessionRef.current);
+        tilawaSessionRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2502,107 +2384,10 @@ export function VoiceRecorder({
         {/* Rail Content */}
         {railTab === 'telemetry' ? (
           <div className="p-5 space-y-5 flex-1">
-            {/* Plain-English Tajweed Coaching Gauges */}
-            <div className="space-y-3">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
-                Tajweed Clarity &amp; Timing
-              </div>
-
-              {/* Nasal Hold (Ghunnah) */}
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Nasal Hold (Ghunnah)</span>
-                  <span>{telemetry?.ghunnahPct !== null && telemetry?.ghunnahPct !== undefined ? `${telemetry.ghunnahPct}%` : '—'}</span>
-                </div>
-                <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824] relative">
-                  <div className="absolute top-0 bottom-0 left-[40%] w-px bg-[#181715]/40 dark:bg-[#EDE8DE]/40" />
-                  <div
-                    className="h-full bg-[#236B4E] transition-all duration-150"
-                    style={{ width: `${telemetry?.ghunnahPct ?? 0}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Heavy Letter Depth (Tafkheem) */}
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Heavy Letter Depth (Tafkheem)</span>
-                  <span>{telemetry?.tafkheemPct !== null && telemetry?.tafkheemPct !== undefined ? `${telemetry.tafkheemPct}%` : '—'}</span>
-                </div>
-                <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824] relative">
-                  <div className="absolute top-0 bottom-0 left-[40%] w-px bg-[#181715]/40 dark:bg-[#EDE8DE]/40" />
-                  <div
-                    className="h-full bg-[#3B5278] transition-all duration-150"
-                    style={{ width: `${telemetry?.tafkheemPct ?? 0}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* 6-Segment Madd Beat Bar */}
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Madd Hold Duration</span>
-                  <span className="text-[#B57C24]">
-                    {telemetry?.maddBeats !== null && telemetry?.maddBeats !== undefined
-                      ? `${telemetry.maddBeats.toFixed(1)} beats`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-6 gap-1">
-                  {[1, 2, 3, 4, 5, 6].map((beat) => (
-                    <div
-                      key={beat}
-                      className={cn(
-                        'h-1.5 transition-colors',
-                        maddBeatsRounded >= beat - 0.3
-                          ? 'bg-[#B57C24]'
-                          : 'bg-[#DCD6C8] dark:bg-[#2B2824]'
-                      )}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Consonant Clarity */}
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                  <span className="text-[#635E56] dark:text-[#968E82]">Consonant Clarity</span>
-                  <span>
-                    {telemetry?.consonantClarityPct !== null &&
-                    telemetry?.consonantClarityPct !== undefined
-                      ? `${telemetry.consonantClarityPct}%`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="h-[3px] bg-[#DCD6C8] dark:bg-[#2B2824]">
-                  <div
-                    className="h-full bg-[#236B4E] transition-all duration-150"
-                    style={{ width: `${telemetry?.consonantClarityPct ?? 0}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Active Rule Coaching Box */}
-            <div className="p-3.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-widest text-[#B57C24]">
-                  Active Rule Coaching
-                </span>
-                {telemetry?.activeRule && (
-                  <Link
-                    href={`/tajweed-atlas#${telemetry.activeRule.kind}`}
-                    className="font-mono text-[10px] text-[#236B4E] hover:underline"
-                  >
-                    Atlas →
-                  </Link>
-                )}
-              </div>
-              <p className="text-xs text-[#181715] dark:text-[#EDE8DE] leading-relaxed">
-                {telemetry?.coachingMessage ??
-                  'Press Recite (R) to receive real-time Makhraj and Tajweed duration coaching.'}
-              </p>
-            </div>
+            <VoiceCoachingGauges
+              telemetry={telemetry}
+              maddBeatsRounded={maddBeatsRounded}
+            />
 
             {/* Human-Readable Word-Grouped Heard Transcript */}
             {(settledText || tailText || liveWordCount > 0 || isFinalTake) && (
@@ -2730,181 +2515,28 @@ export function VoiceRecorder({
               </details>
             )}
 
-            {/* End-of-Ayah Take Summary */}
             {engineResult && (
-              <div className="border border-[#DCD6C8] dark:border-[#2B2824] bg-[#F6F3EC] dark:bg-[#121110] p-4 space-y-3">
-                <div className="flex items-baseline justify-between border-b border-[#DCD6C8] dark:border-[#2B2824] pb-2">
-                  <span className="font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82]">
-                    Take Summary
-                  </span>
-                  <span
-                    className={cn(
-                      'font-mono tabular-nums text-base font-semibold',
-                      (sessionAccuracy ?? 100) >= 88 ? 'text-[#236B4E]' : 'text-[#B57C24]'
-                    )}
-                  >
-                    {sessionAccuracy !== null ? `${sessionAccuracy}%` : '—'}
-                  </span>
-                </div>
-
-                {flaggedComposite.length === 0 ? (
-                  <p className="text-xs text-[#236B4E]">All words verified cleanly.</p>
-                ) : (
-                  <div className="divide-y divide-[#DCD6C8] dark:divide-[#2B2824]">
-                    {flaggedComposite.map((fc) => (
-                      <div key={fc.wordIndex} className="py-1.5 flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono tabular-nums text-[#635E56] dark:text-[#968E82]">
-                          W{String(fc.wordIndex + 1).padStart(2, '0')}
-                        </span>
-                        <span className="text-[#B57C24] truncate flex-1">{fc.reasons[0]}</span>
-                        <span className="font-mono tabular-nums">{fc.score}%</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Post-Take Word Duration Comparison Bars (Qari vs. Your Duration) */}
-                {isFinalTake && wordTimings.length > 0 && (
-                  <details className="pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                    <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-[#635E56] dark:text-[#968E82] select-none">
-                      Word Duration Comparison (Qari vs. You)
-                    </summary>
-                    <div className="pt-2 space-y-2">
-                      {buildWordDurationComparisons(
-                        estimatedWordTimings,
-                        wordTimings,
-                        compositeScores
-                      )
-                        .filter((row) => row.status !== 'ungraded')
-                        .map((row) => {
-                          const maxSec = Math.max(
-                            0.5,
-                            row.qariDurationSec,
-                            row.userDurationSec ?? 0
-                          );
-                          const qariPct = Math.round((row.qariDurationSec / maxSec) * 100);
-                          const userPct =
-                            row.userDurationSec !== null
-                              ? Math.round((row.userDurationSec / maxSec) * 100)
-                              : 0;
-                          return (
-                            <div key={row.wordIndex} className="space-y-1 text-[11px]">
-                              <div className="flex items-center justify-between gap-2 font-mono tabular-nums">
-                                <span dir="rtl" className="font-quran text-base">
-                                  {row.word}
-                                </span>
-                                <span className="text-[#635E56] dark:text-[#968E82]">
-                                  Qari {row.qariDurationSec.toFixed(1)}s · You{' '}
-                                  {row.userDurationSec !== null
-                                    ? `${row.userDurationSec.toFixed(1)}s`
-                                    : '—'}
-                                  {row.score !== null ? ` · ${row.score}%` : ''}
-                                </span>
-                              </div>
-                              <div className="space-y-0.5">
-                                <div className="h-1 bg-[#DCD6C8] dark:bg-[#2B2824] rounded-[1px] overflow-hidden">
-                                  <div
-                                    className="h-full bg-[#B57C24]"
-                                    style={{ width: `${qariPct}%` }}
-                                  />
-                                </div>
-                                <div className="h-1 bg-[#DCD6C8] dark:bg-[#2B2824] rounded-[1px] overflow-hidden">
-                                  <div
-                                    className="h-full bg-[#236B4E]"
-                                    style={{ width: `${userPct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </details>
-                )}
-
-                {isFinalTake && postTakeReport && (
-                  <PostTakePronunciationBreakdown report={postTakeReport} />
-                )}
-
-                {takeMistakeSnippets.length > 0 && (
-                  <div className="pt-2 space-y-1.5 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                    <div className="font-mono text-[10px] uppercase tracking-widest text-[#A8382B]">
-                      2-Second Mistake Audio Replay
-                    </div>
-                    <MistakeSnippetCompareList
-                      snippets={takeMistakeSnippets}
-                      reciterSubfolder={selectedReciter.baseUrl.replace('https://everyayah.com/data/', '')}
-                      compact
-                    />
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCD6C8] dark:border-[#2B2824]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const lines = [
-                        `Tajweed Studio — Ustadh Recitation Summary`,
-                        `Verse: Surah ${surahNumber}, Ayah ${ayahNumber} (${selectedReciter.name})`,
-                        `Accuracy Score: ${sessionAccuracy !== null ? `${sessionAccuracy}%` : 'N/A'}`,
-                        `Telemetry: Ghunnah ${telemetry?.ghunnahPct ?? '—'}% · Tafkheem ${
-                          telemetry?.tafkheemPct ?? '—'
-                        }% · Madd ${maddBeatsRounded.toFixed(1)}b · Clarity ${
-                          telemetry?.consonantClarityPct ?? '—'
-                        }%`,
-                        flaggedComposite.length === 0
-                          ? `Flagged Words: None (All words verified)`
-                          : `Flagged Words:\n${flaggedComposite
-                              .map(
-                                (fc) =>
-                                  `- W${String(fc.wordIndex + 1).padStart(2, '0')} (${fc.score}%): ${fc.reasons.join('; ')}`
-                              )
-                              .join('\n')}`,
-                      ];
-                      navigator.clipboard?.writeText(lines.join('\n')).then(() => {
-                        setCopiedReport(true);
-                        setTimeout(() => setCopiedReport(false), 2000);
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#DCD6C8] dark:border-[#2B2824] text-[11px] font-medium rounded-[2px] cursor-pointer hover:border-[#236B4E]"
-                  >
-                    {copiedReport ? (
-                      <>
-                        <Check className="w-3 h-3 text-[#236B4E]" strokeWidth={1.5} />
-                        <span className="text-[#236B4E]">Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" strokeWidth={1.5} />
-                        <span>Copy Report for Ustadh</span>
-                      </>
-                    )}
-                  </button>
-
-                  <div className="flex items-center gap-2 ml-auto">
-                    <button
-                      type="button"
-                      onClick={() => startTake()}
-                      className="px-3 py-1.5 border border-[#DCD6C8] dark:border-[#2B2824] text-xs font-medium rounded-[2px] cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                    {onNavigateAyah && (!totalAyahs || ayahNumber < totalAyahs) && (
-                      <button
-                        type="button"
-                        onClick={() => onNavigateAyah(ayahNumber + 1)}
-                        className="px-3 py-1.5 bg-[#236B4E] text-[#F6F3EC] text-xs font-medium rounded-[2px] cursor-pointer"
-                      >
-                        Next Ayah →
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <p className="text-[10px] text-[#635E56] dark:text-[#968E82]">
-                  Automatic tajweed feedback can be wrong. It does not replace a qualified teacher.
-                </p>
-              </div>
+              <VoiceTakeSummaryPanel
+                surahNumber={surahNumber}
+                ayahNumber={ayahNumber}
+                totalAyahs={totalAyahs}
+                reciterName={selectedReciter.name}
+                reciterBaseUrl={selectedReciter.baseUrl}
+                sessionAccuracy={sessionAccuracy}
+                flaggedComposite={flaggedComposite}
+                isFinalTake={isFinalTake}
+                wordTimings={wordTimings}
+                estimatedWordTimings={estimatedWordTimings}
+                compositeScores={compositeScores}
+                postTakeReport={postTakeReport}
+                takeMistakeSnippets={takeMistakeSnippets}
+                telemetry={telemetry}
+                maddBeatsRounded={maddBeatsRounded}
+                copiedReport={copiedReport}
+                setCopiedReport={setCopiedReport}
+                onRetry={() => startTake()}
+                onNavigateAyah={onNavigateAyah}
+              />
             )}
           </div>
         ) : (
@@ -2933,47 +2565,13 @@ export function VoiceRecorder({
       <audio ref={refAudioElRef} src={referenceAudioUrl} preload="none" className="hidden" />
       <audio ref={userAudioElRef} src={userAudioUrl ?? undefined} preload="none" className="hidden" />
 
-      {/* Tarteel-Style Floating Center Mic Dock */}
-      <div
-        dir="ltr"
-        className="fixed bottom-[calc(3.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 border border-[#181715] dark:border-[#EDE8DE] bg-[#F6F3EC] dark:bg-[#121110] p-1 rounded-[2px]"
-      >
-        <button
-          type="button"
-          onClick={() => (isListening ? stopTake() : startTake())}
-          disabled={isModelLoading}
-          className={cn(
-            'min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-2.5 font-mono text-xs uppercase tracking-wider font-semibold rounded-[2px] cursor-pointer transition-colors disabled:opacity-40 whitespace-nowrap',
-            isListening
-              ? 'bg-[#A8382B] text-[#F6F3EC]'
-              : 'bg-[#236B4E] text-[#F6F3EC]'
-          )}
-        >
-          {isModelLoading ? (
-            <Loader2 className="w-4 h-4 animate-spin pointer-events-none" />
-          ) : isListening ? (
-            <Square className="w-4 h-4 pointer-events-none" fill="currentColor" />
-          ) : (
-            <Mic className="w-4 h-4 pointer-events-none" strokeWidth={1.5} />
-          )}
-          <span>{isListening ? 'Stop Reciting' : 'Recite Live (R)'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handlePlayReference}
-          disabled={isListening}
-          aria-label="Hear Reference Qari"
-          className="min-h-[52px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 border border-[#DCD6C8] dark:border-[#2B2824] bg-[#EFECE3] dark:bg-[#1A1816] font-mono text-[11px] uppercase tracking-wider rounded-[2px] cursor-pointer disabled:opacity-40 whitespace-nowrap"
-        >
-          {isPlayingRef ? (
-            <Square className="w-3.5 h-3.5 text-[#B57C24] fill-current" />
-          ) : (
-            <Play className="w-3.5 h-3.5 text-[#B57C24]" strokeWidth={1.5} />
-          )}
-          <span className="hidden sm:inline">{isPlayingRef ? 'Stop Qari' : 'Hear Qari'}</span>
-        </button>
-      </div>
+      <VoiceFloatingMicDock
+        isListening={isListening}
+        isModelLoading={isModelLoading}
+        isPlayingRef={isPlayingRef}
+        onToggleRecite={() => (isListening ? stopTake() : startTake())}
+        onPlayReference={handlePlayReference}
+      />
     </div>
   );
 }
