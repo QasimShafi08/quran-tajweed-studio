@@ -72,12 +72,24 @@ An offline-capable, local-first and self-hostable Quranic reading, recitation, *
   - Parameterized via `docker-compose.yml` and `.env.example` (`COMPOSE_PROJECT_NAME=itqan`, `ITQAN_NETWORK_NAME=itqan_net`, `WEB_HOST_PORT=3000`, `API_HOST_PORT=8000`, `NEXT_PUBLIC_API_BASE_URL`, `CORS_ALLOWED_ORIGINS`, `API_MEMORY_LIMIT`, `API_CPU_LIMIT`, `CUDA_MEMORY_FRACTION`, `IDLE_UNLOAD_SECONDS`).
   - `scripts/deploy-itqan.sh` uses main default ports (`3000` web / `8000` API) on a clean host and automatically selects isolated non-conflicting fallback ports if a shared host already has services listening (supports `--dry-run` and `--with-caddy` for optional Caddy edge TLS).
   - CI/CD & Docker images: `.github/workflows/ci.yml` and `.github/workflows/docker-publish.yml` (`linux/amd64` + `linux/arm64` images published to `ghcr.io`).
+- **Local macOS Staging Workflow (Before Pushing to `main`):**
+  - Isolate staging work on a branch or worktree (`git checkout -b dev` or `git worktree add ../quran-app-staging -b staging`).
+  - Use `./scripts/dev-mac.sh` for fast local iteration, then verify full containerized builds locally on Apple Silicon or Intel Macs with `docker-compose.local.yml` (which builds `web` and CPU-mode `api` locally instead of pulling `ghcr.io` images while preserving port overrides, isolated volumes, and resource limits).
 
 ```bash
-# Preview adaptive deployment ports & generated .env without starting containers
-./scripts/deploy-itqan.sh --dry-run
+# 1. Isolate local staging branch or worktree
+git checkout -b dev
+# or: git worktree add ../quran-app-staging -b staging
+
+# 2. Fast macOS local iteration
+./scripts/dev-mac.sh
+
+# 3. Full local container staging preview (macOS Apple Silicon / Intel)
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+docker compose -f docker-compose.yml -f docker-compose.local.yml down
 
 # Adaptive self-hosted deployment (uses 3000/8000 if free, else picks isolated fallback ports)
+./scripts/deploy-itqan.sh --dry-run
 ./scripts/deploy-itqan.sh
 
 # Frontend checks & build

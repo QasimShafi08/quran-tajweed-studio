@@ -1,0 +1,28 @@
+# Local macOS (Apple Silicon / Intel) Docker Compose override for staging previews.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml down
+
+services:
+  web:
+    image: itqan-web:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_QURANLAB_KEY: ${NEXT_PUBLIC_QURANLAB_KEY:-}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        NEXT_PUBLIC_BETA_PASSCODE: ${NEXT_PUBLIC_BETA_PASSCODE:-}
+        NEXT_PUBLIC_UMAMI_SCRIPT_URL: ${NEXT_PUBLIC_UMAMI_SCRIPT_URL:-}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
+        NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
+
+  api:
+    image: itqan-api:local
+    pull_policy: build
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+      args:
+        INSTALL_CUDA: "false"
