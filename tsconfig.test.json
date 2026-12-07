@@ -149,6 +149,9 @@
     "src/lib/__tests__/voiceRecorderUtils.test.ts",
     "src/lib/diagnostics/xrayGlossary.ts",
     "src/lib/diagnostics/engineVerification.ts",
-    "src/lib/__tests__/engineVerificationAndGlossary.test.ts"
+    "src/lib/__tests__/engineVerificationAndGlossary.test.ts",
+    "src/lib/beta/betaModeStore.ts",
+    "src/lib/beta/snapshotReportGenerator.ts",
+    "src/lib/__tests__/betaModeAndSnapshot.test.ts"
   ]
 }

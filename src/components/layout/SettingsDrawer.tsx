@@ -7,6 +7,7 @@ import { RECITERS } from '@/types/quran';
 import { useAudioStore } from '@/store/audioStore';
 import { diagnoseTajweedClient, formatTajweedStatusBadge } from '@/lib/quranlab/client';
 import { OnnxAsrOptInCard } from '@/components/audio/OnnxAsrOptInCard';
+import { BetaModePanel } from '@/components/beta/BetaModePanel';
 import { getDetectedAudioSampleRate } from '@/lib/audio/iosUnlock';
 import {
   AUDIO_INPUT_DEVICE_KEY,
@@ -287,6 +288,9 @@ export function SettingsDrawer({ isOpen, onClose }: SettingsDrawerProps) {
             <p className="font-mono text-[11px] text-[#236B4E]">{backupMessage}</p>
           )}
         </section>
+
+        {/* 5. Password-Gated Beta Mode & Non-PII Snapshot Export */}
+        <BetaModePanel />
       </div>
     </Drawer>
   );
