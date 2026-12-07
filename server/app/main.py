@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from app.content_cache import BoundedTTLCache
 from app.engines.quran_g2p_oracle import oracle as tajweed_oracle
 from app.engines.dsp_acoustics import analyze_pcm_acoustics
 from app.engines.wav2vec2_ctc import Wav2Vec2CtcScorer
@@ -45,6 +46,12 @@ RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "60"))
 RATE_LIMIT_WINDOW_SEC = float(os.getenv("RATE_LIMIT_WINDOW_SEC", "60.0"))
 MAX_AUDIO_BASE64_BYTES = int(os.getenv("MAX_AUDIO_BASE64_BYTES", str(8 * 1024 * 1024)))
 FSRS_SYNC_TOKEN = os.getenv("FSRS_SYNC_TOKEN", "").strip()
+QURANCOM_CACHE_DIR = Path(os.getenv("QURANCOM_CACHE_DIR", str(CACHE_ROOT / "qurancom")))
+QURANCOM_CACHE_TTL_SEC = max(60.0, float(os.getenv("QURANCOM_CACHE_TTL_SEC", "86400")))
+QURANCOM_CACHE_MAX_ENTRIES = max(16, int(os.getenv("QURANCOM_CACHE_MAX_ENTRIES", "1024")))
+QURANCOM_DISK_CACHE_ENABLED = os.getenv("QURANCOM_DISK_CACHE_ENABLED", "true").lower() == "true"
+QURANCOM_DISK_CACHE_MAX_MB = max(1, int(os.getenv("QURANCOM_DISK_CACHE_MAX_MB", "128")))
+QURANCOM_UPSTREAM_TIMEOUT_SEC = max(1.0, min(30.0, float(os.getenv("QURANCOM_UPSTREAM_TIMEOUT_SEC", "10.0"))))
 
 ENABLE_MUAALEM_MODEL = os.getenv("ENABLE_MUAALEM_MODEL", "true").lower() == "true"
 ENABLE_WAQF_SEGMENTER = os.getenv("ENABLE_WAQF_SEGMENTER", "true").lower() == "true"
@@ -257,6 +264,8 @@ async def lifespan(_app: FastAPI):
     HF_HOME.mkdir(parents=True, exist_ok=True)
     QARI_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     (CACHE_ROOT / "models").mkdir(parents=True, exist_ok=True)
+    if QURANCOM_DISK_CACHE_ENABLED:
+        QURANCOM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     runtime.lifecycle.configure_cuda_guardrails()
     runtime._idle_task = asyncio.create_task(_idle_unload_loop())
@@ -443,12 +452,14 @@ async def _collect_operational_metrics(request: Request, call_next: Callable[[Re
 async def get_metrics_summary() -> dict[str, Any]:
     out = operational_metrics.summary()
     out["usageCounters"] = usage_telemetry.snapshot()
+    out["contentCache"] = qurancom_cache.stats()
     return out
 
 
 @app.get("/v1/health")
 async def get_health() -> dict[str, Any]:
     ok_disk, free_disk_gb = runtime.lifecycle.has_sufficient_disk()
+    cache_stats = qurancom_cache.stats()
     return {
         "status": "ok",
         "uptimeSec": round(time.monotonic() - START_TIME, 2),
@@ -483,6 +494,12 @@ async def get_health() -> dict[str, Any]:
         },
         "postgresConnected": runtime.pg_pool is not None,
         "redisConnected": runtime.redis_client is not None,
+        "contentCache": {
+            "entries": cache_stats["entries"],
+            "hits": cache_stats["hits"],
+            "misses": cache_stats["misses"],
+            "diskEnabled": cache_stats["diskEnabled"],
+        },
         "version": APP_VERSION,
     }
 
@@ -960,6 +977,120 @@ async def proxy_tilawa_model(filename: str) -> FileResponse:
     cache_path = CACHE_ROOT / "models" / safe_rel
     media_type = "application/json" if safe_rel.endswith(".json") else "application/octet-stream"
     return await _fetch_and_cache_file(upstream, cache_path, media_type)
+
+
+qurancom_cache = BoundedTTLCache(
+    max_entries=QURANCOM_CACHE_MAX_ENTRIES,
+    ttl_sec=QURANCOM_CACHE_TTL_SEC,
+    disk_dir=QURANCOM_CACHE_DIR,
+    disk_enabled=QURANCOM_DISK_CACHE_ENABLED,
+    max_disk_bytes=QURANCOM_DISK_CACHE_MAX_MB * 1024 * 1024,
+)
+
+LANG_CODE_RE = re.compile(r"^[a-z]{2,8}$")
+
+
+async def _fetch_qurancom_cached_json(
+    namespace: str,
+    cache_key: str,
+    upstream_url: str,
+) -> JSONResponse:
+    cached, source = qurancom_cache.get(namespace, cache_key)
+    if cached is not None:
+        return JSONResponse(
+            content=cached,
+            headers={
+                "X-Cache": f"HIT-{source.upper()}",
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=QURANCOM_UPSTREAM_TIMEOUT_SEC,
+        ) as client:
+            resp = await client.get(upstream_url)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Upstream Quran.com request timed out.",
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Upstream Quran.com request failed.",
+        ) from exc
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Upstream Quran.com returned status {resp.status_code}.",
+        )
+
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Upstream Quran.com returned invalid JSON.",
+        ) from exc
+
+    qurancom_cache.set(namespace, cache_key, payload)
+    return JSONResponse(
+        content=payload,
+        headers={
+            "X-Cache": "MISS",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
+@app.get("/v1/mushaf/page/{page}")
+async def get_cached_mushaf_page(
+    request: Request,
+    page: int = ApiPath(ge=1, le=604),
+    mushaf: str = Query(default="uthmani", min_length=1, max_length=32),
+    words: bool = Query(default=True),
+    perPage: int = Query(default=50, ge=1, le=50),
+) -> JSONResponse:
+    _enforce_rate_limit(request)
+    mushaf_clean = mushaf.strip()
+    if mushaf_clean in (".", "..") or not SAFE_SEGMENT_RE.match(mushaf_clean):
+        raise HTTPException(status_code=400, detail="Invalid mushaf parameter.")
+
+    cache_key = f"p{page}:m{mushaf_clean}:w{1 if words else 0}:n{perPage}"
+    upstream = (
+        f"https://api.quran.com/api/v4/verses/by_page/{page}"
+        f"?words={'true' if words else 'false'}&word_fields=line_number,text_uthmani&per_page={perPage}"
+    )
+    if mushaf_clean.isdigit():
+        upstream += f"&mushaf={mushaf_clean}"
+    return await _fetch_qurancom_cached_json("mushaf", cache_key, upstream)
+
+
+@app.get("/v1/tafsir/mukhtasar/{surah}/{ayah}")
+async def get_cached_mukhtasar_tafsir(
+    request: Request,
+    surah: int = ApiPath(ge=1, le=114),
+    ayah: int = ApiPath(ge=1, le=286),
+    tafsirId: int = Query(default=169, ge=1, le=9999),
+    translationId: int = Query(default=20, ge=0, le=9999),
+    lang: str = Query(default="ar", min_length=2, max_length=8),
+) -> JSONResponse:
+    _enforce_rate_limit(request)
+    lang_clean = lang.strip().lower()
+    if not LANG_CODE_RE.match(lang_clean):
+        raise HTTPException(status_code=400, detail="Invalid language parameter.")
+
+    cache_key = f"s{surah}:a{ayah}:t{tafsirId}:tr{translationId}:l{lang_clean}"
+    upstream = (
+        f"https://api.quran.com/api/v4/verses/by_key/{surah}:{ayah}"
+        f"?tafsirs={tafsirId}&language={lang_clean}"
+    )
+    if translationId > 0:
+        upstream += f"&translations={translationId}"
+    return await _fetch_qurancom_cached_json("tafsir", cache_key, upstream)
 
 
 def _verify_fsrs_sync_auth(request: Request) -> None:
