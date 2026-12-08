@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Callable
@@ -22,6 +23,8 @@ from app.dependencies import (
     runtime,
 )
 from app.routers import compute_router, content_router, system_router
+
+logger = logging.getLogger(__name__)
 
 
 async def _idle_unload_loop() -> None:
@@ -57,7 +60,8 @@ async def lifespan(_app: FastAPI):
                     );
                     """
                 )
-        except Exception:
+        except Exception as exc:
+            logger.warning("PostgreSQL connection failed at startup; using in-memory sync fallback: %s", exc)
             runtime.pg_pool = None
 
     if REDIS_URL:
@@ -65,7 +69,8 @@ async def lifespan(_app: FastAPI):
             import redis.asyncio as aioredis  # type: ignore
 
             runtime.redis_client = aioredis.from_url(REDIS_URL, decode_responses=True)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Redis connection failed at startup; continuing without Redis: %s", exc)
             runtime.redis_client = None
 
     yield

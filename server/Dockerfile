@@ -25,7 +25,9 @@ RUN if [ "$INSTALL_CUDA" = "true" ]; then \
 
 COPY app ./app
 
-RUN mkdir -p /data/cache /data/hf-cache /data/qari-cache && useradd --create-home --shell /bin/bash appuser \
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser \
+    && mkdir -p /data/cache /data/hf-cache /data/qari-cache \
     && chown -R appuser:appuser /app /data/cache /data/hf-cache /data/qari-cache
 USER appuser
 

@@ -5,6 +5,9 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   build-images:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +59,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Normalize GHCR owner
+        id: meta
+        run: |
+          OWNER=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -67,24 +78,46 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ${{ matrix.service }} (${{ matrix.platform }}) by digest
-        id: build
+      - name: Build and push web (${{ matrix.platform }}) by digest
+        id: build_web
+        if: matrix.service == 'web'
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/qasimshafi08/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ steps.meta.outputs.owner }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: |
             NEXT_PUBLIC_QURANLAB_KEY=${{ secrets.NEXT_PUBLIC_QURANLAB_KEY }}
-            BUG_REPORT_TOKEN=${{ secrets.BUG_REPORT_TOKEN }}
+            NEXT_PUBLIC_UMAMI_SCRIPT_URL=${{ vars.NEXT_PUBLIC_UMAMI_SCRIPT_URL }}
+            NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ vars.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
+            NEXT_PUBLIC_DONATE_URL=${{ vars.NEXT_PUBLIC_DONATE_URL }}
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+      - name: Build and push api (${{ matrix.platform }}) by digest
+        id: build_api
+        if: matrix.service == 'api'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/${{ steps.meta.outputs.owner }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          build-args: |
+            INSTALL_CUDA=false
           cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
 
       - name: Export image digest
         run: |
           mkdir -p /tmp/digests
-          echo "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.service }}-${{ matrix.arch }}"
+          DIGEST="${{ steps.build_web.outputs.digest || steps.build_api.outputs.digest }}"
+          echo "$DIGEST" > "/tmp/digests/${{ matrix.service }}-${{ matrix.arch }}"
 
       - name: Upload digest artifact
         uses: actions/upload-artifact@v4
@@ -114,20 +147,34 @@ jobs:
 
       - name: Create and push multi-arch manifests
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
+          OWNER=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TARGET_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          SHORT_SHA="${TARGET_SHA::7}"
           WEB_AMD64=$(cat /tmp/digests/web-amd64)
           WEB_ARM64=$(cat /tmp/digests/web-arm64)
           API_AMD64=$(cat /tmp/digests/api-amd64)
           API_ARM64=$(cat /tmp/digests/api-arm64)
 
-          docker buildx imagetools create \
-            -t ghcr.io/qasimshafi08/quran-tajweed-studio-web:latest \
-            -t "ghcr.io/qasimshafi08/quran-tajweed-studio-web:sha-${SHORT_SHA}" \
-            "ghcr.io/qasimshafi08/quran-tajweed-studio-web@${WEB_AMD64}" \
-            "ghcr.io/qasimshafi08/quran-tajweed-studio-web@${WEB_ARM64}"
+          WEB_TAGS=(
+            -t "ghcr.io/${OWNER}/quran-tajweed-studio-web:latest"
+            -t "ghcr.io/${OWNER}/quran-tajweed-studio-web:sha-${SHORT_SHA}"
+          )
+          API_TAGS=(
+            -t "ghcr.io/${OWNER}/quran-tajweed-studio-api:latest"
+            -t "ghcr.io/${OWNER}/quran-tajweed-studio-api:sha-${SHORT_SHA}"
+          )
+
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            WEB_TAGS+=(-t "ghcr.io/${OWNER}/quran-tajweed-studio-web:${{ github.ref_name }}")
+            API_TAGS+=(-t "ghcr.io/${OWNER}/quran-tajweed-studio-api:${{ github.ref_name }}")
+          fi
 
           docker buildx imagetools create \
-            -t ghcr.io/qasimshafi08/quran-tajweed-studio-api:latest \
-            -t "ghcr.io/qasimshafi08/quran-tajweed-studio-api:sha-${SHORT_SHA}" \
-            "ghcr.io/qasimshafi08/quran-tajweed-studio-api@${API_AMD64}" \
-            "ghcr.io/qasimshafi08/quran-tajweed-studio-api@${API_ARM64}"
+            "${WEB_TAGS[@]}" \
+            "ghcr.io/${OWNER}/quran-tajweed-studio-web@${WEB_AMD64}" \
+            "ghcr.io/${OWNER}/quran-tajweed-studio-web@${WEB_ARM64}"
+
+          docker buildx imagetools create \
+            "${API_TAGS[@]}" \
+            "ghcr.io/${OWNER}/quran-tajweed-studio-api@${API_AMD64}" \
+            "ghcr.io/${OWNER}/quran-tajweed-studio-api@${API_ARM64}"
