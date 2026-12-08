@@ -52,6 +52,7 @@ import { installGlobalAudioGestureUnlock } from '@/lib/audio/iosUnlock';
 import { MistakeSnippetCompareList } from '@/components/coach/RecitationFeedbackCard';
 import { CommandPalette } from './CommandPalette';
 import { SettingsDrawer } from './SettingsDrawer';
+import { AccountHeaderPill } from './AccountHeaderPill';
 import { useUiMode } from '@/context/UiModeContext';
 import { DevTelemetryDrawer, DevXRaySidebarPill } from '@/components/dev/DevTelemetryDrawer';
 import { registerServiceWorker } from '@/lib/pwa/registerServiceWorker';
@@ -455,6 +456,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               About
             </Link>
+            <AccountHeaderPill />
             <div
               role="group"
               aria-label="Interface Mode"
