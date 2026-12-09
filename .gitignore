@@ -21,3 +21,5 @@ server-data/
 .agents/skills/quranlab-sdk/quranlab-sdk.checked
 .vercel
 server/.venv/
+node_modules
+server/.venv
