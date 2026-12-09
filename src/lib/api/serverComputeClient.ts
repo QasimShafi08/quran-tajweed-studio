@@ -6,6 +6,11 @@
 // ============================================================================
 
 import { detectTilawaDeviceProfile } from '../audio/tilawaDeviceProfile';
+import {
+  getEngineSettingsSnapshot,
+  useEngineSettingsStore,
+  type ComputeLocationMode,
+} from '../stores/engineSettingsStore';
 
 export const SERVER_API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_SERVER_API_URL ?? '';
@@ -71,6 +76,37 @@ export function resetServerCircuitBreaker(): void {
   circuitOpenedAtMs = null;
 }
 
+export interface ProcessingStatusBadge {
+  tone: 'green' | 'amber';
+  label: string;
+  isServerActive: boolean;
+}
+
+export function getProcessingStatusBadge(
+  computeLocationMode: ComputeLocationMode,
+  serverFallbackActive: boolean
+): ProcessingStatusBadge {
+  if (computeLocationMode === 'browser_only') {
+    return {
+      tone: 'green',
+      label: 'Private · On-Device',
+      isServerActive: false,
+    };
+  }
+  if (serverFallbackActive) {
+    return {
+      tone: 'amber',
+      label: 'Server unreachable · Using On-Device',
+      isServerActive: false,
+    };
+  }
+  return {
+    tone: 'green',
+    label: 'Connected · Server Boost',
+    isServerActive: true,
+  };
+}
+
 export function shouldUseServerFallbackForAppleMobile(nav?: {
   userAgent?: string;
   platform?: string;
@@ -97,7 +133,12 @@ async function fetchWithCircuitBreaker<T>(
   path: string,
   init?: RequestInit
 ): Promise<T | null> {
+  const { computeLocationMode } = getEngineSettingsSnapshot();
+  if (computeLocationMode === 'browser_only') {
+    return null;
+  }
   if (typeof fetch === 'undefined' || isServerCircuitOpen()) {
+    useEngineSettingsStore.getState().setServerFallbackActive(true);
     return null;
   }
   const controller = new AbortController();
@@ -111,11 +152,14 @@ async function fetchWithCircuitBreaker<T>(
       if (res.status >= 500 || res.status === 404) {
         circuitOpenedAtMs = Date.now();
       }
+      useEngineSettingsStore.getState().setServerFallbackActive(true);
       return null;
     }
+    useEngineSettingsStore.getState().setServerFallbackActive(false);
     return (await res.json()) as T;
   } catch {
     circuitOpenedAtMs = Date.now();
+    useEngineSettingsStore.getState().setServerFallbackActive(true);
     return null;
   } finally {
     clearTimeout(timer);

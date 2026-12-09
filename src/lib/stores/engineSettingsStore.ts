@@ -9,9 +9,11 @@ import { create } from 'zustand';
 
 export const ENGINE_SETTINGS_STORAGE_KEY = 'quran-studio-v2-engines';
 export const RECITATION_REVIEW_MODE_STORAGE_KEY = 'qts_recitation_review_mode';
+export const COMPUTE_LOCATION_MODE_STORAGE_KEY = 'qts_compute_location_mode';
 
 export type RecitationReviewMode = 'hifz_tarteel' | 'acoustic_studio';
 export type RecitationSessionScope = 'single_ayah' | 'full_page' | 'custom_range';
+export type ComputeLocationMode = 'browser_only' | 'server_connected';
 
 export interface EngineSettingsFlags {
   preDspEnabled: boolean;
@@ -30,6 +32,7 @@ export interface EngineSettingsFlags {
   hifzHaltOnMistake: boolean;
   hideWords: boolean;
   sessionScope: RecitationSessionScope;
+  computeLocationMode: ComputeLocationMode;
 }
 
 export type EngineSettingKey = keyof EngineSettingsFlags;
@@ -51,6 +54,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettingsFlags = {
   hifzHaltOnMistake: false,
   hideWords: false,
   sessionScope: 'single_ayah',
+  computeLocationMode: 'server_connected',
 };
 
 export function loadEngineSettingsFromStorage(): EngineSettingsFlags {
@@ -63,11 +67,17 @@ export function loadEngineSettingsFromStorage(): EngineSettingsFlags {
       modeRaw === 'hifz_tarteel' || modeRaw === 'acoustic_studio'
         ? modeRaw
         : parsed.recitationReviewMode;
+    const computeRaw = window.localStorage.getItem(COMPUTE_LOCATION_MODE_STORAGE_KEY);
+    const persistedCompute: ComputeLocationMode | undefined =
+      computeRaw === 'browser_only' || computeRaw === 'server_connected'
+        ? computeRaw
+        : parsed.computeLocationMode;
 
     return {
       ...DEFAULT_ENGINE_SETTINGS,
       ...parsed,
       ...(persistedMode ? { recitationReviewMode: persistedMode } : {}),
+      ...(persistedCompute ? { computeLocationMode: persistedCompute } : {}),
     };
   } catch {
     return { ...DEFAULT_ENGINE_SETTINGS };
@@ -79,15 +89,19 @@ function saveEngineSettingsToStorage(settings: EngineSettingsFlags): void {
   try {
     window.localStorage.setItem(ENGINE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     window.localStorage.setItem(RECITATION_REVIEW_MODE_STORAGE_KEY, settings.recitationReviewMode);
+    window.localStorage.setItem(COMPUTE_LOCATION_MODE_STORAGE_KEY, settings.computeLocationMode);
   } catch {
     // ignore storage errors
   }
 }
 
 export interface EngineSettingsStoreState extends EngineSettingsFlags {
+  serverFallbackActive: boolean;
   setEngineSetting: <K extends EngineSettingKey>(key: K, value: EngineSettingsFlags[K]) => void;
   applyInstantMistakePreset: (enabled: boolean) => void;
   setRecitationReviewMode: (mode: RecitationReviewMode) => void;
+  setComputeLocationMode: (mode: ComputeLocationMode) => void;
+  setServerFallbackActive: (active: boolean) => void;
   setHifzHaltOnMistake: (enabled: boolean) => void;
   setHifzTashkeelStrict: (enabled: boolean) => void;
   setHideWords: (enabled: boolean) => void;
@@ -113,11 +127,13 @@ function pickFlags(state: EngineSettingsFlags): EngineSettingsFlags {
     hifzHaltOnMistake: state.hifzHaltOnMistake,
     hideWords: state.hideWords,
     sessionScope: state.sessionScope,
+    computeLocationMode: state.computeLocationMode,
   };
 }
 
 export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => ({
   ...loadEngineSettingsFromStorage(),
+  serverFallbackActive: false,
 
   setEngineSetting: (key, value) =>
     set((state) => {
@@ -225,10 +241,25 @@ export const useEngineSettingsStore = create<EngineSettingsStoreState>((set) => 
       return { sessionScope: scope };
     }),
 
+  setComputeLocationMode: (mode) =>
+    set((state) => {
+      const next: EngineSettingsFlags = {
+        ...pickFlags(state),
+        computeLocationMode: mode,
+      };
+      saveEngineSettingsToStorage(next);
+      return {
+        computeLocationMode: mode,
+        ...(mode === 'browser_only' ? { serverFallbackActive: false } : {}),
+      };
+    }),
+
+  setServerFallbackActive: (active) => set({ serverFallbackActive: active }),
+
   resetEngineSettings: () => {
     const next = { ...DEFAULT_ENGINE_SETTINGS };
     saveEngineSettingsToStorage(next);
-    set(next);
+    set({ ...next, serverFallbackActive: false });
   },
 }));
 

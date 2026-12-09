@@ -3,9 +3,11 @@
 import React from 'react';
 import { BookOpenCheck, Eye, EyeOff, Flag, PauseCircle, Sparkles } from 'lucide-react';
 import type {
+  ComputeLocationMode,
   RecitationReviewMode,
   RecitationSessionScope,
 } from '../../lib/stores/engineSettingsStore';
+import { ProcessingModeToggle } from './ProcessingModeToggle';
 import { cn } from '../../lib/utils';
 
 export interface RecitationModeBarProps {
@@ -15,9 +17,12 @@ export interface RecitationModeBarProps {
   hifzTashkeelStrict: boolean;
   hideWords: boolean;
   activeMistakeCount: number;
+  computeLocationMode?: ComputeLocationMode;
+  serverFallbackActive?: boolean;
   rangeFromAyah?: number;
   rangeToAyah?: number;
   onChangeReviewMode: (mode: RecitationReviewMode) => void;
+  onChangeComputeLocationMode?: (mode: ComputeLocationMode) => void;
   onChangeScope: (scope: RecitationSessionScope) => void;
   onToggleHaltOnMistake: () => void;
   onToggleTashkeelStrict: () => void;
@@ -33,9 +38,12 @@ export function RecitationModeBar({
   hifzTashkeelStrict,
   hideWords,
   activeMistakeCount,
+  computeLocationMode = 'server_connected',
+  serverFallbackActive = false,
   rangeFromAyah = 1,
   rangeToAyah = 7,
   onChangeReviewMode,
+  onChangeComputeLocationMode,
   onChangeScope,
   onToggleHaltOnMistake,
   onToggleTashkeelStrict,
@@ -216,6 +224,14 @@ export function RecitationModeBar({
           <span>Mistakes ({activeMistakeCount})</span>
         </button>
       </div>
+
+      {onChangeComputeLocationMode && (
+        <ProcessingModeToggle
+          computeLocationMode={computeLocationMode}
+          serverFallbackActive={serverFallbackActive}
+          onChangeMode={onChangeComputeLocationMode}
+        />
+      )}
     </div>
   );
 }
