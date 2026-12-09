@@ -6,19 +6,18 @@ node_modules/
 out/
 .test-dist/
 public/ort/
-
 # native ios / capacitor pods
 ios/App/Pods/
 ios/App/build/
 .capacitor/
-
 # vercel & local env files
 .vercel/
 .env*
 !.env.example
-
 # misc
 .DS_Store
 coverage/
 server-data/
 .agents/skills/quranlab-sdk/quranlab-sdk.checked
+.vercel
+server/.venv/
