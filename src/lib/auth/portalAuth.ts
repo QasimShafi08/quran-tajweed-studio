@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { timingSafeVerifyDevPassword, type DevPasswordCheckResult } from './devAuth';
 
@@ -147,27 +148,48 @@ export function verifyPortalSessionToken(
   }
 }
 
+function getFallbackUsersFilePath(): string {
+  return path.join(os.tmpdir(), 'itqan-users.json');
+}
+
 function readUsersFile(filePath: string): StoredUsersFile {
-  try {
-    if (!fs.existsSync(filePath)) return { users: [] };
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredUsersFile>;
-    return {
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-    };
-  } catch {
-    return { users: [] };
+  const candidates = [filePath, getFallbackUsersFilePath()];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const raw = fs.readFileSync(candidate, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<StoredUsersFile>;
+      return {
+        users: Array.isArray(parsed.users) ? parsed.users : [],
+      };
+    } catch {
+      continue;
+    }
   }
+  return { users: [] };
 }
 
 function writeUsersFile(filePath: string, data: StoredUsersFile): void {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  const writeTarget = (target: string) => {
+    const dir = path.dirname(target);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, target);
+  };
+
+  try {
+    writeTarget(filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      writeTarget(getFallbackUsersFilePath());
+      return;
+    }
+    throw err;
   }
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, filePath);
 }
 
 export function registerUserAccount(params: {

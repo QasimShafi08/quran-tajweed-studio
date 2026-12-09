@@ -46,8 +46,13 @@ services:
       NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
       NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
       DEV_CONSOLE_PASSWORD: ${DEV_CONSOLE_PASSWORD:-}
+      DEV_MASTER_EMAIL: ${DEV_MASTER_EMAIL:-}
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:-}
+      AUTH_USERS_FILE: ${AUTH_USERS_FILE:-/data/users.json}
       BUG_REPORT_TOKEN: ${BUG_REPORT_TOKEN:-}
       GITHUB_BUG_TOKEN: ${GITHUB_BUG_TOKEN:-}
+    volumes:
+      - ./server-data/web:/data
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     security_opt:
@@ -156,7 +161,6 @@ services:
 
   watchtower:
     image: containrrr/watchtower:latest
-    profiles: ["watchtower"]
     restart: unless-stopped
     command: ["--label-enable", "--cleanup", "--interval", "300"]
     environment:

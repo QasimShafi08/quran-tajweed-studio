@@ -273,13 +273,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <aside
         aria-label="Primary Navigation Sidebar"
         className={cn(
-          'hidden lg:flex flex-col shrink-0 sticky top-0 h-[100dvh] border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] transition-[width] duration-200 select-none z-30',
+          'hidden lg:flex flex-col shrink-0 sticky top-0 h-[100dvh] border-r border-[var(--border-hairline)] bg-[var(--bg-elevated)] transition-[width] duration-200 select-none z-30 overflow-hidden',
           sidebarCollapsed ? 'w-[64px]' : 'w-[224px]'
         )}
       >
         {/* Wordmark */}
-        <div className="h-12 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
-          <Link href="/" className="flex items-center gap-2.5 min-w-0">
+        <div className="h-12 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
+          <Link href="/" className="flex items-center gap-2.5 min-w-0 whitespace-nowrap">
             <span className="w-7 h-7 shrink-0 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
               ق
             </span>
@@ -371,7 +371,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* MAIN WORKSPACE COLUMN */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Global Top Utility Bar (48px) */}
-        <header className="sticky top-0 z-30 h-12 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
+        <header className="sticky top-0 z-30 h-12 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 sm:px-5 flex items-center justify-between gap-3 min-w-0 overflow-x-clip">
           {/* Left: Mobile Brand OR Desktop Sidebar Toggle + Quick Search */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {uiMode === 'studio' && (
@@ -392,11 +392,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/"
               className={cn(
-                'flex items-center gap-2 shrink-0',
+                'flex items-center gap-2 shrink-0 whitespace-nowrap mr-1',
                 uiMode === 'studio' ? 'lg:hidden' : ''
               )}
             >
-              <span className="w-7 h-7 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
+              <span className="w-7 h-7 shrink-0 border border-[var(--accent-brass)] rounded-[4px] flex items-center justify-center font-arabic text-base text-[var(--accent-brass)]">
                 ق
               </span>
               <span className="font-serif text-sm font-semibold tracking-tight hidden sm:inline-flex items-center gap-1.5">

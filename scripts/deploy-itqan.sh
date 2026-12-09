@@ -113,6 +113,12 @@ else
   upsert_env_var "$ENV_FILE" "WEB_HOST_PORT" "$WEB_PORT"
   upsert_env_var "$ENV_FILE" "API_HOST_PORT" "$API_PORT"
 
+  mkdir -p \
+    "$REPO_DIR/server-data/web" \
+    "$REPO_DIR/server-data/cache" \
+    "$REPO_DIR/server-data/hf-cache" \
+    "$REPO_DIR/server-data/qari-cache"
+
   if [[ "$WITH_CADDY" == "true" ]]; then
     docker compose --profile edge-caddy up -d
   else
