@@ -534,7 +534,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 min-w-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-8">
+        <main className="flex-1 min-w-0 min-h-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-8">
           {!isOnline && (
             <div
               role="status"
@@ -707,7 +707,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
               <MistakeSnippetCompareList
                 snippets={mistakeSnippets}
                 onDelete={(id) => {

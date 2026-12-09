@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  KhutbahLiveController,
   buildKhutbahSegment,
   formatKhutbahMarkdown,
   interceptQuranQuotation,
   isKhutbahChunkSilent,
   loadKhutbahSessions,
+  resolveKhutbahEndpoint,
+  type KhutbahSegment,
   type KhutbahSession,
+  type SpeechRecognitionLike,
 } from '../audio/khutbahLiveEngine';
 import { buildQuranIndexFromSurahs } from '../quran/quranIndex';
 
@@ -86,4 +90,122 @@ test('formatKhutbahMarkdown formats quotes and translations and SSR loadKhutbahS
   assert.match(md, /# Jumu'ah Khutbah/);
   assert.match(md, /\[Quran 112:1\]/);
   assert.match(md, /Say, He is Allah, One\./);
+});
+
+test('resolveKhutbahEndpoint returns same-origin /v1 path when server mode is active and null in browser_only', () => {
+  assert.equal(resolveKhutbahEndpoint(undefined, 'browser_only'), null);
+  assert.equal(resolveKhutbahEndpoint('', 'server_connected'), '/v1/khutbah/transcribe-chunk');
+  assert.equal(
+    resolveKhutbahEndpoint('https://api.example.com/', 'server_connected'),
+    'https://api.example.com/v1/khutbah/transcribe-chunk'
+  );
+});
+
+test('KhutbahLiveController emits interim and final Web Speech segments, handles permission error, and restarts on end', async () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  const prevWindow = g.window;
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  let lastRecognition: SpeechRecognitionLike | null = null;
+  let startCount = 0;
+
+  class MockSpeechRecognition implements SpeechRecognitionLike {
+    lang = '';
+    continuous = false;
+    interimResults = false;
+    maxAlternatives = 1;
+    onresult: SpeechRecognitionLike['onresult'] = null;
+    onerror: SpeechRecognitionLike['onerror'] = null;
+    onend: SpeechRecognitionLike['onend'] = null;
+    start() {
+      startCount += 1;
+    }
+    stop() {}
+    constructor() {
+      lastRecognition = this;
+    }
+  }
+
+  const fakeTrack = { stop() {} };
+  const fakeStream = { getTracks: () => [fakeTrack] };
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      mediaDevices: {
+        getUserMedia: async () => fakeStream,
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  g.window = {
+    SpeechRecognition: MockSpeechRecognition,
+    localStorage: {
+      getItem: () => 'browser_only',
+      setItem: () => {},
+      removeItem: () => {},
+    },
+  };
+
+  try {
+    const controller = new KhutbahLiveController();
+    const segments: KhutbahSegment[] = [];
+    const interims: string[] = [];
+    const errors: string[] = [];
+
+    const started = await controller.start({
+      targetLang: 'en',
+      onSegment: (seg) => segments.push(seg),
+      onInterimText: (text) => interims.push(text),
+      onError: (msg) => errors.push(msg),
+    });
+
+    assert.equal(started, true);
+    assert.ok(lastRecognition);
+    const rec = lastRecognition as SpeechRecognitionLike;
+    assert.equal(rec.lang, 'ar-SA');
+    assert.equal(rec.continuous, true);
+    assert.equal(rec.interimResults, true);
+    assert.equal(startCount, 1);
+
+    // Emit interim result
+    rec.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: false, 0: { transcript: 'الحمد لله' } },
+      },
+    });
+    assert.deepEqual(interims, ['الحمد لله']);
+
+    // Emit final result
+    rec.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, 0: { transcript: 'الحمد لله رب العالمين' } },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(segments.length, 1);
+    assert.equal(segments[0].arabicText, 'الحمد لله رب العالمين');
+
+    // Simulate onend auto-restart while active
+    rec.onend?.();
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(startCount, 2);
+
+    // Simulate permission denied error
+    rec.onerror?.({ error: 'not-allowed' });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /denied/i);
+
+    controller.stop();
+  } finally {
+    g.window = prevWindow;
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    } else {
+      delete g.navigator;
+    }
+  }
 });

@@ -108,7 +108,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${cormorant.variable} ${inter.variable} ${ibmPlexMono.variable} ${notoNaskh.variable} ${amiri.variable} ${scheherazade.variable}`}
     >
-      <body className="font-sans antialiased bg-[var(--bg-canvas)] text-[var(--ink-primary)] min-h-[100dvh] overflow-x-hidden pt-[env(safe-area-inset-top)]">
+      <body className="font-sans antialiased bg-[var(--bg-canvas)] text-[var(--ink-primary)] min-h-[100dvh] overflow-x-clip pt-[env(safe-area-inset-top)]">
         <Providers>
           <Suspense fallback={<div className="min-h-[100dvh] bg-[var(--bg-canvas)]" />}>
             <AppShell>{children}</AppShell>

@@ -48,7 +48,8 @@ import { ListenRangeModal } from '@/components/audio/ListenRangeModal';
 import { RangePlayerBar } from '@/components/audio/RangePlayerBar';
 import { useAudioStore, getMushafWordHighlightState } from '@/store/audioStore';
 import { useDevConsoleStore } from '@/lib/stores/devConsoleStore';
-import { playQariAyahSync } from '@/lib/audio/qariPlaybackController';
+import { playQariAyahSync, preloadQariAyah } from '@/lib/audio/qariPlaybackController';
+import { nextAyahRef, resolveNextAyahOnEnded } from '@/lib/audio/rangePlayer';
 import { unlockAudioSync } from '@/lib/audio/iosUnlock';
 import { cn } from '@/lib/utils';
 
@@ -529,6 +530,54 @@ export function MadaniMushafPageReader({
     });
   }, [cursorWordId]);
 
+  const playMushafReadAyah = useCallback(
+    (surahNum: number, ayahNum: number) => {
+      const st = useAudioStore.getState();
+      st.setCurrentTrack(surahNum, ayahNum);
+      st.play();
+      unlockAudioSync();
+      playQariAyahSync({
+        reciterIdOrSlug: st.activeReciter.id,
+        surah: surahNum,
+        ayah: ayahNum,
+        volume: st.volume,
+        playbackRate: st.playbackSpeed,
+        onPlaying: () => {
+          const cur = useAudioStore.getState();
+          cur.play();
+          const next = nextAyahRef({ surah: surahNum, ayah: ayahNum });
+          if (cur.autoAdvance && next) {
+            preloadQariAyah(cur.activeReciter.id, next.surah, next.ayah);
+          }
+        },
+        onError: () => {
+          useAudioStore.getState().pause();
+        },
+        onEnded: () => {
+          const cur = useAudioStore.getState();
+          const decision = resolveNextAyahOnEnded({
+            current: { surah: surahNum, ayah: ayahNum },
+            userPaused: cur.userPaused,
+            shouldRepeatAyah: !cur.userPaused && cur.consumeAyahRepeat(),
+            repeatMode: cur.repeatMode,
+            autoAdvance: cur.autoAdvance,
+          });
+          if ((decision.action === 'repeat_ayah' || decision.action === 'advance') && decision.next) {
+            const nextKey = `${decision.next.surah}:${decision.next.ayah}`;
+            const onCurrentPage = data?.words.some((w) => w.ayahKey === nextKey);
+            if (!onCurrentPage && onNavigatePageSilent && data) {
+              onNavigatePageSilent(Math.min(604, data.pageNumber + 1));
+            }
+            playMushafReadAyah(decision.next.surah, decision.next.ayah);
+          } else {
+            cur.pause();
+          }
+        },
+      });
+    },
+    [data, onNavigatePageSilent]
+  );
+
   const handleWordClick = useCallback(
     (word: MushafWord) => {
       if (isReciting) {
@@ -551,15 +600,10 @@ export function MadaniMushafPageReader({
         return;
       }
 
-      // Read mode: play Qari audio for this ayah
-      unlockAudioSync();
-      playQariAyahSync({
-        reciterIdOrSlug: activeReciter.id,
-        surah: word.surahNumber,
-        ayah: word.ayahNumber,
-      });
+      // Read mode: play Qari audio for this ayah with auto-advance
+      playMushafReadAyah(word.surahNumber, word.ayahNumber);
     },
-    [isReciting, hydratedWords, mode, repeatFromWord, activeReciter.id]
+    [isReciting, hydratedWords, mode, repeatFromWord, playMushafReadAyah]
   );
 
   const handleAyahBadgeClick = useCallback(

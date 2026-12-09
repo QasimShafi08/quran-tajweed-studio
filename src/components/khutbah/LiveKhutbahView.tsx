@@ -16,6 +16,7 @@ import {
   formatKhutbahMarkdown,
   loadKhutbahSessions,
   saveKhutbahSession,
+  type KhutbahLiveStatus,
   type KhutbahSegment,
   type KhutbahSession,
   type KhutbahTargetLang,
@@ -44,6 +45,12 @@ export function LiveKhutbahView({ onExit }: LiveKhutbahViewProps) {
   const [savedSessions, setSavedSessions] = useState<KhutbahSession[]>([]);
   const [copiedMd, setCopiedMd] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [interimText, setInterimText] = useState('');
+  const [liveStatus, setLiveStatus] = useState<KhutbahLiveStatus>({
+    state: 'idle',
+    engine: 'none',
+    message: 'Ready to listen',
+  });
 
   const controllerRef = useRef<KhutbahLiveController | null>(null);
   const sessionIdRef = useRef<string>(`khutbah-${Date.now()}`);
@@ -73,6 +80,8 @@ export function LiveKhutbahView({ onExit }: LiveKhutbahViewProps) {
     if (isListening) {
       controllerRef.current?.stop();
       setIsListening(false);
+      setInterimText('');
+      setLiveStatus({ state: 'stopped', engine: 'none', message: 'Paused' });
       persistCurrentSession(segments);
       return;
     }
@@ -84,13 +93,24 @@ export function LiveKhutbahView({ onExit }: LiveKhutbahViewProps) {
     const ok = await controllerRef.current.start({
       targetLang,
       onSegment: (seg) => {
+        setInterimText('');
         setSegments((prev) => {
           const next = [...prev, seg];
           persistCurrentSession(next);
           return next;
         });
       },
-      onError: (msg) => setErrorMsg(msg),
+      onInterimText: (text) => setInterimText(text),
+      onStatus: (status) => {
+        setLiveStatus(status);
+        if (status.state === 'error') {
+          setIsListening(false);
+        }
+      },
+      onError: (msg) => {
+        setErrorMsg(msg);
+        setIsListening(false);
+      },
     });
     setIsListening(ok);
   };
@@ -126,6 +146,30 @@ export function LiveKhutbahView({ onExit }: LiveKhutbahViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-[#236B4E]">Live Khutbah</span>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+              liveStatus.state === 'error'
+                ? 'border-[#A8382B]/40 bg-[#A8382B]/10 text-[#A8382B]'
+                : liveStatus.state === 'fallback_browser'
+                  ? 'border-[#B45309]/40 bg-[#B45309]/10 text-[#B45309]'
+                  : isListening
+                    ? 'border-[#236B4E]/40 bg-[#236B4E]/10 text-[#236B4E]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--ink-muted)]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                liveStatus.state === 'error'
+                  ? 'bg-[#A8382B]'
+                  : liveStatus.state === 'fallback_browser'
+                    ? 'bg-[#B45309] animate-pulse'
+                    : isListening
+                      ? 'bg-[#236B4E] animate-pulse'
+                      : 'bg-[var(--ink-muted)]'
+              }`}
+            />
+            <span>{liveStatus.message}</span>
+          </span>
 
           <select
             aria-label="Target translation language"
@@ -225,6 +269,20 @@ export function LiveKhutbahView({ onExit }: LiveKhutbahViewProps) {
               </p>
             </div>
           ))
+        )}
+        {interimText && (
+          <div className="p-3 rounded-[6px] border border-dashed border-[#236B4E]/40 bg-[#236B4E]/5 space-y-1">
+            <div className="text-[10px] font-medium uppercase tracking-wide text-[#236B4E]">
+              Listening live…
+            </div>
+            <div
+              dir="rtl"
+              lang="ar"
+              className={`font-quran leading-[2.0] text-[var(--ink-secondary)] opacity-85 ${arabicTextSize}`}
+            >
+              {interimText}
+            </div>
+          </div>
         )}
       </div>
 

@@ -127,6 +127,42 @@ export function advanceRepeatOrAyah(params: {
   return { done: true };
 }
 
+export interface AyahEndedDecision {
+  action: 'stop' | 'repeat_ayah' | 'advance';
+  next?: AyahRef;
+}
+
+/**
+ * Pure decision helper for single-track / Mushaf / Surah audio playback when
+ * an ayah track finishes playing.
+ */
+export function resolveNextAyahOnEnded(params: {
+  current: AyahRef;
+  userPaused: boolean;
+  shouldRepeatAyah: boolean;
+  repeatMode: 'off' | 'ayah' | 'surah';
+  autoAdvance: boolean;
+}): AyahEndedDecision {
+  if (params.userPaused) {
+    return { action: 'stop' };
+  }
+  if (params.shouldRepeatAyah || params.repeatMode === 'ayah') {
+    return { action: 'repeat_ayah', next: clampAyahRef(params.current) };
+  }
+  const clamped = clampAyahRef(params.current);
+  const maxAyahs = SURAH_AYAH_COUNTS[clamped.surah - 1] ?? 286;
+  if (clamped.ayah >= maxAyahs && params.repeatMode === 'surah') {
+    return { action: 'advance', next: { surah: clamped.surah, ayah: 1 } };
+  }
+  if (params.autoAdvance) {
+    const next = nextAyahRef(clamped);
+    if (next) {
+      return { action: 'advance', next };
+    }
+  }
+  return { action: 'stop' };
+}
+
 export function loadListenPrefs(): ListenPrefs {
   if (typeof window === 'undefined') {
     return { repeatCount: 1, playbackRate: 1, shadowPauseMultiplier: 0 };

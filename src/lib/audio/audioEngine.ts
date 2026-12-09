@@ -7,6 +7,7 @@ import { useAudioStore, type LoopMode } from '@/store/audioStore';
 import { useQuranStore } from '@/store/quranStore';
 import { getAyahAudioCandidateUrls } from '@/lib/api/quran';
 import { unlockAudioSync } from '@/lib/audio/iosUnlock';
+import { nextAyahRef, SURAH_AYAH_COUNTS } from '@/lib/audio/rangePlayer';
 
 export class SacredAudioEngine {
   private static instance: SacredAudioEngine | null = null;
@@ -160,28 +161,24 @@ export class SacredAudioEngine {
     this.isAdvancingTrack = true;
 
     const audioStore = useAudioStore.getState();
-    const quranStore = useQuranStore.getState();
-    const currentSurahObj = quranStore.currentSurah;
-    const maxAyahs = currentSurahObj?.numberOfAyahs || 286;
+    const maxAyahs = SURAH_AYAH_COUNTS[audioStore.currentSurah - 1] ?? 286;
 
-    let targetAyah = audioStore.currentAyah + 1;
-    let targetSurah = audioStore.currentSurah;
-
-    if (targetAyah > maxAyahs) {
-      if (audioStore.loopMode === 'surah') {
-        targetAyah = 1;
-      } else if (targetSurah < 114) {
-        targetSurah += 1;
-        targetAyah = 1;
-      } else {
-        // End of the entire Holy Quran
-        this.stopAndUnload();
+    if (audioStore.currentAyah >= maxAyahs && (audioStore.loopMode === 'surah' || audioStore.repeatMode === 'surah')) {
+      this.loadAndPlay(audioStore.currentSurah, 1, audioStore.activeReciter.subfolder, true).finally(() => {
         this.isAdvancingTrack = false;
-        return;
-      }
+      });
+      return;
     }
 
-    this.loadAndPlay(targetSurah, targetAyah, audioStore.activeReciter.subfolder, true).finally(() => {
+    const next = nextAyahRef({ surah: audioStore.currentSurah, ayah: audioStore.currentAyah });
+    if (!next) {
+      // End of the entire Holy Quran
+      this.stopAndUnload();
+      this.isAdvancingTrack = false;
+      return;
+    }
+
+    this.loadAndPlay(next.surah, next.ayah, audioStore.activeReciter.subfolder, true).finally(() => {
       this.isAdvancingTrack = false;
     });
   }
@@ -210,19 +207,11 @@ export class SacredAudioEngine {
 
   private handleTrackEnded(): void {
     const audioStore = useAudioStore.getState();
-    const maxAyahs =
-      useQuranStore.getState().currentSurah?.numberOfAyahs ||
-      audioStore.totalAyahsInSurah ||
-      286;
+    const maxAyahs = SURAH_AYAH_COUNTS[audioStore.currentSurah - 1] ?? 286;
 
-    if (audioStore.repeatMode === 'ayah' || audioStore.loopMode === 'ayah') {
+    if (audioStore.consumeAyahRepeat()) {
       this.seek(0);
       this.play();
-      return;
-    }
-
-    if (audioStore.autoAdvance && audioStore.currentAyah < maxAyahs) {
-      this.nextAyah();
       return;
     }
 
@@ -236,6 +225,11 @@ export class SacredAudioEngine {
         audioStore.activeReciter.subfolder,
         true
       );
+      return;
+    }
+
+    if (audioStore.autoAdvance) {
+      this.nextAyah();
       return;
     }
 

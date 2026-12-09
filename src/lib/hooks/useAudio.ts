@@ -4,6 +4,7 @@ import { useQuranStore } from '@/store/quranStore';
 import { useAudioStore } from '@/store/audioStore';
 import { getSharedAudioElement, unlockAudioSync } from '@/lib/audio/iosUnlock';
 import { playQariAyahSync, preloadQariAyah, stopQariPlayback } from '@/lib/audio/qariPlaybackController';
+import { nextAyahRef, resolveNextAyahOnEnded, SURAH_AYAH_COUNTS } from '@/lib/audio/rangePlayer';
 import { RECITERS } from '@/types/quran';
 
 export function useAudioPlayer() {
@@ -26,30 +27,22 @@ export function useAudioPlayer() {
 
       const handleAyahEnded = () => {
         const st = useAudioStore.getState();
-        if (st.userPaused) {
-          updatePlayback({ isPlaying: false });
-          return;
-        }
         const qStore = useQuranStore.getState();
-        const maxAyahs = qStore.currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
         const activeSubfolder =
           RECITERS.find((r) => r.id === qStore.playback.reciterId)?.subfolder ||
           st.activeReciter.subfolder ||
           subfolder;
 
-        if (st.consumeAyahRepeat()) {
-          startTrackOnPersistentElement(st.currentSurah, st.currentAyah, activeSubfolder);
-          return;
-        }
+        const decision = resolveNextAyahOnEnded({
+          current: { surah: st.currentSurah, ayah: st.currentAyah },
+          userPaused: st.userPaused,
+          shouldRepeatAyah: !st.userPaused && st.consumeAyahRepeat(),
+          repeatMode: st.repeatMode,
+          autoAdvance: st.autoAdvance,
+        });
 
-        if (st.autoAdvance && st.currentAyah < maxAyahs) {
-          const nextAyah = st.currentAyah + 1;
-          startTrackOnPersistentElement(st.currentSurah, nextAyah, activeSubfolder);
-          return;
-        }
-
-        if (st.currentAyah >= maxAyahs && st.repeatMode === 'surah') {
-          startTrackOnPersistentElement(st.currentSurah, 1, activeSubfolder);
+        if ((decision.action === 'repeat_ayah' || decision.action === 'advance') && decision.next) {
+          startTrackOnPersistentElement(decision.next.surah, decision.next.ayah, activeSubfolder);
           return;
         }
 
@@ -72,9 +65,9 @@ export function useAudioPlayer() {
         },
         onMediaNext: () => {
           const st = useAudioStore.getState();
-          const maxA = currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
-          if (st.currentAyah < maxA) {
-            startTrackOnPersistentElement(surahNumber, st.currentAyah + 1, subfolder);
+          const next = nextAyahRef({ surah: st.currentSurah, ayah: st.currentAyah });
+          if (next) {
+            startTrackOnPersistentElement(next.surah, next.ayah, subfolder);
           }
         },
         onLoading: setIsLoading,
@@ -83,9 +76,9 @@ export function useAudioPlayer() {
           useAudioStore.getState().play();
           updatePlayback({ isPlaying: true });
           const st = useAudioStore.getState();
-          const maxA = currentSurah?.numberOfAyahs || st.totalAyahsInSurah || 7;
-          if (st.autoAdvance && ayahNumber < maxA) {
-            preloadQariAyah(subfolder, surahNumber, ayahNumber + 1);
+          const next = nextAyahRef({ surah: surahNumber, ayah: ayahNumber });
+          if (st.autoAdvance && next) {
+            preloadQariAyah(subfolder, next.surah, next.ayah);
           }
         },
         onMetadata: (dur) => {
@@ -120,13 +113,14 @@ export function useAudioPlayer() {
 
   const playNextAyah = useCallback(
     (surahNumber: number, currentAyahNum: number) => {
-      const maxAyahs =
-        currentSurah?.numberOfAyahs || useAudioStore.getState().totalAyahsInSurah || 7;
-      const nextAyah = currentAyahNum + 1;
-      if (nextAyah <= maxAyahs) {
-        playAyah(surahNumber, nextAyah);
-      } else if (useAudioStore.getState().repeatMode === 'surah') {
+      const maxAyahs = SURAH_AYAH_COUNTS[surahNumber - 1] ?? currentSurah?.numberOfAyahs ?? 7;
+      if (currentAyahNum >= maxAyahs && useAudioStore.getState().repeatMode === 'surah') {
         playAyah(surahNumber, 1);
+        return;
+      }
+      const next = nextAyahRef({ surah: surahNumber, ayah: currentAyahNum });
+      if (next) {
+        playAyah(next.surah, next.ayah);
       }
     },
     [currentSurah, playAyah]

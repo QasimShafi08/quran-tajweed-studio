@@ -348,6 +348,17 @@ export function SimpleReciteView({
 
   const handleNextAyah = useCallback(() => {
     clearAutoAdvance();
+    if (toAyah >= surahMeta.numberOfAyahs) {
+      if (surah < 114) {
+        const nextSurah = surah + 1;
+        setSurah(nextSurah);
+        setFromAyah(1);
+        setToAyah(1);
+        setCurrentTrack(nextSurah, 1);
+        resetTrackingForNewPassage();
+      }
+      return;
+    }
     const nextRange = advanceToNextAyahRange(fromAyah, toAyah, surahMeta.numberOfAyahs);
     setFromAyah(nextRange.fromAyah);
     setToAyah(nextRange.toAyah);
@@ -411,7 +422,7 @@ export function SimpleReciteView({
     ) {
       return;
     }
-    if (toAyah >= surahMeta.numberOfAyahs) return;
+    if (toAyah >= surahMeta.numberOfAyahs && surah >= 114) return;
 
     scheduleAutoAdvance(() => {
       handleNextAyah();
@@ -422,6 +433,7 @@ export function SimpleReciteView({
     trackingState.activeWordIndex0,
     flattenedWords,
     toAyah,
+    surah,
     surahMeta.numberOfAyahs,
     handleNextAyah,
     isAutoAdvanceScheduled,
