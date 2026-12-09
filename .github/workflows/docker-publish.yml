@@ -178,3 +178,44 @@ jobs:
             "${API_TAGS[@]}" \
             "ghcr.io/${OWNER}/quran-tajweed-studio-api@${API_AMD64}" \
             "ghcr.io/${OWNER}/quran-tajweed-studio-api@${API_ARM64}"
+
+  deploy:
+    needs: [merge-manifests]
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+    runs-on: [self-hosted, windows]
+    steps:
+      - name: Deploy updated Itqan containers on Windows host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $deployDir = $env:ITQAN_DEPLOY_DIR
+          if ([string]::IsNullOrWhiteSpace($deployDir)) {
+            if (Test-Path 'C:\itqan\quran-app\.git') {
+              $deployDir = 'C:\itqan\quran-app'
+            } elseif (Test-Path (Join-Path (Get-Location) '.git')) {
+              $deployDir = (Get-Location).Path
+            } else {
+              throw 'Could not locate Itqan repository directory. Set ITQAN_DEPLOY_DIR or clone to C:\itqan\quran-app.'
+            }
+          }
+
+          Write-Host "Deploying from $deployDir"
+          Set-Location $deployDir
+
+          git fetch origin main
+          git checkout main
+          git pull --ff-only origin main
+
+          docker compose pull web api
+          docker compose up -d --no-deps --force-recreate web api
+          docker compose ps
+
+          foreach ($url in @('http://127.0.0.1:3000/api/health', 'http://127.0.0.1:8000/v1/health')) {
+            try {
+              $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 10
+              Write-Host "Health probe $url -> $($resp.StatusCode)"
+            } catch {
+              Write-Warning "Health probe $url failed or unreachable: $($_.Exception.Message)"
+            }
+          }
