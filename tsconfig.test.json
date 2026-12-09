@@ -162,6 +162,7 @@
     "src/lib/__tests__/arabicDrillAndCards.test.ts",
     "src/lib/__tests__/recitationReviewModes.test.ts",
     "src/lib/__tests__/computeLocationMode.test.ts",
-    "src/lib/__tests__/authPortal.test.ts"
+    "src/lib/__tests__/authPortal.test.ts",
+    "src/lib/__tests__/audioAutoAdvance.test.ts"
   ]
 }
