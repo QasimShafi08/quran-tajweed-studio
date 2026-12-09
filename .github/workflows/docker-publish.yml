@@ -182,6 +182,7 @@ jobs:
   deploy:
     needs: [merge-manifests]
     if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+    environment: production
     runs-on: [self-hosted, windows]
     steps:
       - name: Deploy updated Itqan containers on Windows host
